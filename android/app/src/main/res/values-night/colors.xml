@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notification_primary">#FFF1F3F4</color>
+    <color name="notification_secondary">#FFBDC1C6</color>
+    <color name="notification_metric_background">#18FFFFFF</color>
+    <color name="rate_download">#FF63D59A</color>
+    <color name="rate_upload">#FF74B9F5</color>
+    <color name="status_enabled">#FF5BD394</color>
+    <color name="status_disabled">#FFA8ADB5</color>
+    <color name="status_pending">#FFFFB84D</color>
+    <color name="status_error">#FFFF7676</color>
+</resources>

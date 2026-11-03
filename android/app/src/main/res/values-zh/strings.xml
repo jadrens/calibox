@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_panel">网页面板</string>
+    <string name="panel_label">Mihomo 面板</string>
+
+    <!-- Common -->
+    <string name="refresh">刷新</string>
+    <string name="cancel">取消</string>
+    <string name="proceed">继续</string>
+    <string name="checking">正在检查…</string>
+    <string name="loading">正在加载…</string>
+    <string name="elapsed_seconds">%d 秒</string>
+    <string name="elapsed_minutes">%d 分钟</string>
+    <string name="elapsed_hours">%1$d 小时 %2$d 分</string>
+    <string name="elapsed_days">%1$d 天 %2$d 小时</string>
+    <string name="failed">失败：%s</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">概览</string>
+    <string name="nav_proxies">代理</string>
+    <string name="nav_connections">连接</string>
+    <string name="nav_logs">日志</string>
+    <string name="nav_settings">管理</string>
+
+    <!-- Overview -->
+    <string name="home_checking">正在检查服务…</string>
+    <string name="home_start">启动</string>
+    <string name="home_stop">停止</string>
+    <string name="home_restart">重启</string>
+    <string name="home_go_install">前往安装</string>
+    <string name="home_download">下载</string>
+    <string name="home_upload">上传</string>
+    <string name="home_total_down">总下载</string>
+    <string name="home_total_up">总上传</string>
+    <string name="home_connections">连接</string>
+    <string name="home_memory">内存</string>
+    <string name="home_proxy">代理</string>
+    <string name="home_tun_mode">TUN 模式</string>
+    <string name="home_outbound_mode">出站模式</string>
+    <string name="mode_rule">规则</string>
+    <string name="mode_global">全局</string>
+    <string name="mode_direct">直连</string>
+    <string name="home_core">核心</string>
+    <string name="home_unknown_version">未知版本</string>
+    <string name="home_core_info">mihomo %1$s\n控制器 %2$s（%3$s）</string>
+    <string name="home_controller_info">控制器 %1$s（%2$s）</string>
+    <string name="home_subtitle_connected">已连接 · mihomo %s</string>
+    <string name="home_subtitle_disconnected">未连接控制器</string>
+    <string name="home_tun_on">TUN 已开启</string>
+    <string name="home_tun_off">TUN 已关闭</string>
+    <string name="home_tun_failed">切换 TUN 失败：%s</string>
+    <string name="home_mode_failed">切换模式失败：%s</string>
+    <string name="status_no_root">未获得 root 权限</string>
+    <string name="status_no_root_detail">管理服务需要 root；授权后点下方按钮重试，或在“管理”页切换到 VPN 模式</string>
+    <string name="status_request_root">请求 root 权限</string>
+    <string name="status_not_installed">尚未安装</string>
+    <string name="status_not_installed_detail">%s 中缺少守护进程或内核</string>
+    <string name="status_running">服务运行中</string>
+    <string name="status_kernel_down">守护进程运行中，内核未运行</string>
+    <string name="status_waiting_kernel">等待内核重启</string>
+    <string name="status_stopped">服务已停止</string>
+    <string name="status_stopped_detail">点击启动运行 mihomod</string>
+    <string name="status_no_profile_detail">缺少配置文件，请先在“管理”中导入</string>
+    <string name="status_import_profile">导入配置文件</string>
+    <string name="status_starting">正在启动…</string>
+    <string name="status_stopping">正在停止…</string>
+    <string name="status_restarting">正在重启…</string>
+    <string name="status_wait_timeout">等待服务状态超时</string>
+    <string name="status_vpn_running">VPN 运行中</string>
+    <string name="status_vpn_stopped">VPN 已停止</string>
+    <string name="status_vpn_stopped_detail">点“启动”即以 VPN 方式运行内置内核，无需 root</string>
+    <string name="status_vpn_detail">VPN 模式 · 内核 %s</string>
+
+    <!-- Proxies -->
+    <string name="proxies_search">搜索节点或组（空格分隔多个词）</string>
+    <string name="proxies_sort">排序</string>
+    <string name="proxies_hide_dead">隐藏不可用节点</string>
+    <string name="proxies_hidden">已隐藏不可用节点</string>
+    <string name="proxies_show_all">显示全部节点</string>
+    <string name="proxies_sort_name">按名称排序</string>
+    <string name="proxies_sort_latency">按延迟排序</string>
+    <string name="proxies_sort_natural">原始顺序</string>
+    <string name="proxies_none">没有代理组</string>
+    <string name="proxies_read_failed">无法读取代理：%s</string>
+    <string name="proxies_test_failed">测速失败：%s</string>
+    <string name="proxies_switch_failed">切换 %1$s 失败：%2$s</string>
+    <string name="proxies_provider_updated">%s 已更新</string>
+    <string name="proxies_provider_error">%1$s：%2$s</string>
+    <string name="proxies_timeout">超时</string>
+    <string name="proxies_providers">代理集合</string>
+    <string name="proxies_fixed">已固定 · %s</string>
+    <string name="proxies_update">更新</string>
+    <string name="proxies_updated_ago">%s前更新</string>
+    <string name="proxies_usage">已用 %1$s / %2$s</string>
+    <string name="proxies_expires">%s 到期</string>
+    <plurals name="proxies_groups">
+        <item quantity="other">%d 组</item>
+    </plurals>
+    <plurals name="proxies_nodes">
+        <item quantity="other">%d 个节点</item>
+    </plurals>
+
+    <!-- Connections -->
+    <string name="conn_filter">按主机、进程、规则或节点筛选</string>
+    <string name="conn_sort_newest">最新</string>
+    <string name="conn_sort_download">下载量</string>
+    <string name="conn_sort_upload">上传量</string>
+    <string name="conn_sort_speed">速度</string>
+    <string name="conn_pause">暂停刷新</string>
+    <string name="conn_paused">已暂停刷新</string>
+    <string name="conn_resumed">继续刷新</string>
+    <string name="conn_close_all">断开全部连接</string>
+    <string name="conn_read_failed">无法读取连接：%s</string>
+    <string name="conn_none">没有活动连接</string>
+    <string name="conn_no_match">没有匹配的连接</string>
+    <string name="conn_disconnect">断开</string>
+    <string name="conn_closed_all">已断开全部连接</string>
+    <string name="conn_dismiss">关闭</string>
+    <string name="conn_close_one">断开连接</string>
+    <plurals name="conn_summary">
+        <item quantity="other">%1$d 个连接 · 总下载 %2$s · 总上传 %3$s</item>
+    </plurals>
+    <plurals name="conn_close_all_message">
+        <item quantity="other">当前 %d 个连接都会被关闭。</item>
+    </plurals>
+
+    <!-- Logs -->
+    <string name="logs_filter">筛选日志</string>
+    <string name="logs_waiting">等待日志…</string>
+    <string name="logs_pause">暂停</string>
+    <string name="logs_clear">清空</string>
+    <string name="logs_stream_failed">无法连接日志流，3 秒后重试</string>
+    <string name="logs_no_match">没有匹配的日志</string>
+
+    <!-- Manage: deployment -->
+    <string name="deploy_title">部署与配置</string>
+    <string name="mode_title">运行方式</string>
+    <string name="mode_root">Root（mihomod）</string>
+    <string name="mode_vpn">VPN（免 root）</string>
+    <string name="mode_root_hint">由 mihomod 以 root 身份运行 /data/adb/mihomo 中的内核。</string>
+    <string name="mode_vpn_hint">App 通过 Android VPN 自行运行内置内核。进程规则、auto-route 和 Magisk 开机自启不可用；开机自启请用系统的“始终开启的 VPN”。</string>
+    <string name="mode_stop_first">请先停止正在运行的服务再切换</string>
+    <string name="mode_switched">已切换为 %s</string>
+    <string name="deploy_vpn_summary">VPN 模式 · 配置%1$s%2$s</string>
+    <string name="deploy_install">安装 / 更新内核与守护进程</string>
+    <string name="deploy_subscription_label">订阅地址（下载后用内核检查，替换 %s 并重载）</string>
+    <string name="deploy_import_local">导入本地配置</string>
+    <string name="deploy_update_subscription">更新订阅</string>
+    <string name="deploy_boot">开机自启（服务开启时）</string>
+    <string name="deploy_no_root">未获得 root 权限。请在 Magisk / KernelSU 中允许本应用，然后点“安装”重试。</string>
+    <string name="deploy_dir">目录：%s</string>
+    <string name="deploy_daemon">守护进程：%s</string>
+    <string name="deploy_kernel">内核：%s</string>
+    <string name="deploy_kernel_version">（%s）</string>
+    <string name="deploy_profile">配置文件：%s</string>
+    <string name="deploy_profile_ready">已就绪</string>
+    <string name="deploy_profile_missing">缺失，请导入</string>
+    <string name="deploy_service">服务：%s</string>
+    <string name="deploy_running">运行中</string>
+    <string name="deploy_stopped">已停止</string>
+    <string name="deploy_no_payload">此 APK 未内置安装包，无法安装内核和守护进程</string>
+    <string name="deploy_current">已部署，与内置版本一致%s</string>
+    <string name="deploy_needed">需要安装或更新</string>
+    <string name="deploy_file_missing">未安装</string>
+    <string name="deploy_file_same">已安装（与内置版本一致）</string>
+    <string name="deploy_file_different">已安装（与内置版本不同）</string>
+    <string name="deploy_file_installed">已安装</string>
+    <string name="deploy_checking_root">检查 root 权限…</string>
+    <string name="deploy_done_need_profile">安装完成，还需要导入配置文件</string>
+    <string name="deploy_done_start">安装完成，可以在概览中启动服务</string>
+    <string name="deploy_boot_on">已开启开机自启</string>
+    <string name="deploy_boot_off">已关闭开机自启</string>
+    <string name="deploy_setting_failed">设置失败：%s</string>
+    <string name="deploy_no_picker">没有可用的文件选择器</string>
+    <string name="deploy_importing">导入 %s</string>
+    <string name="deploy_read_failed">无法读取所选文件</string>
+    <string name="deploy_subscription_updated">上次更新：%s前</string>
+    <string name="deploy_subscription_never">尚未通过本应用更新</string>
+    <string name="deploy_subscription_missing">请先填写 http(s) 订阅地址</string>
+    <string name="deploy_downloading">下载订阅</string>
+    <string name="deploy_profile_written">配置文件已写入，原文件备份为 clash_profile.yaml.bak</string>
+    <string name="deploy_reloaded">核心已重新加载配置</string>
+    <string name="deploy_reload_failed">重新加载失败（%s），请在概览中重启服务</string>
+    <string name="deploy_profile_updated">配置文件已更新</string>
+
+    <!-- Manage: core -->
+    <string name="core_title">核心设置</string>
+    <string name="core_ports">端口（0 为关闭，输入后按完成生效）</string>
+    <string name="core_allow_lan">允许局域网连接</string>
+    <string name="core_sniffing">域名嗅探</string>
+    <string name="core_log_level">日志级别</string>
+    <string name="core_tun_enable">启用 TUN 设备</string>
+    <string name="core_tun_stack">TUN 协议栈</string>
+    <string name="core_tun_vpn">VPN 模式下 TUN 就是 VPN 本身，请在“概览”启动或停止；协议栈固定为 gVisor：App 自身绕过 VPN 时 system 栈无法工作。</string>
+    <string name="core_port_range">端口必须在 0–65535 之间</string>
+    <string name="core_change_failed">修改失败：%s</string>
+    <string name="core_read_failed">无法读取核心配置：%s</string>
+    <string name="actions_title">核心操作</string>
+    <string name="actions_reload">重载配置</string>
+    <string name="actions_geo">更新 GEO 数据</string>
+    <string name="actions_dns">刷新 DNS</string>
+    <string name="actions_fakeip">清空 FakeIP</string>
+    <string name="actions_restart">重启核心</string>
+    <string name="actions_restart_confirm">核心会短暂中断所有连接。</string>
+    <string name="actions_upgrade_release">升级内核（正式版）</string>
+    <string name="actions_upgrade_alpha">升级内核（Alpha）</string>
+    <string name="actions_upgrade_confirm">由内核自行下载并替换 work-dir/mihomo，之后与 APK 内置版本不同。</string>
+    <string name="actions_done">%s：完成</string>
+    <string name="actions_failed">%1$s失败：%2$s</string>
+
+    <!-- Manage: latency test -->
+    <string name="testing_title">测速与切换</string>
+    <string name="testing_url">测速地址（组自带 url 时优先使用组的）</string>
+    <string name="testing_timeout">测速超时</string>
+    <string name="testing_seconds">%d 秒</string>
+    <string name="testing_auto_close">切换节点后断开旧连接</string>
+    <string name="testing_direct_landing">允许直连落地节点（关闭时只显示中转）</string>
+
+    <!-- Manage: controller -->
+    <string name="endpoint_title">控制器</string>
+    <string name="endpoint_manual">手动指定地址</string>
+    <string name="endpoint_host">主机，如 127.0.0.1</string>
+    <string name="endpoint_port">端口</string>
+    <string name="endpoint_save">保存并重新连接</string>
+    <string name="endpoint_open_web">打开网页面板</string>
+    <string name="endpoint_info">当前：%1$s:%2$d（来源：%3$s）\n未手动指定时读取守护进程写入的 panel.json，尚未运行过时通过 root 读取配置文件中的 external-controller。</string>
+    <string name="endpoint_invalid">请填写有效的主机和端口</string>
+    <string name="endpoint_switched">已切换到 %1$s:%2$d</string>
+    <string name="source_manual">手动设置</string>
+    <string name="source_daemon">守护进程</string>
+    <string name="source_profile">配置文件</string>
+    <string name="source_default">默认地址</string>
+
+    <!-- Manage: language -->
+    <string name="language_title">语言</string>
+    <string name="language_system">跟随系统</string>
+
+    <!-- Errors from root, the controller client and the deployer -->
+    <string name="err_no_su">找不到 su，设备可能未 root</string>
+    <string name="err_root_timeout">root 命令超时</string>
+    <string name="err_root_interrupted">root 命令被中断</string>
+    <string name="err_not_json">响应不是 JSON：%s</string>
+    <string name="err_response_large">响应过大</string>
+    <string name="err_secret_newline">secret 含有换行</string>
+    <string name="err_connect">无法连接控制器 %s</string>
+    <string name="err_http_response">无效的 HTTP 响应</string>
+    <string name="err_http_status">无效的 HTTP 状态</string>
+    <string name="err_http_header">HTTP 头过长</string>
+    <string name="err_http_closed">连接被关闭</string>
+    <string name="err_http_chunk">无效的分块长度</string>
+    <string name="err_no_payload">这个 APK 没有内置安装包，请用 build.sh 重新构建</string>
+    <string name="err_stage_dir">无法创建暂存目录</string>
+    <string name="err_checksum">%s 校验失败</string>
+    <string name="err_write">写入失败（退出码 %d）</string>
+    <string name="err_start">start.sh 失败（退出码 %d）</string>
+    <string name="err_exec">无法执行：%s</string>
+    <string name="err_profile_large">配置文件超过 32 MB</string>
+    <string name="err_profile_empty">配置文件为空</string>
+    <string name="err_profile_test">内核检测配置失败：\n%s</string>
+    <string name="err_profile_write">写入配置失败：%s</string>
+    <string name="err_download">下载失败：HTTP %d</string>
+    <string name="err_file_large">文件过大</string>
+    <string name="err_command_timeout">命令超时</string>
+    <string name="err_command_interrupted">命令被中断</string>
+    <string name="install_wrote">已写入</string>
+    <string name="install_kept">保留现有</string>
+    <string name="install_up_to_date">已是最新：%s</string>
+    <string name="install_keep">保留现有：%s</string>
+    <string name="install_extract">释放 %1$s（%2$s）</string>
+    <string name="install_writing">正在写入 %s</string>
+    <string name="install_restarting">服务正在运行，后台重启以加载新版本</string>
+    <string name="install_done">安装完成</string>
+
+    <!-- Notification and quick settings tile -->
+    <string name="notif_channel">Mihomo 状态</string>
+    <string name="notif_connecting">正在连接</string>
+    <string name="notif_invalid">配置无效</string>
+    <string name="notif_unknown">TUN 状态未知</string>
+    <string name="notif_enabled">TUN 已启用</string>
+    <string name="notif_disabled">TUN 已关闭</string>
+    <string name="notif_enabling">正在开启 TUN</string>
+    <string name="notif_disabling">正在关闭 TUN</string>
+    <string name="notif_failed">TUN 切换失败</string>
+    <string name="notif_waiting">等待面板配置</string>
+    <string name="notif_config_unreadable">无法读取通知配置</string>
+    <string name="notif_unreachable">无法读取核心状态 · 点击打开面板</string>
+    <string name="notif_rejected">核心未接受切换 · 点击重试</string>
+    <string name="notif_tap_open">点击打开面板</string>
+    <string name="notif_session">本次 ↓ %1$s ↑ %2$s</string>
+    <string name="notif_session_total">本次流量   ↓ %1$s   ↑ %2$s</string>
+    <string name="notif_uptime">已开启 %s</string>
+    <string name="notif_duration_days">%1$d天 %2$02d:%3$02d:%4$02d</string>
+    <string name="notif_toggle">切换 TUN</string>
+    <string name="notif_turn_off">关闭 TUN</string>
+    <string name="notif_turn_on">开启 TUN</string>
+    <string name="notif_open">打开面板</string>
+    <string name="service_not_running">服务未运行</string>
+    <string name="vpn_notif_starting">正在启动 VPN</string>
+    <string name="vpn_failed">VPN 模式已停止</string>
+    <string name="vpn_no_kernel">此 APK 未内置 VPN 模式所需的内核，请用 build.sh 重新构建</string>
+    <string name="vpn_no_profile">VPN 模式还没有配置，请先在“管理”页导入</string>
+    <string name="vpn_kernel_exited">内核已退出：\n%s</string>
+    <string name="vpn_permission_denied">未获得 VPN 权限</string>
+    <string name="tile_description">Mihomo TUN，%s</string>
+    <plurals name="notif_connections">
+        <item quantity="other">%d 连接</item>
+    </plurals>
+    <plurals name="notif_active_connections">
+        <item quantity="other">%d 个活动连接</item>
+    </plurals>
+</resources>

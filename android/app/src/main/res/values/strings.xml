@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_panel">Web panel</string>
+    <string name="panel_label">Mihomo panel</string>
+
+    <!-- Common -->
+    <string name="refresh">Refresh</string>
+    <string name="cancel">Cancel</string>
+    <string name="proceed">Continue</string>
+    <string name="checking">Checking…</string>
+    <string name="loading">Loading…</string>
+    <string name="elapsed_seconds">%d s</string>
+    <string name="elapsed_minutes">%d min</string>
+    <string name="elapsed_hours">%1$d h %2$d min</string>
+    <string name="elapsed_days">%1$d d %2$d h</string>
+    <string name="failed">Failed: %s</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Overview</string>
+    <string name="nav_proxies">Proxies</string>
+    <string name="nav_connections">Connections</string>
+    <string name="nav_logs">Logs</string>
+    <string name="nav_settings">Manage</string>
+
+    <!-- Overview -->
+    <string name="home_checking">Checking service…</string>
+    <string name="home_start">Start</string>
+    <string name="home_stop">Stop</string>
+    <string name="home_restart">Restart</string>
+    <string name="home_go_install">Go to setup</string>
+    <string name="home_download">Download</string>
+    <string name="home_upload">Upload</string>
+    <string name="home_total_down">Total down</string>
+    <string name="home_total_up">Total up</string>
+    <string name="home_connections">Connections</string>
+    <string name="home_memory">Memory</string>
+    <string name="home_proxy">Proxy</string>
+    <string name="home_tun_mode">TUN mode</string>
+    <string name="home_outbound_mode">Outbound mode</string>
+    <string name="mode_rule">Rule</string>
+    <string name="mode_global">Global</string>
+    <string name="mode_direct">Direct</string>
+    <string name="home_core">Core</string>
+    <string name="home_unknown_version">unknown version</string>
+    <string name="home_core_info">mihomo %1$s\nController %2$s (%3$s)</string>
+    <string name="home_controller_info">Controller %1$s (%2$s)</string>
+    <string name="home_subtitle_connected">Connected · mihomo %s</string>
+    <string name="home_subtitle_disconnected">Controller not connected</string>
+    <string name="home_tun_on">TUN enabled</string>
+    <string name="home_tun_off">TUN disabled</string>
+    <string name="home_tun_failed">Couldn\'t switch TUN: %s</string>
+    <string name="home_mode_failed">Couldn\'t switch mode: %s</string>
+    <string name="status_no_root">No root access</string>
+    <string name="status_no_root_detail">Managing the service needs root. Grant it, then tap the button below to retry, or switch to VPN mode under Manage.</string>
+    <string name="status_request_root">Request root access</string>
+    <string name="status_not_installed">Not installed</string>
+    <string name="status_not_installed_detail">The daemon or kernel is missing from %s</string>
+    <string name="status_running">Service running</string>
+    <string name="status_kernel_down">Daemon running, kernel not running</string>
+    <string name="status_waiting_kernel">Waiting for the kernel to restart</string>
+    <string name="status_stopped">Service stopped</string>
+    <string name="status_stopped_detail">Tap Start to run mihomod</string>
+    <string name="status_no_profile_detail">No profile yet. Import one under Manage first.</string>
+    <string name="status_import_profile">Import profile</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_stopping">Stopping…</string>
+    <string name="status_restarting">Restarting…</string>
+    <string name="status_wait_timeout">Timed out waiting for the service</string>
+    <string name="status_vpn_running">VPN running</string>
+    <string name="status_vpn_stopped">VPN stopped</string>
+    <string name="status_vpn_stopped_detail">Tap Start to run the bundled kernel as a VPN, no root needed</string>
+    <string name="status_vpn_detail">VPN mode · kernel %s</string>
+
+    <!-- Proxies -->
+    <string name="proxies_search">Search nodes or groups (separate words with spaces)</string>
+    <string name="proxies_sort">Sort</string>
+    <string name="proxies_hide_dead">Hide unavailable nodes</string>
+    <string name="proxies_hidden">Unavailable nodes hidden</string>
+    <string name="proxies_show_all">Showing all nodes</string>
+    <string name="proxies_sort_name">Sorted by name</string>
+    <string name="proxies_sort_latency">Sorted by latency</string>
+    <string name="proxies_sort_natural">Original order</string>
+    <string name="proxies_none">No proxy groups</string>
+    <string name="proxies_read_failed">Can\'t read proxies: %s</string>
+    <string name="proxies_test_failed">Latency test failed: %s</string>
+    <string name="proxies_switch_failed">Couldn\'t switch %1$s: %2$s</string>
+    <string name="proxies_provider_updated">%s updated</string>
+    <string name="proxies_provider_error">%1$s: %2$s</string>
+    <string name="proxies_timeout">Timeout</string>
+    <string name="proxies_providers">Proxy providers</string>
+    <string name="proxies_fixed">Fixed · %s</string>
+    <string name="proxies_update">Update</string>
+    <string name="proxies_updated_ago">updated %s ago</string>
+    <string name="proxies_usage">Used %1$s / %2$s</string>
+    <string name="proxies_expires">expires %s</string>
+    <plurals name="proxies_groups">
+        <item quantity="one">%d group</item>
+        <item quantity="other">%d groups</item>
+    </plurals>
+    <plurals name="proxies_nodes">
+        <item quantity="one">%d node</item>
+        <item quantity="other">%d nodes</item>
+    </plurals>
+
+    <!-- Connections -->
+    <string name="conn_filter">Filter by host, process, rule or node</string>
+    <string name="conn_sort_newest">Newest</string>
+    <string name="conn_sort_download">Download</string>
+    <string name="conn_sort_upload">Upload</string>
+    <string name="conn_sort_speed">Speed</string>
+    <string name="conn_pause">Pause refresh</string>
+    <string name="conn_paused">Refresh paused</string>
+    <string name="conn_resumed">Refresh resumed</string>
+    <string name="conn_close_all">Close all connections</string>
+    <string name="conn_read_failed">Can\'t read connections: %s</string>
+    <string name="conn_none">No active connections</string>
+    <string name="conn_no_match">No matching connections</string>
+    <string name="conn_disconnect">Close</string>
+    <string name="conn_closed_all">All connections closed</string>
+    <string name="conn_dismiss">Dismiss</string>
+    <string name="conn_close_one">Close connection</string>
+    <plurals name="conn_summary">
+        <item quantity="one">%1$d connection · %2$s down · %3$s up</item>
+        <item quantity="other">%1$d connections · %2$s down · %3$s up</item>
+    </plurals>
+    <plurals name="conn_close_all_message">
+        <item quantity="one">The current connection will be closed.</item>
+        <item quantity="other">All %d current connections will be closed.</item>
+    </plurals>
+
+    <!-- Logs -->
+    <string name="logs_filter">Filter logs</string>
+    <string name="logs_waiting">Waiting for logs…</string>
+    <string name="logs_pause">Pause</string>
+    <string name="logs_clear">Clear</string>
+    <string name="logs_stream_failed">Can\'t reach the log stream, retrying in 3 s</string>
+    <string name="logs_no_match">No matching logs</string>
+
+    <!-- Manage: deployment -->
+    <string name="deploy_title">Deployment and profile</string>
+    <string name="mode_title">Run mode</string>
+    <string name="mode_root">Root (mihomod)</string>
+    <string name="mode_vpn">VPN (no root)</string>
+    <string name="mode_root_hint">mihomod runs the kernel from /data/adb/mihomo as root.</string>
+    <string name="mode_vpn_hint">The app runs the bundled kernel itself through Android\'s VPN. Process rules, auto-route and boot start via Magisk are unavailable; use the system\'s Always-on VPN instead.</string>
+    <string name="mode_stop_first">Stop the running service before switching modes</string>
+    <string name="mode_switched">Switched to %s</string>
+    <string name="deploy_vpn_summary">VPN mode · profile %1$s%2$s</string>
+    <string name="deploy_install">Install / update kernel and daemon</string>
+    <string name="deploy_subscription_label">Subscription URL (checked by the kernel, then replaces %s and reloads)</string>
+    <string name="deploy_import_local">Import local profile</string>
+    <string name="deploy_update_subscription">Update subscription</string>
+    <string name="deploy_boot">Start on boot (if the service was on)</string>
+    <string name="deploy_no_root">No root access. Allow this app in Magisk / KernelSU, then tap Install to retry.</string>
+    <string name="deploy_dir">Directory: %s</string>
+    <string name="deploy_daemon">Daemon: %s</string>
+    <string name="deploy_kernel">Kernel: %s</string>
+    <string name="deploy_kernel_version">" (%s)"</string>
+    <string name="deploy_profile">Profile: %s</string>
+    <string name="deploy_profile_ready">ready</string>
+    <string name="deploy_profile_missing">missing, please import one</string>
+    <string name="deploy_service">Service: %s</string>
+    <string name="deploy_running">running</string>
+    <string name="deploy_stopped">stopped</string>
+    <string name="deploy_no_payload">This APK has no bundled payload, so the kernel and daemon can\'t be installed</string>
+    <string name="deploy_current">Deployed, matches the bundled version%s</string>
+    <string name="deploy_needed">Needs installing or updating</string>
+    <string name="deploy_file_missing">not installed</string>
+    <string name="deploy_file_same">installed (matches the bundled version)</string>
+    <string name="deploy_file_different">installed (differs from the bundled version)</string>
+    <string name="deploy_file_installed">installed</string>
+    <string name="deploy_checking_root">Checking root access…</string>
+    <string name="deploy_done_need_profile">Installed. A profile still needs to be imported</string>
+    <string name="deploy_done_start">Installed. Start the service from Overview</string>
+    <string name="deploy_boot_on">Start on boot enabled</string>
+    <string name="deploy_boot_off">Start on boot disabled</string>
+    <string name="deploy_setting_failed">Couldn\'t change the setting: %s</string>
+    <string name="deploy_no_picker">No file picker available</string>
+    <string name="deploy_importing">Importing %s</string>
+    <string name="deploy_read_failed">Can\'t read the selected file</string>
+    <string name="deploy_subscription_updated">Last updated %s ago</string>
+    <string name="deploy_subscription_never">Not yet updated from this app</string>
+    <string name="deploy_subscription_missing">Enter an http(s) subscription URL first</string>
+    <string name="deploy_downloading">Downloading subscription</string>
+    <string name="deploy_profile_written">Profile written, the old one was backed up as clash_profile.yaml.bak</string>
+    <string name="deploy_reloaded">The core reloaded the profile</string>
+    <string name="deploy_reload_failed">Reload failed (%s), restart the service from Overview</string>
+    <string name="deploy_profile_updated">Profile updated</string>
+
+    <!-- Manage: core -->
+    <string name="core_title">Core settings</string>
+    <string name="core_ports">Ports (0 turns one off, applied when you press Done)</string>
+    <string name="core_allow_lan">Allow LAN connections</string>
+    <string name="core_sniffing">Domain sniffing</string>
+    <string name="core_log_level">Log level</string>
+    <string name="core_tun_enable">Enable TUN device</string>
+    <string name="core_tun_stack">TUN stack</string>
+    <string name="core_tun_vpn">In VPN mode the TUN is the VPN itself: start and stop it from Overview. The stack is always gVisor, since the system stack does not work for an app that bypasses its own VPN.</string>
+    <string name="core_port_range">Ports must be between 0 and 65535</string>
+    <string name="core_change_failed">Couldn\'t apply the change: %s</string>
+    <string name="core_read_failed">Can\'t read the core configuration: %s</string>
+    <string name="actions_title">Core actions</string>
+    <string name="actions_reload">Reload profile</string>
+    <string name="actions_geo">Update GEO data</string>
+    <string name="actions_dns">Flush DNS</string>
+    <string name="actions_fakeip">Flush FakeIP</string>
+    <string name="actions_restart">Restart core</string>
+    <string name="actions_restart_confirm">The core briefly drops every connection.</string>
+    <string name="actions_upgrade_release">Upgrade kernel (release)</string>
+    <string name="actions_upgrade_alpha">Upgrade kernel (alpha)</string>
+    <string name="actions_upgrade_confirm">The kernel downloads and replaces work-dir/mihomo itself, so it will differ from the version bundled in the APK.</string>
+    <string name="actions_done">%s: done</string>
+    <string name="actions_failed">%1$s failed: %2$s</string>
+
+    <!-- Manage: latency test -->
+    <string name="testing_title">Latency test and switching</string>
+    <string name="testing_url">Test URL (a group\'s own url takes precedence)</string>
+    <string name="testing_timeout">Test timeout</string>
+    <string name="testing_seconds">%d s</string>
+    <string name="testing_auto_close">Close old connections after switching node</string>
+    <string name="testing_direct_landing">Allow connecting to landing nodes directly</string>
+
+    <!-- Manage: controller -->
+    <string name="endpoint_title">Controller</string>
+    <string name="endpoint_manual">Set the address manually</string>
+    <string name="endpoint_host">Host, e.g. 127.0.0.1</string>
+    <string name="endpoint_port">Port</string>
+    <string name="endpoint_save">Save and reconnect</string>
+    <string name="endpoint_open_web">Open web panel</string>
+    <string name="endpoint_info">Current: %1$s:%2$d (from %3$s)\nWithout a manual address, the panel.json written by the daemon is used; before the daemon has ever run, external-controller is read from the profile through root.</string>
+    <string name="endpoint_invalid">Enter a valid host and port</string>
+    <string name="endpoint_switched">Switched to %1$s:%2$d</string>
+    <string name="source_manual">manual setting</string>
+    <string name="source_daemon">daemon</string>
+    <string name="source_profile">profile</string>
+    <string name="source_default">default address</string>
+
+    <!-- Manage: language -->
+    <string name="language_title">Language</string>
+    <string name="language_system">System</string>
+    <string name="language_en" translatable="false">English</string>
+    <string name="language_zh" translatable="false">中文</string>
+
+    <!-- Errors from root, the controller client and the deployer -->
+    <string name="err_no_su">su not found, the device may not be rooted</string>
+    <string name="err_root_timeout">Root command timed out</string>
+    <string name="err_root_interrupted">Root command interrupted</string>
+    <string name="err_not_json">The response is not JSON: %s</string>
+    <string name="err_response_large">The response is too large</string>
+    <string name="err_secret_newline">The secret contains a line break</string>
+    <string name="err_connect">Can\'t connect to the controller at %s</string>
+    <string name="err_http_response">Invalid HTTP response</string>
+    <string name="err_http_status">Invalid HTTP status</string>
+    <string name="err_http_header">HTTP header too long</string>
+    <string name="err_http_closed">Connection closed</string>
+    <string name="err_http_chunk">Invalid chunk length</string>
+    <string name="err_no_payload">This APK has no bundled payload, rebuild it with build.sh</string>
+    <string name="err_stage_dir">Can\'t create the staging directory</string>
+    <string name="err_checksum">%s failed the checksum</string>
+    <string name="err_write">Writing failed (exit code %d)</string>
+    <string name="err_start">start.sh failed (exit code %d)</string>
+    <string name="err_exec">Couldn\'t run: %s</string>
+    <string name="err_profile_large">The profile is larger than 32 MB</string>
+    <string name="err_profile_empty">The profile is empty</string>
+    <string name="err_profile_test">The kernel rejected the profile:\n%s</string>
+    <string name="err_profile_write">Couldn\'t write the profile: %s</string>
+    <string name="err_download">Download failed: HTTP %d</string>
+    <string name="err_file_large">File too large</string>
+    <string name="err_command_timeout">Command timed out</string>
+    <string name="err_command_interrupted">Command interrupted</string>
+    <!-- Printed by the install script followed by a file name. -->
+    <string name="install_wrote">Wrote</string>
+    <string name="install_kept">Kept existing</string>
+    <string name="install_up_to_date">Up to date: %s</string>
+    <string name="install_keep">Keeping existing: %s</string>
+    <string name="install_extract">Extracting %1$s (%2$s)</string>
+    <string name="install_writing">Writing to %s</string>
+    <string name="install_restarting">The service is running, restarting it in the background to load the new version</string>
+    <string name="install_done">Installation complete</string>
+
+    <!-- Notification and quick settings tile -->
+    <string name="notif_channel">Mihomo status</string>
+    <string name="notif_connecting">Connecting</string>
+    <string name="notif_invalid">Invalid configuration</string>
+    <string name="notif_unknown">TUN state unknown</string>
+    <string name="notif_enabled">TUN enabled</string>
+    <string name="notif_disabled">TUN disabled</string>
+    <string name="notif_enabling">Enabling TUN</string>
+    <string name="notif_disabling">Disabling TUN</string>
+    <string name="notif_failed">TUN switch failed</string>
+    <string name="notif_waiting">Waiting for the panel configuration</string>
+    <string name="notif_config_unreadable">Can\'t read the notification configuration</string>
+    <string name="notif_unreachable">Can\'t read the core state · Tap to open the panel</string>
+    <string name="notif_rejected">The core rejected the switch · Tap to retry</string>
+    <string name="notif_tap_open">Tap to open the panel</string>
+    <string name="notif_session">Session ↓ %1$s ↑ %2$s</string>
+    <string name="notif_session_total">This session   ↓ %1$s   ↑ %2$s</string>
+    <!-- Chronometer format, %s is the running time. -->
+    <string name="notif_uptime">On for %s</string>
+    <string name="notif_duration_days">%1$dd %2$02d:%3$02d:%4$02d</string>
+    <string name="notif_toggle">Toggle TUN</string>
+    <string name="notif_turn_off">Turn TUN off</string>
+    <string name="notif_turn_on">Turn TUN on</string>
+    <string name="notif_open">Open panel</string>
+    <string name="service_not_running">Service not running</string>
+    <string name="vpn_notif_starting">Starting VPN</string>
+    <string name="vpn_failed">VPN mode stopped</string>
+    <string name="vpn_no_kernel">This APK has no bundled kernel for VPN mode; rebuild it with build.sh</string>
+    <string name="vpn_no_profile">No profile for VPN mode yet. Import one under Manage first.</string>
+    <string name="vpn_kernel_exited">The kernel exited:\n%s</string>
+    <string name="vpn_permission_denied">The VPN permission was not granted</string>
+    <string name="tile_description">Mihomo TUN, %s</string>
+    <plurals name="notif_connections">
+        <item quantity="one">%d connection</item>
+        <item quantity="other">%d connections</item>
+    </plurals>
+    <plurals name="notif_active_connections">
+        <item quantity="one">%d active connection</item>
+        <item quantity="other">%d active connections</item>
+    </plurals>
+</resources>
