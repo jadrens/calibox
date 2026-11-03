@@ -1,0 +1,145 @@
+plugins {
+    id 'com.android.application'
+}
+
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+def legacyKeystore = rootProject.file('signing/debug.keystore')
+
+// Files the app releases into /data/adb/mihomo. clash_profile.yaml holds credentials and
+// cache.db is runtime state, so neither is ever bundled. overwrite=false is only written
+// when missing on the device. Entries with `lib` ship as a native library instead of an asset:
+// Android only lets an app execute files from its native library directory, and VPN mode runs
+// the kernel from there, so the root deployment copies the same file instead of a second one.
+def distDir = rootProject.file('../dist')
+def payloadFiles = [
+    [name: 'mihomod', target: 'mihomod', mode: '755', overwrite: true],
+    [name: 'start.sh', target: 'start.sh', mode: '755', overwrite: true],
+    [name: 'stop.sh', target: 'stop.sh', mode: '755', overwrite: true],
+    [name: 'mihomo', source: 'work-dir/mihomo', target: 'work-dir/mihomo', mode: '755', overwrite: true,
+     lib: 'libmihomo.so'],
+    [name: 'config.json', target: 'config.json', mode: '600', overwrite: false],
+    [name: 'GeoIP.dat', source: 'work-dir/GeoIP.dat', target: 'work-dir/GeoIP.dat', mode: '644', overwrite: false],
+    [name: 'GeoSite.dat', source: 'work-dir/GeoSite.dat', target: 'work-dir/GeoSite.dat', mode: '644', overwrite: false],
+]
+// Only needed inside the app: hands the VpnService TUN to the kernel (see cpp/src/vpn_exec.cpp).
+def appLibs = [[source: 'mihomo-vpn-exec', lib: 'libvpnexec.so']]
+def payloadOutput = layout.buildDirectory.dir('generated/payload-assets').get().asFile
+def libsOutput = layout.buildDirectory.dir('generated/payload-jniLibs').get().asFile
+
+def stagePayload = tasks.register('stagePayload') {
+    description = 'Copies the deployable dist/ files into the APK assets and native libraries with a sha256 manifest.'
+    payloadFiles.each { inputs.files(new File(distDir, it.source ?: it.name)).optional() }
+    appLibs.each { inputs.files(new File(distDir, it.source)).optional() }
+    outputs.dir(payloadOutput)
+    outputs.dir(libsOutput)
+    doLast {
+        def target = new File(payloadOutput, 'payload')
+        def libs = new File(libsOutput, 'arm64-v8a')
+        project.delete(payloadOutput, libsOutput)
+        target.mkdirs()
+        libs.mkdirs()
+        appLibs.each { entry ->
+            def source = new File(distDir, entry.source)
+            if (source.isFile()) java.nio.file.Files.copy(source.toPath(), new File(libs, entry.lib).toPath())
+            else logger.warn("payload: ${source} missing, VPN mode will not work")
+        }
+        def manifest = []
+        payloadFiles.each { entry ->
+            def source = new File(distDir, entry.source ?: entry.name)
+            if (!source.isFile()) {
+                logger.warn("payload: ${source} missing, not bundled")
+                return
+            }
+            def digest = MessageDigest.getInstance('SHA-256')
+            new File(entry.lib ? libs : target, entry.lib ?: entry.name).withOutputStream { out ->
+                source.withInputStream { input ->
+                    byte[] buffer = new byte[65536]
+                    int count
+                    while ((count = input.read(buffer)) != -1) {
+                        digest.update(buffer, 0, count)
+                        out.write(buffer, 0, count)
+                    }
+                }
+            }
+            def item = [name: entry.name, target: entry.target, mode: entry.mode,
+                        overwrite: entry.overwrite, size: source.length(),
+                        sha256: digest.digest().encodeHex().toString()]
+            if (entry.lib) item.lib = entry.lib
+            manifest << item
+        }
+        new File(target, 'manifest.json').text = JsonOutput.prettyPrint(JsonOutput.toJson([files: manifest]))
+    }
+}
+
+android {
+    namespace 'dev.mihomod.bridge'
+    compileSdk 35
+    enableKotlin false
+
+    defaultConfig {
+        applicationId 'dev.mihomod.bridge'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    signingConfigs {
+        mihomodDebug {
+            storeFile legacyKeystore
+            storePassword 'android'
+            keyAlias 'mihomod-debug'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (legacyKeystore.isFile()) {
+                signingConfig signingConfigs.mihomodDebug
+            }
+        }
+        // Same key as debug so a release installs over the existing app.
+        release {
+            if (legacyKeystore.isFile()) {
+                signingConfig signingConfigs.mihomodDebug
+            }
+        }
+    }
+
+    // Lists the res/values-* languages for the per-app language setting on Android 13+.
+    androidResources {
+        generateLocaleConfig true
+    }
+
+    sourceSets {
+        main {
+            assets.srcDir(payloadOutput)
+            jniLibs.srcDir(libsOutput)
+        }
+    }
+
+    // The kernel and launcher are executables, so they must exist as real files on the device
+    // (legacy packaging extracts them) and are already stripped.
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+
+    lint {
+        abortOnError true
+        htmlReport true
+        xmlReport true
+    }
+}
+
+tasks.named('preBuild') { dependsOn stagePayload }

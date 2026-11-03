@@ -1,0 +1,545 @@
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <charconv>
+#include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include <nlohmann/json.hpp>
+#include <yaml-cpp/yaml.h>
+
+namespace {
+using Clock = std::chrono::steady_clock;
+using Json = nlohmann::json;
+
+constexpr const char* kDeploymentDirectory = "/data/adb/mihomo";
+constexpr const char* kEnabledFile = "/data/adb/mihomo/.enabled";
+constexpr const char* kConfigFile = "/data/adb/mihomo/config.json";
+constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
+constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/mihomod";
+constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/mihomod/cgroup.procs";
+constexpr char kControlSocketName[] = "mihomod-control-v1";
+constexpr char kBridgeAliveSocket[] = "dev.mihomod.bridge.7f3c91.alive";
+constexpr const char* kPanelFile = "/data/user/0/dev.mihomod.bridge/files/panel.json";
+constexpr const char* kBridgeData = "/data/user/0/dev.mihomod.bridge";
+constexpr const char* kBridgeComponent = "dev.mihomod.bridge/.BridgeService";
+// BridgeService runs in its own process so stopping it leaves the app UI alone.
+constexpr const char* kBridgeProcess = "dev.mihomod.bridge:bridge";
+
+volatile sig_atomic_t stopping = 0;
+
+void on_signal(int) { stopping = 1; }
+
+std::string trim(std::string value) {
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+
+struct Config {
+    std::string workdir = std::string(kDeploymentDirectory) + "/work-dir";
+    std::string binary = std::string(kDeploymentDirectory) + "/work-dir/mihomo";
+    // Shared with the app's VPN mode; device-protected storage, so readable before first unlock.
+    std::string profile = "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml";
+    std::string dashboard_url = "https://cdash.koi.ci";
+    int watchdog_ms = 1000;
+    int mihomo_restart_ms = 1000;
+    int app_start_grace_ms = 3000;
+    int notification_refresh_ms = 2000;
+};
+
+struct DashboardConfig {
+    std::string secret;
+    int port = 9090;
+};
+
+void read_string(const Json& settings, const char* key, std::string& value) {
+    const auto field = settings.find(key);
+    if (field == settings.end() || !field->is_string()) return;
+    const auto& candidate = field->get_ref<const std::string&>();
+    if (!candidate.empty()) value = candidate;
+}
+
+int read_interval(const Json& settings, const char* key, int fallback,
+                  int minimum = 200, int maximum = 60000) {
+    const auto field = settings.find(key);
+    if (field == settings.end() || !field->is_number_integer()) return fallback;
+    const auto value = field->get<long long>();
+    return value >= minimum && value <= maximum ? static_cast<int>(value) : fallback;
+}
+
+Config load_config() {
+    Config config;
+    std::ifstream input(kConfigFile);
+    Json settings = input ? Json::parse(input, nullptr, false) : Json();
+    if (!settings.is_object()) {
+        std::cerr << "Cannot read daemon configuration: " << kConfigFile
+                  << "; using defaults\n";
+        settings = Json::object();
+    }
+
+    read_string(settings, "workdir", config.workdir);
+    read_string(settings, "binary", config.binary);
+    read_string(settings, "profile", config.profile);
+    read_string(settings, "dashboard_url", config.dashboard_url);
+    config.watchdog_ms = read_interval(
+            settings, "watchdog_interval_ms", config.watchdog_ms);
+    config.mihomo_restart_ms = read_interval(
+            settings, "mihomo_restart_delay_ms", config.mihomo_restart_ms);
+    config.app_start_grace_ms = read_interval(
+            settings, "app_start_grace_ms", config.app_start_grace_ms);
+    config.notification_refresh_ms = read_interval(
+            settings, "notification_refresh_interval_ms", config.notification_refresh_ms, 500);
+    return config;
+}
+
+int parse_controller_port(std::string_view address, int fallback) {
+    const auto colon = address.rfind(':');
+    if (colon == std::string_view::npos) return fallback;
+    const auto text = address.substr(colon + 1);
+    int port = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), port);
+    return result.ec == std::errc{} && result.ptr == text.data() + text.size() &&
+                   port >= 1 && port <= 65535
+            ? port : fallback;
+}
+
+DashboardConfig load_dashboard_config(const std::string& profile_path) {
+    DashboardConfig dashboard;
+    try {
+        const auto profile = YAML::LoadFile(profile_path);
+        if (!profile.IsMap()) {
+            std::cerr << "Mihomo profile must be a YAML mapping\n";
+            return dashboard;
+        }
+        const auto secret = profile["secret"];
+        if (secret.IsScalar()) dashboard.secret = secret.as<std::string>();
+        const auto controller = profile["external-controller"];
+        if (controller.IsScalar()) {
+            dashboard.port = parse_controller_port(
+                    controller.as<std::string>(), dashboard.port);
+        }
+    } catch (const YAML::Exception&) {
+        std::cerr << "Cannot read Mihomo profile: " << profile_path << '\n';
+    }
+    return dashboard;
+}
+
+bool write_all(int fd, std::string_view data) {
+    size_t offset = 0;
+    while (offset < data.size()) {
+        const ssize_t count = write(fd, data.data() + offset, data.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        offset += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+bool send_all(int fd, std::string_view data) {
+    size_t offset = 0;
+    while (offset < data.size()) {
+        const ssize_t count = send(
+                fd, data.data() + offset, data.size() - offset, MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        offset += static_cast<size_t>(count);
+    }
+    return true;
+}
+
+struct AbstractSocketAddress {
+    sockaddr_un address{};
+    socklen_t length;
+
+    template <size_t N>
+    explicit AbstractSocketAddress(const char (&name)[N])
+        : length(static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + N)) {
+        static_assert(N <= sizeof(address.sun_path), "abstract socket name too long");
+        address.sun_family = AF_UNIX;
+        memcpy(address.sun_path + 1, name, N - 1);
+    }
+};
+
+int listen_control_socket() {
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    AbstractSocketAddress endpoint(kControlSocketName);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length) != 0 ||
+        listen(fd, 8) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int connect_control_socket() {
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    AbstractSocketAddress endpoint(kControlSocketName);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool join_private_cgroup() {
+    if (mkdir(kCgroupDirectory, 0755) != 0 && errno != EEXIST) return false;
+    struct stat info {};
+    if (lstat(kCgroupDirectory, &info) != 0 || !S_ISDIR(info.st_mode)) return false;
+
+    const int fd = open(kCgroupProcesses, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    const std::string pid = std::to_string(getpid()) + "\n";
+    const bool moved = write_all(fd, pid);
+    const int close_result = close(fd);
+    return moved && close_result == 0;
+}
+
+void leave_private_cgroup() {
+    const std::string root_processes = std::string(kCgroupRoot) + "/cgroup.procs";
+    const int fd = open(root_processes.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) {
+        const std::string pid = std::to_string(getpid()) + "\n";
+        (void)write_all(fd, pid);
+        close(fd);
+    }
+    (void)rmdir(kCgroupDirectory);
+}
+
+uid_t bridge_uid() {
+    struct stat info {};
+    return lstat(kBridgeData, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid >= 10000
+            ? info.st_uid : static_cast<uid_t>(-1);
+}
+
+bool write_app_config(const Config& config, const DashboardConfig& dashboard) {
+    const uid_t uid = bridge_uid();
+    if (uid == static_cast<uid_t>(-1)) return false;
+
+    const std::string files = std::string(kBridgeData) + "/files";
+    if (mkdir(files.c_str(), 0700) != 0 && errno != EEXIST) return false;
+    struct stat info {};
+    if (lstat(files.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) return false;
+    if (info.st_uid != uid && chown(files.c_str(), uid, uid) != 0) return false;
+
+    const std::string payload = Json{{"base_url", config.dashboard_url},
+                                     {"hostname", "127.0.0.1"},
+                                     {"port", dashboard.port},
+                                     {"secret", dashboard.secret},
+                                     {"refresh_interval_ms", config.notification_refresh_ms}}
+                                        .dump() + "\n";
+    const std::string staged = std::string(kPanelFile) + ".tmp";
+    const int fd = open(staged.c_str(),
+                        O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+
+    bool ok = fchown(fd, uid, uid) == 0 && fchmod(fd, 0600) == 0;
+    if (ok) ok = write_all(fd, payload);
+    if (ok) ok = fsync(fd) == 0;
+    if (close(fd) != 0) ok = false;
+    if (ok) ok = rename(staged.c_str(), kPanelFile) == 0;
+    if (!ok) unlink(staged.c_str());
+    return ok;
+}
+
+bool reap_process(pid_t pid, int* status = nullptr) {
+    int local_status = 0;
+    pid_t result;
+    do {
+        result = waitpid(pid, &local_status, WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    if (result == pid) {
+        if (status != nullptr) *status = local_status;
+        return true;
+    }
+    return result < 0 && errno == ECHILD;
+}
+
+bool wait_for_process(pid_t pid, std::chrono::milliseconds timeout) {
+    const auto deadline = Clock::now() + timeout;
+    int status = 0;
+    while (!reap_process(pid, &status)) {
+        if (Clock::now() >= deadline) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+pid_t fork_am() {
+    const pid_t parent = getpid();
+    const pid_t child = fork();
+    if (child == 0) {
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
+        const int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (nullfd >= 0) {
+            dup2(nullfd, STDIN_FILENO);
+            dup2(nullfd, STDOUT_FILENO);
+            dup2(nullfd, STDERR_FILENO);
+            if (nullfd > STDERR_FILENO) close(nullfd);
+        }
+    }
+    return child;
+}
+
+bool start_notification_app() {
+    const pid_t child = fork_am();
+    if (child < 0) return false;
+    if (child == 0) {
+        execl("/system/bin/am", "am", "start-foreground-service", "-n",
+              kBridgeComponent, static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    return wait_for_process(child, std::chrono::seconds(3));
+}
+
+enum class SocketClaim { Occupied, Claimed, Error };
+
+SocketClaim try_claim_bridge_socket() {
+    const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return SocketClaim::Error;
+    AbstractSocketAddress endpoint(kBridgeAliveSocket);
+    const int result = bind(
+            fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length);
+    const int saved_errno = errno;
+    close(fd);
+    if (result == 0) return SocketClaim::Claimed;
+    return saved_errno == EADDRINUSE ? SocketClaim::Occupied : SocketClaim::Error;
+}
+
+void kill_bridge_process() {
+    DIR* proc = opendir("/proc");
+    if (proc == nullptr) return;
+    const std::string wanted(kBridgeProcess);
+    while (dirent* entry = readdir(proc)) {
+        char* end = nullptr;
+        const long pid = strtol(entry->d_name, &end, 10);
+        if (pid <= 0 || end == nullptr || *end != '\0') continue;
+        std::ifstream cmdline("/proc/" + std::string(entry->d_name) + "/cmdline");
+        std::string argv0;
+        if (std::getline(cmdline, argv0, '\0') && argv0 == wanted)
+            kill(static_cast<pid_t>(pid), SIGKILL);
+    }
+    closedir(proc);
+}
+
+void stop_notification_app() {
+    const pid_t child = fork_am();
+    if (child < 0) return;
+    if (child == 0) {
+        execl("/system/bin/am", "am", "stopservice", "-n", kBridgeComponent,
+              static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    (void)wait_for_process(child, std::chrono::seconds(3));
+    // A stopped service releases its alive socket; a stuck one loses its process instead.
+    const auto deadline = Clock::now() + std::chrono::seconds(2);
+    while (Clock::now() < deadline) {
+        if (try_claim_bridge_socket() == SocketClaim::Claimed) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    kill_bridge_process();
+}
+
+struct Daemon {
+    Config config;
+    DashboardConfig dashboard;
+    pid_t mihomo_pid = -1;
+    bool app_config_written = false;
+    Clock::time_point next_mihomo_start = Clock::now();
+    Clock::time_point next_app_check = Clock::now();
+
+    bool enabled() const { return access(kEnabledFile, F_OK) == 0; }
+
+    void start_mihomo() {
+        const pid_t parent = getpid();
+        const pid_t child = fork();
+        if (child < 0) {
+            next_mihomo_start = Clock::now() +
+                    std::chrono::milliseconds(config.mihomo_restart_ms);
+            return;
+        }
+        if (child == 0) {
+            if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
+            if (chdir(config.workdir.c_str()) != 0) _exit(126);
+            execl(config.binary.c_str(), config.binary.c_str(), "-d", config.workdir.c_str(),
+                  "-f", config.profile.c_str(), static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        mihomo_pid = child;
+    }
+
+    void reap_mihomo() {
+        if (mihomo_pid <= 0 || !reap_process(mihomo_pid)) return;
+        mihomo_pid = -1;
+        next_mihomo_start = Clock::now() +
+                std::chrono::milliseconds(config.mihomo_restart_ms);
+    }
+
+    void launch_app() {
+        (void)start_notification_app();
+        next_app_check = Clock::now() +
+                std::chrono::milliseconds(config.app_start_grace_ms);
+    }
+
+    void start() {
+        start_mihomo();
+        dashboard = load_dashboard_config(config.profile);
+        app_config_written = write_app_config(config, dashboard);
+        if (app_config_written) {
+            launch_app();
+        } else {
+            std::cerr << "Cannot write APK configuration: " << kPanelFile << '\n';
+            next_app_check = Clock::now() + std::chrono::milliseconds(config.watchdog_ms);
+        }
+    }
+
+    void maintain() {
+        const auto now = Clock::now();
+        reap_mihomo();
+        if (mihomo_pid <= 0 && now >= next_mihomo_start && enabled()) start_mihomo();
+        if (now < next_app_check) return;
+
+        if (!app_config_written) {
+            app_config_written = write_app_config(config, dashboard);
+            if (app_config_written) launch_app();
+            else next_app_check = now + std::chrono::milliseconds(config.watchdog_ms);
+            return;
+        }
+
+        if (try_claim_bridge_socket() == SocketClaim::Claimed) {
+            launch_app();
+        } else {
+            next_app_check = now + std::chrono::milliseconds(config.watchdog_ms);
+        }
+    }
+
+    std::string status() const {
+        return Json{{"running", true},
+                    {"mihomo_running", mihomo_pid > 0},
+                    {"mihomo_pid", mihomo_pid > 0 ? mihomo_pid : 0}}
+                .dump() + "\n";
+    }
+
+    void stop_mihomo() {
+        if (mihomo_pid <= 0) return;
+        kill(mihomo_pid, SIGTERM);
+        (void)wait_for_process(mihomo_pid, std::chrono::seconds(2));
+        mihomo_pid = -1;
+    }
+
+    void stop() {
+        stop_mihomo();
+        stop_notification_app();
+    }
+};
+
+void handle_client(int server, Daemon& daemon) {
+    const int fd = accept4(server, nullptr, nullptr, SOCK_CLOEXEC);
+    if (fd < 0) return;
+    ucred credentials {};
+    socklen_t size = sizeof(credentials);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 ||
+        credentials.uid != 0) {
+        close(fd);
+        return;
+    }
+
+    const timeval timeout{1, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    char buffer[64] {};
+    const ssize_t count = recv(fd, buffer, sizeof(buffer) - 1, 0);
+    if (count > 0) {
+        const std::string command = trim(
+                std::string(buffer, static_cast<size_t>(count)));
+        std::string reply;
+        if (command == "STATUS") reply = daemon.status();
+        else if (command == "STOP") {
+            stopping = 1;
+            reply = "OK\n";
+        } else reply = "ERROR unknown command\n";
+        (void)send_all(fd, reply);
+    }
+    close(fd);
+}
+
+int client_command(int argc, char** argv) {
+    std::string command;
+    if (argc == 2 && std::string(argv[1]) == "--status") command = "STATUS\n";
+    else if (argc == 2 && std::string(argv[1]) == "--stop") command = "STOP\n";
+    else return 2;
+
+    const int fd = connect_control_socket();
+    if (fd < 0) return 1;
+    const timeval timeout{1, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    if (!send_all(fd, command)) {
+        close(fd);
+        return 1;
+    }
+    char response[1024] {};
+    const ssize_t count = recv(fd, response, sizeof(response) - 1, 0);
+    close(fd);
+    if (count <= 0) return 1;
+    std::cout.write(response, count);
+    return strncmp(response, "ERROR", 5) == 0 ? 1 : 0;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 1) return client_command(argc, argv);
+
+    Daemon daemon;
+    daemon.config = load_config();
+    if (!daemon.enabled()) return 1;
+
+    const int server = listen_control_socket();
+    if (server < 0) return 1;
+    signal(SIGTERM, on_signal);
+    signal(SIGINT, on_signal);
+    signal(SIGPIPE, SIG_IGN);
+    (void)setsid();
+
+    if (!join_private_cgroup()) {
+        std::cerr << "Cannot enter private cgroup: " << kCgroupDirectory << '\n';
+        close(server);
+        return 1;
+    }
+
+    daemon.start();
+    while (!stopping && daemon.enabled()) {
+        pollfd descriptor{server, POLLIN, 0};
+        (void)poll(&descriptor, 1, 200);
+        if (descriptor.revents & POLLIN) handle_client(server, daemon);
+        if (stopping || !daemon.enabled()) break;
+        daemon.maintain();
+    }
+
+    close(server);
+    daemon.stop();
+    leave_private_cgroup();
+    return 0;
+}

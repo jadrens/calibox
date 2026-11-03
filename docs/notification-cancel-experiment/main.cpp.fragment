@@ -1,0 +1,20 @@
+// Archived from cpp/src/main.cpp before removing the app_process experiment.
+// The existing notify_shell() posted with tag "mihomo" as UID 2000.
+void cancel_notification() {
+#ifdef MIHOMOD_ANDROID
+    pid_t p = fork();
+    if (p == 0) {
+        if (setenv("CLASSPATH", "/data/adb/mihomo/notification-cancel.jar", 1) != 0)
+            _exit(126);
+        execl("/system/bin/app_process", "app_process", "/system/bin",
+              "NotificationCancel", "mihomo", "2020", static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    if (p > 0) {
+        while (waitpid(p, nullptr, 0) < 0 && errno == EINTR) {}
+    }
+#endif
+}
+
+// At the end of main(), after daemon.stop_child():
+// if (daemon.cfg.notify) cancel_notification();

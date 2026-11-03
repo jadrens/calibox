@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native app palette; values-v31 swaps in the wallpaper-based system palette. -->
+<resources>
+    <color name="app_background">#FFF6F7FB</color>
+    <color name="app_surface">#FFFFFFFF</color>
+    <color name="app_surface_variant">#FFE9ECF3</color>
+    <color name="app_on_surface">#FF1A1C21</color>
+    <color name="app_on_surface_variant">#FF5B6070</color>
+    <color name="app_primary">#FF3A5BC7</color>
+    <color name="app_on_primary">#FFFFFFFF</color>
+    <color name="app_primary_container">#FFDCE2FF</color>
+    <color name="app_on_primary_container">#FF102065</color>
+    <color name="app_outline">#FFD3D7E0</color>
+    <color name="app_ripple">#1F000000</color>
+    <color name="app_good">#FF2E9D57</color>
+    <color name="app_warn">#FFB8941F</color>
+    <color name="app_bad">#FFD8652A</color>
+    <color name="app_error">#FFC93B3B</color>
+    <color name="app_download">#FF137A43</color>
+    <color name="app_upload">#FF1769AA</color>
+</resources>
