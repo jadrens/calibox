@@ -151,4 +151,4 @@ Mihomo 异常退出时，只要 `.enabled` 存在，守护进程会在 `mihomo_r
 
 Mihomo 自身仍会写入 `work-dir/cache.db` 等运行文件；APK 除启动时读取一次初始配置外，只执行通知和 Mihomo API 所需操作。
 
-代理组的品牌图标来自 [lobe-icons](https://github.com/lobehub/lobe-icons)（MIT），由 `android/tools/svg2vd.py` 转成 VectorDrawable（`res/drawable/ic_brand_*.xml`）。
+代理组图标都在 `res/drawable/ic_brand_*.xml`。AI 品牌来自 [lobe-icons](https://github.com/lobehub/lobe-icons)（MIT），由 `android/tools/svg2vd.py` 转换；其余品牌（[Simple Icons](https://simpleicons.org)，CC0）、通用图标（[Material Design Icons](https://pictogrammers.com/library/mdi/)）和国旗（[country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons)，MIT）由 `android/tools/gen_icons.py` 按固定版本从 npm 拉取后生成，加图标就往它的 `ICONS` 里加一项，再在 `Brands.BRANDS` 里配关键词。

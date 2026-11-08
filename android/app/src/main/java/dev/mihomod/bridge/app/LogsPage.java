@@ -21,19 +21,30 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import dev.mihomod.bridge.R;
+import dev.mihomod.bridge.VpnCore;
 
 /** Streams /logs; newest entries first, capped so long sessions stay light. */
 final class LogsPage extends Page {
     private static final int LIMIT = 1500;
+    /** Written by mihomod from the kernel's stdout (root mode). */
+    private static final String ROOT_LOG = "/data/adb/mihomo/mihomo.log";
+    /** logrus text lines: time="2026-11-08T10:41:24.1+08:00" level=info msg="..." */
+    private static final Pattern LOG_LINE = Pattern.compile(
+            "^time=\"[^\"]*T(\\d{2}:\\d{2}:\\d{2})[^\"]*\" level=(\\w+) msg=\"(.*)\"$");
 
     private static final class Entry {
         final String time;
@@ -72,6 +83,12 @@ final class LogsPage extends Page {
                 new String[]{"debug", "info", "warning", "error"},
                 new String[]{"Debug", "Info", "Warning", "Error"}).listener(value -> {
                     Prefs.get(activity).edit().putString(Prefs.LOG_LEVEL, value).apply();
+                    // Entries of the old level would otherwise stay mixed into the new view.
+                    entries.clear();
+                    synchronized (pending) {
+                        pending.clear();
+                    }
+                    apply();
                     restart();
                 });
         levels.select(level());
@@ -113,6 +130,9 @@ final class LogsPage extends Page {
             pauseButton.setImageResource(paused ? R.drawable.ic_play : R.drawable.ic_pause);
             if (!paused) flush();
         });
+        ImageView load = Ui.iconButton(activity, R.drawable.ic_refresh,
+                activity.getString(R.string.logs_load_file));
+        load.setOnClickListener(v -> loadFile());
         ImageView clear = Ui.iconButton(activity, R.drawable.ic_delete,
                 activity.getString(R.string.logs_clear));
         clear.setOnClickListener(v -> {
@@ -122,8 +142,87 @@ final class LogsPage extends Page {
             }
             apply();
         });
+        bar.addView(load);
         bar.addView(pauseButton);
         bar.addView(clear);
+    }
+
+    /**
+     * Shows the tail of the kernel's log file as a snapshot and pauses the live stream, so it
+     * works even when the controller's /logs stream does not.
+     */
+    private void loadFile() {
+        boolean vpn = VpnCore.vpnMode(activity);
+        File vpnLog = VpnCore.log(activity);
+        activity.async(() -> vpn ? tail(vpnLog) : rootTail(), text -> {
+            List<Entry> loaded = parse(text);
+            paused = true;
+            if (pauseButton != null) pauseButton.setImageResource(R.drawable.ic_play);
+            synchronized (pending) {
+                pending.clear();
+            }
+            entries.clear();
+            for (Entry entry : loaded) entries.addFirst(entry);
+            while (entries.size() > LIMIT) entries.removeLast();
+            apply();
+            activity.toast(loaded.isEmpty() ? activity.getString(R.string.logs_file_empty)
+                    : activity.getString(R.string.logs_file_loaded, loaded.size()));
+        }, e -> activity.toast(activity.getString(R.string.logs_file_failed,
+                MainActivity.message(e))));
+    }
+
+    private static String rootTail() throws IOException {
+        Root.Result result = Root.run("[ -f " + ROOT_LOG + " ] && tail -n " + LIMIT + " "
+                + ROOT_LOG, 15);
+        // A missing file (exit 1, no output) just means nothing was written yet.
+        if (!result.ok() && !result.output.trim().isEmpty())
+            throw new IOException(result.output.trim());
+        return result.output;
+    }
+
+    /** Last 512 KiB of the file, which covers LIMIT lines of typical length. */
+    private static String tail(File file) throws IOException {
+        if (!file.isFile()) return "";
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long start = Math.max(0, input.length() - 512 * 1024);
+            byte[] bytes = new byte[(int) (input.length() - start)];
+            input.seek(start);
+            input.readFully(bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            // Drop the partial first line when the window starts mid-file.
+            if (start > 0) text = text.substring(text.indexOf('\n') + 1);
+            return text;
+        }
+    }
+
+    private static List<Entry> parse(String text) {
+        List<Entry> result = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            line = line.trim();
+            if (line.isEmpty()) continue;
+            Matcher match = LOG_LINE.matcher(line);
+            if (match.matches()) {
+                result.add(new Entry(match.group(1), match.group(2), unescape(match.group(3))));
+            } else {
+                result.add(new Entry("", "", line));
+            }
+        }
+        int extra = result.size() - LIMIT;
+        return extra > 0 ? result.subList(extra, result.size()) : result;
+    }
+
+    private static String unescape(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(++i);
+                out.append(next == 'n' ? '\n' : next == 't' ? '\t' : next);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     private String level() { return Prefs.get(activity).getString(Prefs.LOG_LEVEL, "info"); }
@@ -148,6 +247,9 @@ final class LogsPage extends Page {
         stop();
         Controller api = activity.api();
         streamKey = api.describe() + "|" + api.secret + "|" + level();
+        // mihomo sends no response until the first entry of this level, so a quiet level gives
+        // no sign of success; drop the failure note from the previous attempt instead.
+        if (empty != null && entries.isEmpty()) empty.setText(R.string.logs_waiting);
         stream = api.stream("/logs?level=" + level(), 0, line -> {
             try {
                 JSONObject value = new JSONObject(line);

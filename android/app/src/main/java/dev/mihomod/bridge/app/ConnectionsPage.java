@@ -37,6 +37,8 @@ final class ConnectionsPage extends Page {
         String type;
         String process;
         String rule;
+        /** Logo of the site set when a GeoSite rule matched, else 0. */
+        int ruleIcon;
         String chain;
         String source;
         long start;
@@ -205,6 +207,8 @@ final class ConnectionsPage extends Page {
         conn.source = meta.optString("sourceIP");
         String payload = item.optString("rulePayload");
         conn.rule = item.optString("rule") + (payload.isEmpty() ? "" : "(" + payload + ")");
+        conn.ruleIcon = "GeoSite".equalsIgnoreCase(item.optString("rule")) && !payload.isEmpty()
+                ? Brands.geosite(payload) : 0;
         JSONArray chains = item.optJSONArray("chains");
         conn.chain = chains != null && chains.length() > 0 ? chains.optString(0) : "";
         conn.upload = item.optLong("upload");
@@ -314,6 +318,7 @@ final class ConnectionsPage extends Page {
         TextView network;
         TextView process;
         TextView totals;
+        ImageView ruleIcon;
         TextView chain;
         TextView speed;
         ImageView close;
@@ -362,6 +367,9 @@ final class ConnectionsPage extends Page {
                 second.addView(holder.totals, Ui.margins(Ui.wrap(), activity, 8, 0, 10, 0));
                 card.addView(second, Ui.matchWidth());
                 LinearLayout third = Ui.horizontal(activity);
+                holder.ruleIcon = new ImageView(activity);
+                third.addView(holder.ruleIcon, Ui.margins(new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 14), Ui.dp(activity, 14)), activity, 0, 0, 6, 0));
                 holder.chain = Ui.single(Ui.text(activity, "", 12, R.color.app_on_surface_variant));
                 third.addView(holder.chain, Ui.weight(1));
                 holder.speed = Ui.text(activity, "", 12, R.color.app_download);
@@ -380,6 +388,8 @@ final class ConnectionsPage extends Page {
             holder.network.setText(conn.network + (conn.type.isEmpty() ? "" : " · " + conn.type));
             holder.process.setText(conn.process);
             holder.totals.setText("↓ " + Ui.bytes(conn.download) + "  ↑ " + Ui.bytes(conn.upload));
+            holder.ruleIcon.setImageResource(conn.ruleIcon);
+            holder.ruleIcon.setVisibility(conn.ruleIcon == 0 ? View.GONE : View.VISIBLE);
             holder.chain.setText(conn.rule.isEmpty() ? conn.chain : conn.rule + " › " + conn.chain);
             long speed = conn.downloadSpeed + conn.uploadSpeed;
             holder.speed.setText(speed > 0 ? "↓ " + Ui.rate(conn.downloadSpeed) + " ↑ "

@@ -51,6 +51,8 @@ public final class MainActivity extends Activity {
     private int current = -1;
     private boolean resumed;
     private boolean destroyed;
+    /** Keeps the header's connection state current on every tab, not just the home page. */
+    private final Runnable statusPoll = this::pollStatus;
 
     private TextView titleView;
     private TextView subtitleView;
@@ -116,10 +118,13 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         if (current >= 0) pages[current].onShow();
+        main.removeCallbacks(statusPoll);
+        main.post(statusPoll);
     }
 
     @Override protected void onPause() {
         resumed = false;
+        main.removeCallbacks(statusPoll);
         if (current >= 0) pages[current].onHide();
         super.onPause();
     }
@@ -213,6 +218,16 @@ public final class MainActivity extends Activity {
     }
 
     void setSubtitle(String value) { subtitleView.setText(value); }
+
+    private void pollStatus() {
+        if (!resumed || destroyed) return;
+        Controller api = api();
+        async(() -> api.json("/version").optString("version",
+                        getString(R.string.home_unknown_version)),
+                core -> setSubtitle(getString(R.string.home_subtitle_connected, core)),
+                e -> setSubtitle(getString(R.string.home_subtitle_disconnected)));
+        main.postDelayed(statusPoll, 5000);
+    }
 
     void toast(String message) {
         if (!destroyed) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();

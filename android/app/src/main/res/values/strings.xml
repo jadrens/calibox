@@ -135,6 +135,10 @@
     <string name="logs_clear">Clear</string>
     <string name="logs_stream_failed">Can\'t reach the log stream, retrying in 3 s</string>
     <string name="logs_no_match">No matching logs</string>
+    <string name="logs_load_file">Load the log file</string>
+    <string name="logs_file_loaded">Last %1$d lines of the log file; tap play for live logs</string>
+    <string name="logs_file_empty">The log file is empty; the core only writes entries at its own log level (Manage page)</string>
+    <string name="logs_file_failed">Can\'t read the log file: %1$s</string>
 
     <!-- Manage: deployment -->
     <string name="deploy_title">Deployment and profile</string>
