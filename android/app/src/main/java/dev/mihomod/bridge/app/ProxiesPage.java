@@ -556,11 +556,12 @@ final class ProxiesPage extends Page {
 
     /**
      * Name suffixes (after the last '_') of server-side relay nodes, which carry no dialer-proxy:
-     * v + relay location + optional number + t (anytls) or u (hy2), e.g. vhk1u, vjp1t. Matched
-     * by shape rather than listed, so relays added to clash-config-generator's transit.py
-     * RELAY_SUFFIXES are recognized without changing the app.
+     * any _v + location, optionally followed by a number and a protocol letter, e.g. vhk1u (hy2),
+     * vjp1t (anytls), vhk. Matched by shape rather than listed, so relays added to
+     * clash-config-generator's transit.py RELAY_SUFFIXES are recognized without changing the app.
      */
-    private static final Pattern RELAY_SUFFIX = Pattern.compile("^v[a-z]+\\d*[tu]$");
+    private static final Pattern RELAY_SUFFIX = Pattern.compile("^v[a-z]+\\d*[a-z]?$",
+            Pattern.CASE_INSENSITIVE);
 
     private static boolean isRelay(String name) {
         int cut = name.lastIndexOf('_');
@@ -817,50 +818,6 @@ final class ProxiesPage extends Page {
         }
     }
 
-    // Group name keywords to brand logos, first match wins. "=" means a whole word of the name.
-    private static final Object[][] BRANDS = {
-            {"openai", R.drawable.ic_brand_openai},
-            {"chatgpt", R.drawable.ic_brand_openai},
-            {"=gpt", R.drawable.ic_brand_openai},
-            {"anthropic", R.drawable.ic_brand_anthropic},
-            {"claude", R.drawable.ic_brand_claude},
-            {"gemini", R.drawable.ic_brand_gemini},
-            {"bard", R.drawable.ic_brand_gemini},
-            {"google", R.drawable.ic_brand_google},
-            {"谷歌", R.drawable.ic_brand_google},
-            {"=meta", R.drawable.ic_brand_meta},
-            {"llama", R.drawable.ic_brand_meta},
-            {"microsoft", R.drawable.ic_brand_microsoft},
-            {"微软", R.drawable.ic_brand_microsoft},
-            {"copilot", R.drawable.ic_brand_microsoft},
-            {"=bing", R.drawable.ic_brand_microsoft},
-            {"azure", R.drawable.ic_brand_microsoft},
-            {"apple", R.drawable.ic_brand_apple},
-            {"苹果", R.drawable.ic_brand_apple},
-            {"grok", R.drawable.ic_brand_grok},
-            {"=xai", R.drawable.ic_brand_grok},
-            {"deepseek", R.drawable.ic_brand_deepseek},
-            {"perplexity", R.drawable.ic_brand_perplexity},
-            {"mistral", R.drawable.ic_brand_mistral},
-            {"=ai", R.drawable.ic_brand_ai},
-            {"otherai", R.drawable.ic_brand_ai},
-            {"=genai", R.drawable.ic_brand_ai},
-            {"=aigc", R.drawable.ic_brand_ai},
-            {"=llm", R.drawable.ic_brand_ai},
-            {"人工智能", R.drawable.ic_brand_ai},
-    };
-
-    private static int brandIcon(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        List<String> words = Arrays.asList(lower.split("[^a-z0-9]+"));
-        for (Object[] brand : BRANDS) {
-            String key = (String) brand[0];
-            boolean match = key.startsWith("=") ? words.contains(key.substring(1)) : lower.contains(key);
-            if (match) return (int) brand[1];
-        }
-        return 0;
-    }
-
     private static final class HeaderHolder {
         LinearLayout root;
         ImageView brand;
@@ -920,7 +877,7 @@ final class ProxiesPage extends Page {
         ((LinearLayout) convert).setPadding(Ui.dp(activity, row.depth * 12), Ui.dp(activity, 8),
                 0, Ui.dp(activity, 2));
         holder.name.setText(row.label);
-        int brand = brandIcon(row.label);
+        int brand = Brands.icon(row.label);
         holder.brand.setImageResource(brand);
         holder.brand.setVisibility(brand == 0 ? View.GONE : View.VISIBLE);
         holder.root.setOnClickListener(v -> toggle(row.key));

@@ -32,6 +32,10 @@ using Json = nlohmann::json;
 constexpr const char* kDeploymentDirectory = "/data/adb/mihomo";
 constexpr const char* kEnabledFile = "/data/adb/mihomo/.enabled";
 constexpr const char* kConfigFile = "/data/adb/mihomo/config.json";
+// The kernel's stdout/stderr; it holds what the core prints at its own log-level.
+constexpr const char* kLogFile = "/data/adb/mihomo/mihomo.log";
+constexpr const char* kLogBackup = "/data/adb/mihomo/mihomo.log.1";
+constexpr off_t kLogLimit = 2 * 1024 * 1024;
 constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/mihomod";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/mihomod/cgroup.procs";
@@ -364,6 +368,39 @@ void stop_notification_app() {
     kill_bridge_process();
 }
 
+// Keeps mihomo.log under kLogLimit. The kernel writes with O_APPEND, so after the copy the
+// truncate makes its next write land at the start of the emptied file.
+void rotate_log() {
+    struct stat info {};
+    if (stat(kLogFile, &info) != 0 || info.st_size <= kLogLimit) return;
+    const int in = open(kLogFile, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return;
+    const std::string staged = std::string(kLogBackup) + ".new";
+    const int out = open(staged.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    bool ok = out >= 0;
+    char buffer[65536];
+    while (ok) {
+        const ssize_t count = read(in, buffer, sizeof(buffer));
+        if (count == 0) break;
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        for (ssize_t done = 0; ok && done < count;) {
+            const ssize_t written = write(out, buffer + done, count - done);
+            if (written < 0 && errno != EINTR) ok = false;
+            else if (written > 0) done += written;
+        }
+    }
+    close(in);
+    if (out >= 0) close(out);
+    if (ok) ok = rename(staged.c_str(), kLogBackup) == 0;
+    if (!ok) unlink(staged.c_str());
+    // Truncate even when the copy failed so the log cannot fill the partition.
+    (void)truncate(kLogFile, 0);
+}
+
 struct Daemon {
     Config config;
     DashboardConfig dashboard;
@@ -385,6 +422,13 @@ struct Daemon {
         if (child == 0) {
             if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
             if (chdir(config.workdir.c_str()) != 0) _exit(126);
+            const int nullfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+            if (nullfd >= 0) dup2(nullfd, STDIN_FILENO);
+            const int logfd = open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+            if (logfd >= 0) {
+                dup2(logfd, STDOUT_FILENO);
+                dup2(logfd, STDERR_FILENO);
+            }
             execl(config.binary.c_str(), config.binary.c_str(), "-d", config.workdir.c_str(),
                   "-f", config.profile.c_str(), static_cast<char*>(nullptr));
             _exit(127);
@@ -420,6 +464,7 @@ struct Daemon {
     void maintain() {
         const auto now = Clock::now();
         reap_mihomo();
+        rotate_log();
         if (mihomo_pid <= 0 && now >= next_mihomo_start && enabled()) start_mihomo();
         if (now < next_app_check) return;
 
