@@ -10,3 +10,27 @@
 /docs/legacy/
 /dist/clash_profile.yaml
 /dist/work-dir/cache.db
+
+# Local tools, caches and runtime credentials
+.ai-data/
+.ai-criteria/
+.claude/
+.agents/
+.codex/
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.venv/
+cache/
+backups/
+*.log
+*.dat
+.env
+.env.*
+!.env.example
+!.env.sample
+.DS_Store
+Thumbs.db
+/dist/
+/*.tar.gz
