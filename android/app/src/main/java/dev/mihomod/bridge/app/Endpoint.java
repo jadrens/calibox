@@ -18,7 +18,7 @@ import dev.mihomod.bridge.VpnCore;
  * either ran, the shared profile itself is read. A manual address in the settings wins over both.
  */
 final class Endpoint {
-    static final String DEFAULT_DASHBOARD = "https://cdash.koi.ci";
+    static final String DEFAULT_DASHBOARD = "https://metacubex.github.io/metacubexd";
 
     final String host;
     final int port;

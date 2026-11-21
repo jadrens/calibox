@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="widget_label">calibox 开关</string>
+    <string name="widget_add">添加桌面开关</string>
+    <string name="widget_add_from_launcher">请从桌面的小部件列表添加 calibox 开关</string>
+    <string name="widget_description">从桌面启动或停止 calibox</string>
+    <string name="widget_on">已开启</string>
+    <string name="widget_off">已关闭</string>
+    <string name="widget_setup">待设置</string>
+    <string name="widget_accessibility">%1$s，%2$s。%3$s</string>
     <string name="web_panel">网页面板</string>
-    <string name="panel_label">Mihomo 面板</string>
+    <string name="panel_label">calibox 面板</string>
 
     <!-- Common -->
     <string name="refresh">刷新</string>
@@ -20,7 +28,8 @@
     <string name="nav_proxies">代理</string>
     <string name="nav_connections">连接</string>
     <string name="nav_logs">日志</string>
-    <string name="nav_settings">管理</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_dashboard">仪表盘</string>
 
     <!-- Overview -->
     <string name="home_checking">正在检查服务…</string>
@@ -33,6 +42,7 @@
     <string name="home_total_down">总下载</string>
     <string name="home_total_up">总上传</string>
     <string name="home_connections">连接</string>
+    <string name="home_traffic">网速</string>
     <string name="home_memory">内存</string>
     <string name="home_proxy">代理</string>
     <string name="home_tun_mode">TUN 模式</string>
@@ -42,16 +52,14 @@
     <string name="mode_direct">直连</string>
     <string name="home_core">核心</string>
     <string name="home_unknown_version">未知版本</string>
-    <string name="home_core_info">mihomo %1$s\n控制器 %2$s（%3$s）</string>
-    <string name="home_controller_info">控制器 %1$s（%2$s）</string>
-    <string name="home_subtitle_connected">已连接 · mihomo %s</string>
+    <string name="home_subtitle_connected">mihomo %s</string>
     <string name="home_subtitle_disconnected">未连接控制器</string>
     <string name="home_tun_on">TUN 已开启</string>
     <string name="home_tun_off">TUN 已关闭</string>
     <string name="home_tun_failed">切换 TUN 失败：%s</string>
     <string name="home_mode_failed">切换模式失败：%s</string>
     <string name="status_no_root">未获得 root 权限</string>
-    <string name="status_no_root_detail">管理服务需要 root；授权后点下方按钮重试，或在“管理”页切换到 VPN 模式</string>
+    <string name="status_no_root_detail">管理服务需要 root；授权后点下方按钮重试，或在“设置”页切换到 VPN 模式</string>
     <string name="status_request_root">请求 root 权限</string>
     <string name="status_not_installed">尚未安装</string>
     <string name="status_not_installed_detail">%s 中缺少守护进程或内核</string>
@@ -59,8 +67,8 @@
     <string name="status_kernel_down">守护进程运行中，内核未运行</string>
     <string name="status_waiting_kernel">等待内核重启</string>
     <string name="status_stopped">服务已停止</string>
-    <string name="status_stopped_detail">点击启动运行 mihomod</string>
-    <string name="status_no_profile_detail">缺少配置文件，请先在“管理”中导入</string>
+    <string name="status_stopped_detail">点 ▶ 运行 mihomod</string>
+    <string name="status_no_profile_detail">缺少配置文件，请先在“仪表盘 → 配置”中导入</string>
     <string name="status_import_profile">导入配置文件</string>
     <string name="status_starting">正在启动…</string>
     <string name="status_stopping">正在停止…</string>
@@ -68,10 +76,11 @@
     <string name="status_wait_timeout">等待服务状态超时</string>
     <string name="status_vpn_running">VPN 运行中</string>
     <string name="status_vpn_stopped">VPN 已停止</string>
-    <string name="status_vpn_stopped_detail">点“启动”即以 VPN 方式运行内置内核，无需 root</string>
-    <string name="status_vpn_detail">VPN 模式 · 内核 %s</string>
+    <string name="status_vpn_stopped_detail">点 ▶ 即以 VPN 方式运行内置内核，无需 root</string>
+    <string name="status_vpn_detail">VPN 模式</string>
 
     <!-- Proxies -->
+    <string name="vpn_api_timeout">VPN 内核在 120 秒内未报告 TUN 已启用</string>
     <string name="proxies_search">搜索节点或组（空格分隔多个词）</string>
     <string name="proxies_sort">排序</string>
     <string name="proxies_hide_dead">隐藏不可用节点</string>
@@ -81,8 +90,11 @@
     <string name="proxies_sort_latency">按延迟排序</string>
     <string name="proxies_sort_natural">原始顺序</string>
     <string name="proxies_none">没有代理组</string>
+    <string name="proxies_no_matches">没有匹配的节点、代理组或代理集合</string>
+    <string name="proxies_test_group">代理组延迟测试</string>
     <string name="proxies_read_failed">无法读取代理：%s</string>
     <string name="proxies_test_failed">测速失败：%s</string>
+    <string name="proxies_invalid_delay">控制器返回了无效的延迟结果</string>
     <string name="proxies_switch_failed">切换 %1$s 失败：%2$s</string>
     <string name="proxies_provider_updated">%s 已更新</string>
     <string name="proxies_provider_error">%1$s：%2$s</string>
@@ -133,23 +145,21 @@
     <string name="logs_no_match">没有匹配的日志</string>
     <string name="logs_load_file">读取日志文件</string>
     <string name="logs_file_loaded">已显示日志文件最后 %1$d 行，点播放恢复实时日志</string>
-    <string name="logs_file_empty">日志文件为空：内核只按自身的日志级别（“管理”页）写入</string>
+    <string name="logs_file_empty">日志文件为空：内核只按自身的日志级别（“设置 → 内核”）写入</string>
     <string name="logs_file_failed">读取日志文件失败：%1$s</string>
 
-    <!-- Manage: deployment -->
-    <string name="deploy_title">部署与配置</string>
+    <!-- Settings: deployment -->
+    <string name="deploy_title">部署</string>
     <string name="mode_title">运行方式</string>
     <string name="mode_root">Root（mihomod）</string>
     <string name="mode_vpn">VPN（免 root）</string>
     <string name="mode_root_hint">由 mihomod 以 root 身份运行 /data/adb/mihomo 中的内核。</string>
     <string name="mode_vpn_hint">App 通过 Android VPN 自行运行内置内核。进程规则、auto-route 和 Magisk 开机自启不可用；开机自启请用系统的“始终开启的 VPN”。</string>
     <string name="mode_stop_first">请先停止正在运行的服务再切换</string>
+    <string name="err_sync_selections">无法迁移代理组选择：%1$s</string>
     <string name="mode_switched">已切换为 %s</string>
     <string name="deploy_vpn_summary">VPN 模式 · 配置%1$s%2$s</string>
     <string name="deploy_install">安装 / 更新内核与守护进程</string>
-    <string name="deploy_subscription_label">订阅地址（下载后用内核检查，替换 %s 并重载）</string>
-    <string name="deploy_import_local">导入本地配置</string>
-    <string name="deploy_update_subscription">更新订阅</string>
     <string name="deploy_boot">开机自启（服务开启时）</string>
     <string name="deploy_no_root">未获得 root 权限。请在 Magisk / KernelSU 中允许本应用，然后点“安装”重试。</string>
     <string name="deploy_dir">目录：%s</string>
@@ -178,16 +188,12 @@
     <string name="deploy_no_picker">没有可用的文件选择器</string>
     <string name="deploy_importing">导入 %s</string>
     <string name="deploy_read_failed">无法读取所选文件</string>
-    <string name="deploy_subscription_updated">上次更新：%s前</string>
-    <string name="deploy_subscription_never">尚未通过本应用更新</string>
-    <string name="deploy_subscription_missing">请先填写 http(s) 订阅地址</string>
-    <string name="deploy_downloading">下载订阅</string>
     <string name="deploy_profile_written">配置文件已写入，原文件备份为 clash_profile.yaml.bak</string>
     <string name="deploy_reloaded">核心已重新加载配置</string>
     <string name="deploy_reload_failed">重新加载失败（%s），请在概览中重启服务</string>
     <string name="deploy_profile_updated">配置文件已更新</string>
 
-    <!-- Manage: core -->
+    <!-- Settings: core -->
     <string name="core_title">核心设置</string>
     <string name="core_ports">端口（0 为关闭，输入后按完成生效）</string>
     <string name="core_allow_lan">允许局域网连接</string>
@@ -195,10 +201,26 @@
     <string name="core_log_level">日志级别</string>
     <string name="core_tun_enable">启用 TUN 设备</string>
     <string name="core_tun_stack">TUN 协议栈</string>
-    <string name="core_tun_vpn">VPN 模式下 TUN 就是 VPN 本身，请在“概览”启动或停止；协议栈固定为 gVisor：App 自身绕过 VPN 时 system 栈无法工作。</string>
+    <string name="core_tun_vpn">VPN 管理 TUN 接口；切换协议栈会重启内核。请在“概览”启动或停止 VPN。</string>
+    <string name="vpn_bridge_required">内置内核需要 Mihomod VPN 桥接支持，请用 tools/build_core.py 重建内核。</string>
+    <string name="profile_options_title">配置兼容</string>
+    <string name="profile_defaults">使用兼容默认值补全缺失配置</string>
+    <string name="profile_defaults_hint">补全缺失的 DNS、控制器、TUN 和基础路由；保留已有解析器和规则，并启用已关闭的 DNS。原订阅文件保持不变。修改后会重启正在运行的内核。</string>
+    <string name="profile_options_saved">已保存配置设置</string>
+    <string name="profile_options_restarting">已保存配置设置，正在重启内核</string>
     <string name="core_port_range">端口必须在 0–65535 之间</string>
     <string name="core_change_failed">修改失败：%s</string>
     <string name="core_read_failed">无法读取核心配置：%s</string>
+    <string name="geo_title">GEO 数据源</string>
+    <string name="geo_profile">使用配置中的设置</string>
+    <string name="geo_metacubex">MetaCubeX（GitHub）</string>
+    <string name="geo_jsdelivr">MetaCubeX（jsDelivr CDN）</string>
+    <string name="geo_loyalsoldier">Loyalsoldier</string>
+    <string name="geo_custom">自定义地址</string>
+    <string name="geo_keep">留空：沿用配置中的地址</string>
+    <string name="geo_save">保存地址</string>
+    <string name="geo_invalid">请输入 http:// 或 https:// 地址</string>
+    <string name="geo_hint">替换配置运行副本中的 geox-url，原订阅不变。保存后会重启运行中的内核。已下载的文件会继续使用，直到你更新 GEO 数据。</string>
     <string name="actions_title">核心操作</string>
     <string name="actions_reload">重载配置</string>
     <string name="actions_geo">更新 GEO 数据</string>
@@ -212,7 +234,18 @@
     <string name="actions_done">%s：完成</string>
     <string name="actions_failed">%1$s失败：%2$s</string>
 
-    <!-- Manage: latency test -->
+    <!-- Settings: proxy display -->
+    <string name="proxy_display_title">代理显示</string>
+    <string name="proxy_display_layout">节点布局</string>
+    <string name="proxy_display_auto">自适应</string>
+    <string name="proxy_display_list">列表</string>
+    <string name="proxy_display_grid">网格</string>
+    <string name="proxy_display_fold_groups">按 [标签] 后缀折叠代理组</string>
+    <string name="proxy_display_fold_groups_hint">将 Video[media] 这类代理组收进 media 抽屉；关闭后按完整名称平铺显示。</string>
+    <string name="proxy_display_fold_relays">折叠中转节点变体</string>
+    <string name="proxy_display_fold_relays_hint">仅将名称末尾为 {标记} 的节点收进同名基础节点的选择菜单，例如 base{vhk1u}；关闭后分别显示。</string>
+
+    <!-- Settings: latency test -->
     <string name="testing_title">测速与切换</string>
     <string name="testing_url">测速地址（组自带 url 时优先使用组的）</string>
     <string name="testing_timeout">测速超时</string>
@@ -220,7 +253,7 @@
     <string name="testing_auto_close">切换节点后断开旧连接</string>
     <string name="testing_direct_landing">允许直连落地节点（关闭时只显示中转）</string>
 
-    <!-- Manage: controller -->
+    <!-- Settings: controller -->
     <string name="endpoint_title">控制器</string>
     <string name="endpoint_manual">手动指定地址</string>
     <string name="endpoint_host">主机，如 127.0.0.1</string>
@@ -235,7 +268,53 @@
     <string name="source_profile">配置文件</string>
     <string name="source_default">默认地址</string>
 
-    <!-- Manage: language -->
+    <!-- Profiles -->
+    <string name="profiles_title">配置</string>
+    <string name="profiles_add_url">从链接添加</string>
+    <string name="profiles_import">导入文件</string>
+    <string name="profiles_empty">还没有配置。可以从订阅链接添加，或导入本地文件。</string>
+    <string name="profiles_local">本地文件</string>
+    <string name="profiles_in_use">使用中</string>
+    <string name="profiles_never_updated">尚未更新</string>
+    <string name="profiles_updated_ago">%s前</string>
+    <string name="profiles_new">新建配置</string>
+    <string name="profiles_edit">编辑配置</string>
+    <string name="profiles_name">名称</string>
+    <string name="profiles_url">订阅链接（本地文件留空）</string>
+    <string name="profiles_save">保存</string>
+    <string name="profiles_add_download">添加并下载</string>
+    <string name="profiles_delete">删除</string>
+    <string name="profiles_delete_confirm">删除 %s？保存的配置文件也会一起删除。</string>
+    <string name="profiles_delete_active">这是正在使用的配置，请先切换到其他配置再删除。</string>
+    <string name="profiles_update">更新 %s</string>
+    <string name="profiles_switching">正在切换到 %s</string>
+    <string name="profiles_switched">已切换到 %s</string>
+    <string name="profiles_added">已添加 %s，点按即可使用</string>
+    <string name="profiles_saved">已保存 %s</string>
+    <string name="profiles_default_name">默认</string>
+    <string name="profiles_index_broken">配置列表无法读取</string>
+    <string name="profiles_stored">检查通过并已保存；正在使用的配置未改动</string>
+    <string name="profiles_url_needed">请填写 http(s) 订阅链接</string>
+
+    <!-- Settings: appearance -->
+    <string name="appearance_title">外观</string>
+    <string name="appearance_mode">主题模式</string>
+    <string name="appearance_mode_system">跟随系统</string>
+    <string name="appearance_mode_light">浅色</string>
+    <string name="appearance_mode_dark">深色</string>
+    <string name="appearance_accent">主题色</string>
+    <string name="appearance_accent_wallpaper">壁纸取色</string>
+    <string name="appearance_accent_calibox">calibox</string>
+    <string name="appearance_accent_blue">蓝</string>
+    <string name="appearance_accent_teal">青</string>
+    <string name="appearance_accent_green">绿</string>
+    <string name="appearance_accent_amber">琥珀</string>
+    <string name="appearance_accent_orange">橙</string>
+    <string name="appearance_accent_red">红</string>
+    <string name="appearance_accent_pink">粉</string>
+    <string name="appearance_accent_purple">紫</string>
+
+    <!-- Settings: language -->
     <string name="language_title">语言</string>
     <string name="language_system">跟随系统</string>
 
@@ -276,7 +355,7 @@
     <string name="install_done">安装完成</string>
 
     <!-- Notification and quick settings tile -->
-    <string name="notif_channel">Mihomo 状态</string>
+    <string name="notif_channel">calibox 状态</string>
     <string name="notif_connecting">正在连接</string>
     <string name="notif_invalid">配置无效</string>
     <string name="notif_unknown">TUN 状态未知</string>
@@ -302,14 +381,55 @@
     <string name="vpn_notif_starting">正在启动 VPN</string>
     <string name="vpn_failed">VPN 模式已停止</string>
     <string name="vpn_no_kernel">此 APK 未内置 VPN 模式所需的内核，请用 build.sh 重新构建</string>
-    <string name="vpn_no_profile">VPN 模式还没有配置，请先在“管理”页导入</string>
+    <string name="vpn_no_profile">VPN 模式还没有配置，请先在“仪表盘 → 配置”中导入</string>
     <string name="vpn_kernel_exited">内核已退出：\n%s</string>
     <string name="vpn_permission_denied">未获得 VPN 权限</string>
-    <string name="tile_description">Mihomo TUN，%s</string>
+    <string name="tile_description">calibox TUN，%s</string>
     <plurals name="notif_connections">
         <item quantity="other">%d 连接</item>
     </plurals>
     <plurals name="notif_active_connections">
         <item quantity="other">%d 个活动连接</item>
     </plurals>
+    <string name="apps_title">分应用代理</string>
+    <string name="apps_all">全部应用</string>
+    <string name="apps_allow">仅代理所选</string>
+    <string name="apps_bypass">所选绕过</string>
+    <string name="apps_selected">已选 %d 个应用</string>
+    <string name="apps_choose">选择应用</string>
+    <string name="apps_hint">仅 VPN 模式，由 Android VPN 按应用分流。“仅代理所选”只让所选应用走代理（本 App 始终在内；未选择任何应用时代理全部应用）；“所选绕过”让所选应用直连。修改后正在运行的 VPN 会短暂重连。Root 模式请在配置的 tun 中使用 include-package / exclude-package。</string>
+    <string name="apps_search">搜索应用</string>
+    <string name="apps_show_system">显示系统应用</string>
+    <string name="apps_loading">正在读取应用…</string>
+    <string name="apps_none">没有匹配的应用</string>
+    <string name="apps_clear">清空</string>
+    <string name="apps_saved">已保存分应用代理</string>
+    <string name="apps_reconnecting">已保存分应用代理，正在重连 VPN</string>
+    <string name="settings_service">服务</string>
+    <string name="settings_core">内核</string>
+    <string name="settings_interface">界面</string>
+    <string name="settings_profile">配置</string>
+    <string name="profile_headers_label">附加请求头（每行一个 Name: value）</string>
+    <string name="profile_headers_hint">每次下载订阅时发送。User-Agent 默认为 clash.meta，可在此覆盖。以 # 开头的行会被忽略。</string>
+    <string name="profile_headers_invalid">请求头无效：%s</string>
+    <string name="profile_proxy_label">下载方式</string>
+    <string name="profile_proxy_direct">直连</string>
+    <string name="profile_proxy_core">经 Mihomo</string>
+    <string name="profile_proxy_custom">自定义代理</string>
+    <string name="profile_proxy_direct_hint">不指定代理。VPN 模式运行时，App 自身的流量仍会经过 VPN。</string>
+    <string name="profile_proxy_core_hint">使用正在运行的内核的 mixed 端口（或 HTTP / SOCKS 端口），端口从控制器读取，需要服务正在运行。</string>
+    <string name="profile_proxy_custom_hint">http://主机:端口、socks5://主机:端口，或直接写 主机:端口（HTTP）。</string>
+    <string name="profile_proxy_invalid">代理地址无效：%s</string>
+    <string name="profile_proxy_core_down">无法连接内核，请先启动服务或改用直连下载</string>
+    <string name="profile_proxy_core_no_port">正在运行的内核没有 mixed、HTTP 或 SOCKS 端口</string>
+    <string name="profile_via_proxy">经代理 %s</string>
+    <string name="profile_with_headers">附加请求头：%s</string>
+    <string name="profile_stage_connecting">正在连接…</string>
+    <string name="profile_stage_reading">正在读取文件…</string>
+    <string name="profile_stage_downloading">正在下载…</string>
+    <string name="profile_stage_checking">正在用内核检查…</string>
+    <string name="profile_stage_reloading">正在重载内核…</string>
+    <string name="profile_stage_done">配置已更新</string>
+    <string name="profile_stage_failed">更新失败</string>
+    <string name="profile_bytes_of">%1$s / %2$s</string>
 </resources>

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Stage public templates and a checksum-pinned core; preserve existing local payloads."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import subprocess
+import sys
+from io import BytesIO
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def replace(source, target, executable=False):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=target.name + '.', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            shutil.copyfileobj(source, out)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, 0o755 if executable else 0o600)
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT / 'dist')
+    parser.add_argument('--core', type=Path, help='Use an explicit local Android arm64 core')
+    parser.add_argument('--offline', action='store_true', help='Require an existing core')
+    args = parser.parse_args()
+    dest = args.output.resolve()
+    core = dest / 'work-dir/mihomo'
+    core.parent.mkdir(parents=True, exist_ok=True)
+    for name in ('start.sh', 'stop.sh', 'config.json'):
+        target = dest / name
+        if not target.exists():
+            with (ROOT / 'payload' / name).open('rb') as source:
+                replace(source, target, executable=name.endswith('.sh'))
+    provenance = dest / 'payload-sources.json'
+    if args.core:
+        with args.core.open('rb') as source:
+            validate_core(source)
+            replace(source, core, executable=True)
+        metadata = {'origin': 'local override', 'source': 'Supply the source for your chosen core'}
+    elif core.is_file():
+        print('Keeping existing core')
+        metadata = json.loads(provenance.read_text()) if provenance.is_file() else {'origin': 'existing local core'}
+    elif args.offline:
+        parser.error('No core available; run without --offline or pass --core PATH')
+    else:
+        subprocess.run([sys.executable, str(ROOT / 'tools/build_core.py'), '--output', str(core)], check=True)
+        metadata = json.loads(provenance.read_text())
+    with core.open('rb') as source:
+        validate_core(source)
+    with core.open('rb') as source:
+        digest = hashlib.file_digest(source, 'sha256').hexdigest()
+        if metadata.get('binary_sha256', digest) != digest:
+            metadata = {'origin': 'modified local core'}
+        metadata['binary_sha256'] = digest
+    replace(BytesIO((json.dumps(metadata, indent=2) + '\n').encode()), provenance)
+    link_helper(core, dest / 'profile-helper')
+    print('Payload prepared in ' + str(dest))
+
+
+def digest_of(path):
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest()
+
+
+def link_helper(core, helper):
+    """Point profile-helper at the current core; the APK ships both as one libmihomo.so."""
+    fd, staged = tempfile.mkstemp(prefix=helper.name + '.', dir=helper.parent)
+    os.close(fd)
+    os.unlink(staged)
+    try:
+        try:
+            os.link(core, staged)
+        except OSError:
+            shutil.copy2(core, staged)
+        os.replace(staged, helper)
+    finally:
+        Path(staged).unlink(missing_ok=True)
+    core_digest, helper_digest = digest_of(core), digest_of(helper)
+    if core_digest != helper_digest:
+        raise RuntimeError(f'{helper} (sha256 {helper_digest}) differs from {core} (sha256 {core_digest}); '
+                           'both are packaged as libmihomo.so, so they must be the same file')
+
+
+def validate_core(source):
+    header = source.read(20)
+    if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != 183:
+        raise RuntimeError('Core must be an Android arm64 ELF executable')
+    if b'mihomod-bridge-v1' not in source.read():
+        raise RuntimeError('Core lacks the Mihomod bridge; build it with tools/build_core.py --source YOUR_FORK')
+    source.seek(0)
+
+
+if __name__ == '__main__':
+    main()

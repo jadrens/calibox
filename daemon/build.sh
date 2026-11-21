@@ -32,11 +32,12 @@ if [[ -z "$ndk_readelf" ]]; then
 fi
 
 build_dir="$native_root/build/arm64-v8a"
+mkdir -p "$project_root/dist"
 
 cmake -S "$native_root" -B "$build_dir" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DANDROID_ABI=arm64-v8a \
-    -DANDROID_PLATFORM=android-34 \
+    -DANDROID_PLATFORM=android-26 \
     -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release
 

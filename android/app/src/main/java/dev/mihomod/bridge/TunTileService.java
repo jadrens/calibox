@@ -41,11 +41,12 @@ public final class TunTileService extends TileService {
 
     @Override public void onClick() {
         super.onClick();
+        if (VpnCore.vpnMode(this)) {
+            if (VpnCoreService.isActive()) VpnCoreService.stop(this);
+            else startVpn();
+            return;
+        }
         if (!BridgeService.isServiceRunning()) {
-            if (VpnCore.vpnMode(this) && !VpnCoreService.isActive()) {
-                startVpn();
-                return;
-            }
             render(null, getString(R.string.service_not_running), false, false);
             return;
         }
@@ -101,9 +102,11 @@ public final class TunTileService extends TileService {
         Tile tile = getQsTile();
         if (tile == null) return;
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_mihomo_status));
-        tile.setLabel("Mihomo TUN");
-        if (!available || changing) {
+        tile.setLabel(getString(R.string.tile_label));
+        if (changing) {
             tile.setState(Tile.STATE_UNAVAILABLE);
+        } else if (!available) {
+            tile.setState(VpnCore.vpnMode(this) ? Tile.STATE_INACTIVE : Tile.STATE_UNAVAILABLE);
         } else {
             tile.setState(Boolean.TRUE.equals(enabled) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         }

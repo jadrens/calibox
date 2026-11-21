@@ -14,8 +14,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -25,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import dev.mihomod.bridge.AtomicFiles;
 import dev.mihomod.bridge.Lang;
 import dev.mihomod.bridge.R;
 import dev.mihomod.bridge.VpnCore;
@@ -37,6 +36,9 @@ final class Deployer {
     static final String DIR = "/data/adb/mihomo";
     /** Where the profile lived before both modes shared {@link VpnCore#PROFILE_PATH}. */
     static final String LEGACY_PROFILE = DIR + "/clash_profile.yaml";
+    private static final String PREVIOUS_APP_PROFILE =
+            "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml";
+    private static final String CONFIG_FILE = DIR + "/config.json";
     static final String BOOT_SCRIPT = "/data/adb/service.d/mihomod.sh";
     private static final String PAYLOAD = "payload";
 
@@ -80,6 +82,8 @@ final class Deployer {
         /** The old /data/adb profile is there, or config.json still points mihomod at it. */
         boolean legacyProfile;
         boolean legacyConfig;
+        boolean previousAppProfile;
+        boolean previousAppConfig;
         boolean bootScript;
         boolean daemonRunning;
         boolean mihomoRunning;
@@ -101,6 +105,32 @@ final class Deployer {
     private static volatile String bundledVersion;
 
     private Deployer() {}
+
+    static void syncSelections(Context context, boolean toVpn) throws IOException {
+        if (VpnCore.running()) throw new IOException(context.getString(R.string.mode_stop_first));
+        // VPN mode is available even on devices where the app cannot obtain root.
+        if (!Root.available()) return;
+        File workDir = VpnCore.workDir(context);
+        File vpnCache = new File(workDir, "cache.db");
+        if (toVpn) {
+            // The app creates the file so it has the app UID and SELinux label.
+            if (!workDir.isDirectory() && !workDir.mkdirs() && !workDir.isDirectory())
+                throw new IOException(context.getString(R.string.err_stage_dir));
+            vpnCache.createNewFile();
+        }
+        String daemon = Root.quote(DIR + "/mihomod");
+        Root.Result result = Root.run("if [ -x " + daemon + " ] && " + daemon
+                + " --status >/dev/null 2>&1; then exit 42; fi\n"
+                + "cd " + Root.quote(DIR) + " 2>/dev/null || cd /\n"
+                + "MIHOMOD_SYNC_SELECTIONS=" + Root.quote(DIR + "/config.json")
+                + " MIHOMOD_VPN_CACHE=" + Root.quote(vpnCache.getAbsolutePath())
+                + " MIHOMOD_SYNC_TO_VPN=" + (toVpn ? "1" : "0") + " "
+                + Root.quote(VpnCore.kernel(context).getAbsolutePath()) + " -v", 15);
+        if (result.code == 42) throw new IOException(context.getString(R.string.mode_stop_first));
+        String output = result.output.trim();
+        if (!result.ok() || !output.equals("mihomod-selections-ok"))
+            throw new IOException(context.getString(R.string.err_sync_selections, output));
+    }
 
     /**
      * Status for whichever mode is chosen. The first time, the mode follows whether root is
@@ -138,19 +168,27 @@ final class Deployer {
      */
     private static void migrateProfile(Context context, Status status) throws IOException {
         File profile = VpnCore.profile(context);
-        if (!profile.isFile() && status.legacyProfile) {
-            File staged = new File(profile.getPath() + ".new");
-            File parent = profile.getParentFile();
-            if (parent != null && !parent.isDirectory() && !parent.mkdirs())
-                throw new IOException(context.getString(R.string.err_stage_dir));
+        if (!profile.isFile() && status.legacyProfile) copyRootProfile(context, LEGACY_PROFILE);
+        if (status.legacyConfig && profile.isFile()) {
+            Root.Result result = Root.run(replaceProfilePath(LEGACY_PROFILE), 15);
+            if (!result.ok()) throw new IOException(result.output.trim());
+            if (status.daemonRunning) restart();
+        }
+    }
+
+    private static void copyRootProfile(Context context, String source) throws IOException {
+        File profile = VpnCore.profile(context);
+        File staged = AtomicFiles.stage(profile);
+        try {
             // Streamed rather than through Root.run, whose output is capped at 1 MB. The app
             // writes the copy itself so it carries the app's own owner and SELinux label.
-            Process process = new ProcessBuilder("su", "-c", "cat " + LEGACY_PROFILE).start();
+            Process process = new ProcessBuilder("su", "-c", "cat " + Root.quote(source)).start();
             try (InputStream input = process.getInputStream();
-                 OutputStream output = new FileOutputStream(staged)) {
+                 FileOutputStream output = new FileOutputStream(staged)) {
                 byte[] buffer = new byte[65536];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
             }
             try {
                 if (!process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -162,18 +200,20 @@ final class Deployer {
                 Thread.currentThread().interrupt();
                 throw new IOException(context.getString(R.string.err_root_interrupted), e);
             }
-            if (process.exitValue() != 0 || staged.length() == 0 || !staged.renameTo(profile)) {
-                //noinspection ResultOfMethodCallIgnored
-                staged.delete();
-                throw new IOException(context.getString(R.string.err_profile_write, LEGACY_PROFILE));
-            }
+            if (process.exitValue() != 0 || staged.length() == 0)
+                throw new IOException(context.getString(R.string.err_profile_write, source));
+            if (!profile.exists()) AtomicFiles.replace(staged, profile);
+        } finally {
+            staged.delete();
         }
-        if (status.legacyConfig && profile.isFile()) {
-            Root.Result result = Root.run("sed -i 's#\"" + LEGACY_PROFILE + "\"#\""
-                    + VpnCore.PROFILE_PATH + "\"#' " + DIR + "/config.json", 15);
-            if (!result.ok()) throw new IOException(result.output.trim());
-            if (status.daemonRunning) restart();
-        }
+    }
+
+    private static String replaceProfilePath(String oldPath) {
+        String config = Root.quote(CONFIG_FILE);
+        String edited = Root.quote(CONFIG_FILE + ".new");
+        String edit = "s#\"" + oldPath.replace(".", "\\.") + "\"#\"" + VpnCore.PROFILE_PATH + "\"#";
+        return "(set -e; umask 077; sed " + Root.quote(edit) + " " + config + " > " + edited
+                + "; chmod 600 " + edited + "; mv -f " + edited + " " + config + ")\n";
     }
 
     static Status vpnStatus(Context context) {
@@ -183,7 +223,7 @@ final class Deployer {
                 && new File(context.getApplicationInfo().nativeLibraryDir, "libvpnexec.so").isFile();
         status.profile = VpnCore.profile(context).isFile();
         status.daemonRunning = VpnCore.running();
-        status.mihomoRunning = status.daemonRunning;
+        status.mihomoRunning = status.daemonRunning && VpnCore.ready(context);
         if (!status.daemonRunning) status.vpnError = VpnCore.lastError(context);
         String version = bundledVersion;
         if (version == null && status.kernelBundled) {
@@ -215,8 +255,11 @@ final class Deployer {
                 + "f dir $D\nf enabled $D/.enabled\nf legacy " + LEGACY_PROFILE + "\n"
                 + "grep -qF '\"" + LEGACY_PROFILE + "\"' $D/config.json 2>/dev/null"
                 + " && v legacycfg 1 || v legacycfg 0\n"
+                + "f previousprofile " + Root.quote(PREVIOUS_APP_PROFILE) + "\n"
+                + "grep -qF " + Root.quote("\"" + PREVIOUS_APP_PROFILE + "\"") + " $D/config.json 2>/dev/null"
+                + " && v previouscfg 1 || v previouscfg 0\n"
                 + "f config $D/config.json\nf boot " + BOOT_SCRIPT + "\n"
-                + "for n in mihomod start.sh stop.sh work-dir/mihomo; do\n"
+                + "for n in mihomod profile-helper start.sh stop.sh work-dir/mihomo; do\n"
                 + "  if [ -f \"$D/$n\" ]; then v \"sha:$n\" \"$(sha256sum \"$D/$n\" | cut -d' ' -f1)\";"
                 + " else v \"sha:$n\" ''; fi\n"
                 + "done\n"
@@ -239,22 +282,49 @@ final class Deployer {
                 else if (key.equals("enabled")) status.enabled = flag;
                 else if (key.equals("legacy")) status.legacyProfile = flag;
                 else if (key.equals("legacycfg")) status.legacyConfig = flag;
+                else if (key.equals("previousprofile")) status.previousAppProfile = flag;
+                else if (key.equals("previouscfg")) status.previousAppConfig = flag;
                 else if (key.equals("config")) status.config = flag;
                 else if (key.equals("boot")) status.bootScript = flag;
                 else if (key.equals("kernel")) status.kernelVersion = value;
-                else if (key.equals("daemon") && value.startsWith("{")) {
-                    try {
-                        JSONObject daemon = new JSONObject(value);
-                        status.daemonRunning = daemon.optBoolean("running");
-                        status.mihomoRunning = daemon.optBoolean("mihomo_running");
-                        status.mihomoPid = daemon.optInt("mihomo_pid");
-                    } catch (JSONException ignored) {
-                    }
-                }
+                else if (key.equals("daemon")) readDaemonStatus(status, value);
             }
         } catch (IOException ignored) {
         }
         return status;
+    }
+
+    private static void readDaemonStatus(Status status, String value) {
+        try {
+            JSONObject daemon = new JSONObject(value);
+            status.daemonRunning = daemon.optBoolean("running");
+            status.mihomoRunning = daemon.optBoolean("mihomo_running");
+            status.mihomoPid = daemon.optInt("mihomo_pid");
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** The widget only needs the daemon's status and the files needed to start it. */
+    static ServiceWidget.State widgetRootState(Context context) {
+        try {
+            Root.Result result = Root.run("D=" + DIR + "\n"
+                    + "[ \"$(id -u)\" = 0 ] && [ -x \"$D/mihomod\" ] || exit 1\n"
+                    + "\"$D/mihomod\" --status 2>/dev/null || :\n"
+                    + "if [ -x \"$D/start.sh\" ] && [ -x \"$D/stop.sh\" ]; then echo installed; fi", 3);
+            if (result.ok()) {
+                Status status = new Status();
+                boolean installed = false;
+                for (String line : result.output.split("\n")) {
+                    if (line.startsWith("{")) readDaemonStatus(status, line);
+                    else if (line.equals("installed")) installed = true;
+                }
+                if (status.daemonRunning)
+                    return status.mihomoRunning ? ServiceWidget.State.ON : ServiceWidget.State.STARTING;
+                if (installed && VpnCore.profile(context).isFile()) return ServiceWidget.State.OFF;
+            }
+        } catch (IOException ignored) {
+        }
+        return ServiceWidget.State.SETUP;
     }
 
     /** Short "Mihomo Meta v1.19.x" from the first line of `mihomo -v`. */
@@ -269,6 +339,8 @@ final class Deployer {
     static void install(Context context, Status before, Log log) throws IOException {
         List<PayloadFile> files = payload(context);
         if (files.isEmpty()) throw new IOException(context.getString(R.string.err_no_payload));
+        if (before.previousAppProfile && !VpnCore.profile(context).isFile())
+            copyRootProfile(context, PREVIOUS_APP_PROFILE);
         File stage = new File(context.getCacheDir(), PAYLOAD);
         deleteTree(stage);
         if (!stage.mkdirs()) throw new IOException(context.getString(R.string.err_stage_dir));
@@ -313,17 +385,19 @@ final class Deployer {
                 if (file.target.equals("mihomod") || file.target.equals("work-dir/mihomo"))
                     changesRunning = true;
             }
+            if (before.previousAppConfig) script.append(replaceProfilePath(PREVIOUS_APP_PROFILE));
             script.append("exit 0\n");
             log.line(context.getString(R.string.install_writing, DIR));
             Root.Result result = Root.run(script.toString(), 120);
             for (String line : result.output.split("\n"))
                 if (!line.trim().isEmpty()) log.line(line.trim());
             if (!result.ok()) throw new IOException(context.getString(R.string.err_write, result.code));
-            if (changesRunning && before.daemonRunning) {
+            if ((changesRunning || before.previousAppConfig) && before.daemonRunning) {
                 log.line(context.getString(R.string.install_restarting));
                 restart();
             }
             log.line(context.getString(R.string.install_done));
+            ServiceWidget.refresh(context);
         } finally {
             deleteTree(stage);
         }
@@ -375,21 +449,6 @@ final class Deployer {
         } catch (IOException e) {
             return "";
         }
-    }
-
-    /** Downloads a subscription the way mihomo itself would fetch it. */
-    static InputStream download(String address) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(30000);
-        connection.setInstanceFollowRedirects(true);
-        connection.setRequestProperty("User-Agent", "clash.meta");
-        int code = connection.getResponseCode();
-        if (code != 200) {
-            connection.disconnect();
-            throw new IOException(Lang.text(R.string.err_download, code));
-        }
-        return connection.getInputStream();
     }
 
     private static String copy(InputStream input, File target) throws IOException {

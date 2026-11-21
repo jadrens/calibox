@@ -1,4 +1,4 @@
-// Archived from cpp/src/main.cpp before removing the app_process experiment.
+// Archived from cpp/src/main.cpp (now daemon/src/main.cpp) before removing the app_process experiment.
 // The existing notify_shell() posted with tag "mihomo" as UID 2000.
 void cancel_notification() {
 #ifdef MIHOMOD_ANDROID

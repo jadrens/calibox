@@ -14,11 +14,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+
+import dev.mihomod.bridge.app.ServiceWidget;
 
 /**
  * The profile both modes share, and VPN mode for devices without root: the app runs the bundled
@@ -37,14 +39,9 @@ public final class VpnCore {
     static final String TUN_ADDRESS6 = "fdfe:dcba:9876::1";
     static final String TUN_DNS = "172.19.0.2";
     /** Held by VpnCoreService while it runs, like the bridge's alive socket for mihomod. */
-    static final String ALIVE_SOCKET = "dev.mihomod.bridge.7f3c91.vpn";
+    static final String ALIVE_SOCKET = "com.calimoe.calibox.7f3c91.vpn";
     static final String DEFAULT_CONTROLLER = "127.0.0.1:9090";
-
-    // Things the kernel cannot do as an app: own the TUN and its routes, mark or bind sockets
-    // to an interface, or read other apps' sockets. VpnService covers the first two, and the
-    // app's own traffic already bypasses the VPN.
-    private static final Set<String> REPLACED_KEYS = new HashSet<>(Arrays.asList(
-            "tun", "find-process-mode", "routing-mark", "interface-name"));
+    private static final Object STATUS_PROBE_LOCK = new Object();
 
     private VpnCore() {}
 
@@ -67,7 +64,7 @@ public final class VpnCore {
      * (as root) runs it from here. config.json's default "profile" points at this path.
      */
     public static final String PROFILE_PATH =
-            "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml";
+            "/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml";
 
     static File storage(Context context) {
         return context.createDeviceProtectedStorageContext().getFilesDir();
@@ -84,6 +81,148 @@ public final class VpnCore {
     public static File log(Context context) { return new File(dir(context), "mihomo.log"); }
 
     static File runtime(Context context) { return new File(dir(context), "config.yaml"); }
+
+    /** The supervisor's launch snapshot. UI validation can replace config.yaml concurrently. */
+    static File launchConfig(Context context) { return new File(dir(context), "launch.yaml"); }
+
+    private static File readyFile(Context context) { return new File(dir(context), "ready"); }
+
+    public static boolean ready(Context context) { return readyFile(context).isFile(); }
+
+    static void markReady(Context context) throws IOException {
+        if (readyFile(context).createNewFile()) ServiceWidget.refresh(context);
+    }
+
+    static void clearReady(Context context) {
+        if (readyFile(context).delete()) ServiceWidget.refresh(context);
+    }
+
+    public static File rootRuntime(Context context) {
+        return new File(profile(context).getPath() + ".runtime.yaml");
+    }
+
+    /** Inline reloads work even when the root core's home is outside app storage. */
+    public static String rootRuntimeContents(Context context) throws IOException {
+        return read(rootRuntime(context), 32 * 1024 * 1024);
+    }
+
+    private static File optionsFile(Context context) {
+        return new File(storage(context), "profile-options.json");
+    }
+
+    /** Readers fall back to defaults; a damaged file is left alone for the writers to report. */
+    static JSONObject options(Context context) {
+        try { return storedOptions(context); }
+        catch (IOException e) {
+            android.util.Log.w("MihomoVpn", "profile options unreadable", e);
+            return new JSONObject();
+        }
+    }
+
+    /**
+     * The stored options, {} only when there are none yet. Writers use this, so an unreadable
+     * file fails the change instead of being replaced by one holding a single key.
+     */
+    private static JSONObject storedOptions(Context context) throws IOException {
+        File file = optionsFile(context);
+        if (!file.exists()) return new JSONObject();
+        // Per-app lists hold a package name per app; leave room for every installed one.
+        try { return new JSONObject(read(file, 1024 * 1024)); }
+        catch (org.json.JSONException e) { throw new IOException(e); }
+    }
+
+    public static boolean compatibilityDefaults(Context context) {
+        return options(context).optBoolean("defaults", true);
+    }
+
+    public static String vpnStack(Context context) {
+        String value = options(context).optString("vpn-stack", "gvisor");
+        return value.equals("system") || value.equals("mixed") ? value : "gvisor";
+    }
+
+    /** Where GEO data is downloaded from: a preset name, "custom", or "profile" for no override. */
+    public static String geoProvider(Context context) {
+        return options(context).optString("geo-provider", "profile");
+    }
+
+    /** The geox-url entries that replace the profile's own; empty when none are set. */
+    public static JSONObject geoX(Context context) {
+        JSONObject stored = options(context).optJSONObject("geox-url");
+        JSONObject result = new JSONObject();
+        if (stored == null) return result;
+        for (String key : new String[]{"geoip", "geosite", "mmdb", "asn"}) {
+            String value = stored.optString(key, "").trim();
+            if (value.isEmpty()) continue;
+            try { result.put(key, value); }
+            catch (org.json.JSONException ignored) {}
+        }
+        return result;
+    }
+
+    /** Per-app VPN routing: proxy every app. */
+    public static final String APPS_ALL = "all";
+    /** Per-app VPN routing: only the chosen apps (and this app, which the stack needs). */
+    public static final String APPS_ALLOW = "allow";
+    /** Per-app VPN routing: every app except the chosen ones. */
+    public static final String APPS_BYPASS = "bypass";
+
+    /** Which apps VpnService routes into the TUN; root mode uses tun include/exclude-package. */
+    public static String appMode(Context context) {
+        return appMode(options(context));
+    }
+
+    static String appMode(JSONObject options) {
+        String value = options.optString("vpn-apps-mode", APPS_ALL);
+        return value.equals(APPS_ALLOW) || value.equals(APPS_BYPASS) ? value : APPS_ALL;
+    }
+
+    /** The package names {@link #appMode} applies to. */
+    public static java.util.Set<String> apps(Context context) {
+        return apps(options(context));
+    }
+
+    static java.util.Set<String> apps(JSONObject options) {
+        java.util.Set<String> apps = new java.util.TreeSet<>();
+        org.json.JSONArray list = options.optJSONArray("vpn-apps");
+        if (list == null) return apps;
+        for (int i = 0; i < list.length(); i++) {
+            String name = list.optString(i, "").trim();
+            if (!name.isEmpty()) apps.add(name);
+        }
+        return apps;
+    }
+
+    public static synchronized void setApps(Context context, String mode, java.util.Collection<String> apps)
+            throws IOException {
+        JSONObject options = storedOptions(context);
+        try {
+            options.put("vpn-apps-mode", mode);
+            options.put("vpn-apps", new org.json.JSONArray(new java.util.TreeSet<>(apps)));
+        } catch (org.json.JSONException e) { throw new IOException(e); }
+        write(optionsFile(context), options.toString());
+    }
+
+    public static synchronized void setProfileOption(Context context, String key, Object value) throws IOException {
+        setProfileOptions(context, java.util.Collections.singletonMap(key, value));
+    }
+
+    /** Stores several options in one write; a null value removes the key. */
+    public static synchronized void setProfileOptions(Context context, Map<String, Object> values)
+            throws IOException {
+        JSONObject options = storedOptions(context);
+        try {
+            for (Map.Entry<String, Object> entry : values.entrySet()) {
+                if (entry.getValue() == null) options.remove(entry.getKey());
+                else options.put(entry.getKey(), entry.getValue());
+            }
+        } catch (org.json.JSONException e) { throw new IOException(e); }
+        write(optionsFile(context), options.toString());
+    }
+
+    /** The stored value of an option, null when it is not set. */
+    public static Object profileOption(Context context, String key) {
+        return options(context).opt(key);
+    }
 
     private static File errorFile(Context context) { return new File(dir(context), "last_error"); }
 
@@ -139,20 +278,17 @@ public final class VpnCore {
 
     public static void setMode(Context context, boolean vpn) throws IOException {
         write(modeFile(context), vpn ? "vpn\n" : "root\n");
+        ServiceWidget.refresh(context);
     }
 
     /** VpnCoreService holds its socket whenever it runs, in whichever process asks. */
     public static boolean running() {
-        LocalSocket probe = new LocalSocket(LocalSocket.SOCKET_DGRAM);
-        try {
-            probe.bind(new LocalSocketAddress(ALIVE_SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
-            return false;
-        } catch (IOException e) {
-            return true;
-        } finally {
-            try {
-                probe.close();
-            } catch (IOException ignored) {
+        synchronized (STATUS_PROBE_LOCK) {
+            try (LocalSocket probe = new LocalSocket(LocalSocket.SOCKET_DGRAM)) {
+                probe.bind(new LocalSocketAddress(ALIVE_SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
+                return false;
+            } catch (IOException e) {
+                return true;
             }
         }
     }
@@ -173,23 +309,28 @@ public final class VpnCore {
     /** GEO databases from the payload, unless the kernel already has (possibly newer) ones. */
     public static void installGeoData(Context context) throws IOException {
         File work = workDir(context);
-        if (!work.isDirectory() && !work.mkdirs())
+        if (!work.isDirectory() && !work.mkdirs() && !work.isDirectory())
             throw new IOException(Lang.text(R.string.err_stage_dir));
         for (String name : new String[]{"GeoIP.dat", "GeoSite.dat"}) {
             File target = new File(work, name);
             if (target.isFile()) continue;
-            File staged = new File(work, name + ".new");
+            File staged = AtomicFiles.stage(target);
             try (InputStream input = context.getAssets().open("payload/" + name);
-                 OutputStream output = new FileOutputStream(staged)) {
+                 FileOutputStream output = new FileOutputStream(staged)) {
                 byte[] buffer = new byte[65536];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.getFD().sync();
             } catch (IOException e) {
                 //noinspection ResultOfMethodCallIgnored
                 staged.delete();
                 continue; // Not bundled: mihomo downloads it itself.
             }
-            if (!staged.renameTo(target)) throw new IOException(Lang.text(R.string.err_stage_dir));
+            try {
+                AtomicFiles.replace(staged, target);
+            } finally {
+                staged.delete();
+            }
         }
     }
 
@@ -199,14 +340,27 @@ public final class VpnCore {
      */
     public static String installProfile(Context context, InputStream source, boolean vpn)
             throws IOException {
+        return installProfile(context, source, vpn, profile(context), true);
+    }
+
+    /**
+     * Checks a profile with the bundled kernel and saves it as {@code store}, keeping a backup.
+     * With {@code activate} it also becomes the shared profile both modes run, and the runtime
+     * copy is regenerated; otherwise only the saved copy changes.
+     */
+    public static synchronized String installProfile(Context context, InputStream source, boolean vpn,
+            File store, boolean activate) throws IOException {
         File dir = dir(context);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException(Lang.text(R.string.err_stage_dir));
+        File storeDir = store.getParentFile();
+        if (storeDir != null && !storeDir.isDirectory() && !storeDir.mkdirs())
+            throw new IOException(Lang.text(R.string.err_stage_dir));
         installGeoData(context);
         File current = profile(context);
-        File staged = new File(current.getPath() + ".new");
-        File test = new File(dir, "config.test.yaml");
+        File staged = AtomicFiles.stage(store);
+        File test = AtomicFiles.stage(new File(dir, "config.test.yaml"));
         try {
-            try (OutputStream output = new FileOutputStream(staged)) {
+            try (FileOutputStream output = new FileOutputStream(staged)) {
                 byte[] buffer = new byte[16384];
                 long total = 0;
                 int count;
@@ -216,10 +370,10 @@ public final class VpnCore {
                         throw new IOException(Lang.text(R.string.err_profile_large));
                     output.write(buffer, 0, count);
                 }
+                output.getFD().sync();
             }
             if (staged.length() == 0) throw new IOException(Lang.text(R.string.err_profile_empty));
-            String profile = read(staged, 32 * 1024 * 1024);
-            write(test, vpn ? runtimeConfig(profile) : profile);
+            prepareProfile(context, staged, test, vpn);
             String output;
             try {
                 output = exec(context, 120, kernel(context).getAbsolutePath(), "-t",
@@ -227,11 +381,21 @@ public final class VpnCore {
             } catch (ExecException e) {
                 throw new IOException(Lang.text(R.string.err_profile_test, tail(e.output, 8)), e);
             }
-            if (current.isFile() && !current.renameTo(new File(current.getPath() + ".bak")))
-                throw new IOException(Lang.text(R.string.err_profile_write, current.getPath()));
-            if (!staged.renameTo(current))
-                throw new IOException(Lang.text(R.string.err_profile_write, current.getPath()));
-            if (vpn) writeRuntime(context);
+            AtomicFiles.replaceWithBackup(staged, store);
+            if (activate && !store.equals(current)) {
+                File shared = AtomicFiles.stage(current);
+                try {
+                    copyFile(store, shared);
+                    AtomicFiles.replaceWithBackup(shared, current);
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    shared.delete();
+                }
+            }
+            if (activate) {
+                writeRuntime(context, vpn);
+                ServiceWidget.refresh(context);
+            }
             return tail(output, 8);
         } finally {
             //noinspection ResultOfMethodCallIgnored
@@ -241,18 +405,92 @@ public final class VpnCore {
         }
     }
 
+    /**
+     * Puts a saved profile in use without running the full kernel check again: it was checked
+     * when it was saved. It is still adapted for the current mode first, so a profile the
+     * current settings can't run is refused before the shared one changes.
+     */
+    public static synchronized void useStoredProfile(Context context, File store, boolean vpn)
+            throws IOException {
+        File dir = dir(context);
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException(Lang.text(R.string.err_stage_dir));
+        installGeoData(context);
+        File test = AtomicFiles.stage(new File(dir, "config.test.yaml"));
+        File current = profile(context);
+        File shared = AtomicFiles.stage(current);
+        try {
+            prepareProfile(context, store, test, vpn);
+            copyFile(store, shared);
+            AtomicFiles.replaceWithBackup(shared, current);
+            writeRuntime(context, vpn);
+            ServiceWidget.refresh(context);
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            test.delete();
+            //noinspection ResultOfMethodCallIgnored
+            shared.delete();
+        }
+    }
+
+    private static void copyFile(File from, File to) throws IOException {
+        try (java.io.InputStream input = new java.io.FileInputStream(from);
+             FileOutputStream output = new FileOutputStream(to)) {
+            byte[] buffer = new byte[16384];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.getFD().sync();
+        }
+    }
+
     /** Regenerates config.yaml from the VPN profile and returns the profile's controller. */
     static ControllerInfo writeRuntime(Context context) throws IOException {
-        String profile = read(profile(context), 32 * 1024 * 1024);
-        write(runtime(context), runtimeConfig(profile));
-        return controller(profile);
+        return writeRuntime(context, true);
+    }
+
+    public static ControllerInfo writeRuntime(Context context, boolean vpn) throws IOException {
+        File output = vpn ? runtime(context) : rootRuntime(context);
+        prepareProfile(context, profile(context), output, vpn);
+        return controller(read(output, 32 * 1024 * 1024));
+    }
+
+    static ControllerInfo writeLaunchConfig(Context context) throws IOException {
+        File output = launchConfig(context);
+        prepareProfile(context, profile(context), output, true);
+        return controller(read(output, 32 * 1024 * 1024));
+    }
+
+    private static void prepareProfile(Context context, File input, File output, boolean vpn) throws IOException {
+        File staged = AtomicFiles.stage(output);
+        Map<String, String> env = new HashMap<>();
+        env.put("MIHOMOD_PREPARE_INPUT", input.getAbsolutePath());
+        env.put("MIHOMOD_PREPARE_OUTPUT", staged.getAbsolutePath());
+        env.put("MIHOMOD_PREPARE_MODE", vpn ? "vpn" : "root");
+        env.put("MIHOMOD_PREPARE_DEFAULTS", compatibilityDefaults(context) ? "1" : "0");
+        env.put("MIHOMOD_PREPARE_STACK", vpnStack(context));
+        JSONObject geox = geoX(context);
+        if (geox.length() > 0) env.put("MIHOMOD_PREPARE_GEOX", geox.toString());
+        try {
+            try {
+                exec(context, 30, env, kernel(context).getAbsolutePath(), "-v");
+            } catch (ExecException e) {
+                // The compiler explains what it rejected; a bare "exit 1" would hide that.
+                throw new IOException(Lang.text(R.string.err_profile_test, tail(e.output, 8)), e);
+            }
+            if (staged.length() == 0) throw new IOException(Lang.text(R.string.vpn_bridge_required));
+            AtomicFiles.replace(staged, output);
+        } finally { staged.delete(); }
+    }
+
+    static boolean hasBridge(Context context) throws IOException {
+        return exec(context, 10, Collections.singletonMap("MIHOMOD_CAPABILITIES", "1"),
+                kernel(context).getAbsolutePath(), "-v").contains("mihomod-bridge-v1");
     }
 
     /** What the bridge notification reads, as mihomod writes it in root mode. */
     static void writePanel(Context context, ControllerInfo controller) throws IOException {
         try {
             write(new File(context.getFilesDir(), "panel.json"), new JSONObject()
-                    .put("base_url", "https://cdash.koi.ci")
+                    .put("base_url", "https://metacubex.github.io/metacubexd")
                     .put("hostname", "127.0.0.1")
                     .put("port", controller.port)
                     .put("secret", controller.secret)
@@ -263,42 +501,6 @@ public final class VpnCore {
     }
 
     // ----- Profile rewriting -------------------------------------------------------------------
-
-    /**
-     * The profile with its top-level tun block (and settings an app cannot use) replaced by one
-     * that takes the TUN from VpnService. Line based, so comments and formatting survive; only
-     * whole top-level keys are dropped. The block is identical on every run, which is what lets
-     * a config reload keep the TUN: mihomo only recreates it when the tun settings change.
-     */
-    static String runtimeConfig(String profile) {
-        StringBuilder out = new StringBuilder(profile.length() + 1024);
-        boolean dropping = false;
-        for (String raw : profile.split("\n", -1)) {
-            String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
-            String key = topLevelKey(line);
-            if (key != null) dropping = REPLACED_KEYS.contains(key);
-            if (!dropping) out.append(line).append('\n');
-        }
-        return out.append("\n# Added by the Mihomo app for VPN mode: Android's VpnService owns the\n")
-                .append("# TUN, its routes and DNS, and hands it to mihomo as file descriptor ")
-                .append(TUN_FD).append(".\n")
-                .append("tun:\n")
-                .append("  enable: true\n")
-                // Always gVisor: the system stack (and mixed, for TCP) answers through a kernel
-                // socket owned by this app, and this app is excluded from its own VPN, so the
-                // answers would leave through the real network instead of the TUN.
-                .append("  stack: gvisor\n")
-                .append("  file-descriptor: ").append(TUN_FD).append('\n')
-                .append("  mtu: ").append(MTU).append('\n')
-                .append("  inet4-address:\n    - ").append(TUN_ADDRESS4).append("/30\n")
-                .append("  inet6-address:\n    - ").append(TUN_ADDRESS6).append("/126\n")
-                .append("  auto-route: false\n")
-                .append("  auto-redirect: false\n")
-                .append("  auto-detect-interface: false\n")
-                .append("  dns-hijack:\n    - any:53\n    - tcp://any:53\n")
-                .append("find-process-mode: off\n")
-                .toString();
-    }
 
     /** The key of a top-level mapping entry, or null for anything indented, a list or a comment. */
     private static String topLevelKey(String line) {
@@ -378,8 +580,14 @@ public final class VpnCore {
 
     /** Runs a command with stderr merged; a non-zero exit throws with the output attached. */
     static String exec(Context context, int timeoutSeconds, String... command) throws IOException {
-        Process process = new ProcessBuilder(command).directory(context.getCacheDir())
-                .redirectErrorStream(true).start();
+        return exec(context, timeoutSeconds, Collections.emptyMap(), command);
+    }
+
+    private static String exec(Context context, int timeoutSeconds, Map<String, String> env,
+            String... command) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(command).directory(context.getCacheDir()).redirectErrorStream(true);
+        builder.environment().putAll(env);
+        Process process = builder.start();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {
             try (InputStream input = process.getInputStream()) {
@@ -439,13 +647,6 @@ public final class VpnCore {
 
     /** Writes through a .new file and a rename, so readers never see half a file. */
     static void write(File file, String text) throws IOException {
-        File parent = file.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs())
-            throw new IOException(Lang.text(R.string.err_stage_dir));
-        File staged = new File(file.getPath() + ".new");
-        try (OutputStream output = new FileOutputStream(staged)) {
-            output.write(text.getBytes(StandardCharsets.UTF_8));
-        }
-        if (!staged.renameTo(file)) throw new IOException(Lang.text(R.string.err_stage_dir));
+        AtomicFiles.write(file, text);
     }
 }

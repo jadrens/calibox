@@ -19,6 +19,7 @@ import android.widget.RemoteViews;
 import org.json.JSONObject;
 
 import dev.mihomod.bridge.app.MainActivity;
+import dev.mihomod.bridge.app.ServiceWidget;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -34,7 +35,7 @@ public final class BridgeService extends Service {
     // Shared with VpnCoreService, so VPN mode shows a single notification.
     static final int NOTIFICATION_ID = 2020;
     private static final int CONFIG_SIZE_LIMIT = 8192;
-    private static final String ALIVE_SOCKET = "dev.mihomod.bridge.7f3c91.alive";
+    private static final String ALIVE_SOCKET = "com.calimoe.calibox.7f3c91.alive";
     private static volatile BridgeService instance;
 
     private NotificationManager notifications;
@@ -44,7 +45,7 @@ public final class BridgeService extends Service {
     private final Object stateLock = new Object();
     private final Object toggleLock = new Object();
     private long stateRevision;
-    private String dashboardUrl = "https://cdash.koi.ci";
+    private String dashboardUrl = "https://metacubex.github.io/metacubexd";
     private String hostname = "127.0.0.1";
     private volatile int port = 9090;
     private volatile String secret = "";
@@ -86,6 +87,7 @@ public final class BridgeService extends Service {
         createChannel(this);
         startForeground(NOTIFICATION_ID, notification());
         running = true;
+        if (!VpnCore.vpnMode(this)) ServiceWidget.refresh(this);
         worker = new Thread(this::monitor, "mihomod-api-monitor");
         worker.start();
     }
@@ -108,6 +110,19 @@ public final class BridgeService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        synchronized (stateLock) {
+            int beforePort = port;
+            String beforeSecret = secret;
+            if (loadPanelConfig() && (beforePort != port || !beforeSecret.equals(secret)
+                    || phase == R.string.notif_invalid)) {
+                stateRevision++;
+                tun = null;
+                tunEnabledSinceElapsed = -1;
+                phase = R.string.notif_connecting;
+                body = getString(R.string.notif_waiting);
+                updateNotification();
+            }
+        }
         return START_NOT_STICKY;
     }
 
@@ -155,6 +170,7 @@ public final class BridgeService extends Service {
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         notifications.cancel(NOTIFICATION_ID);
+        if (!VpnCore.vpnMode(this)) ServiceWidget.refresh(this);
         super.onDestroy();
     }
 
@@ -168,7 +184,7 @@ public final class BridgeService extends Service {
 
     private Notification notification() {
         Intent toggle = new Intent(this, TunReceiver.class);
-        toggle.setAction("dev.mihomod.bridge.TUN_TOGGLE");
+        toggle.setAction("com.calimoe.calibox.TUN_TOGGLE");
         PendingIntent toggleIntent = PendingIntent.getBroadcast(this, 2, toggle,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         String toggleLabel = getString(tun == null ? R.string.notif_toggle
@@ -265,7 +281,7 @@ public final class BridgeService extends Service {
         return count < 0 ? "—" : getResources().getQuantityString(plural, count, count);
     }
 
-    private String title() { return "Mihomo · " + statusText(); }
+    private String title() { return getString(R.string.app_name) + " · " + statusText(); }
 
     private String statusText() { return getString(phase); }
 
@@ -388,28 +404,33 @@ public final class BridgeService extends Service {
             }
 
             Boolean previous;
+            final int requestPort;
+            final String requestSecret;
             synchronized (stateLock) {
                 previous = tun;
+                requestPort = port;
+                requestSecret = secret;
             }
             if (previous == null) {
                 MihomoApi.Response current = MihomoApi.request(
-                        port, secret, "/configs", "GET", "");
+                        requestPort, requestSecret, "/configs", "GET", "");
                 previous = current.code == 200 ? tunState(current.json) : null;
             }
             if (previous == null) return false;
 
             boolean wanted = !previous;
             synchronized (stateLock) {
-                if (!running) return false;
+                if (!running || port != requestPort || !secret.equals(requestSecret)) return false;
                 stateRevision++;
                 phase = wanted ? R.string.notif_enabling : R.string.notif_disabling;
                 updateNotification();
             }
 
-            MihomoApi.Response changed = MihomoApi.request(port, secret, "/configs", "PATCH",
+            MihomoApi.Response changed = MihomoApi.request(requestPort, requestSecret, "/configs", "PATCH",
                     "{\"tun\":{\"enable\":" + wanted + "}}");
             boolean succeeded = changed.code == 200 || changed.code == 204;
             synchronized (stateLock) {
+                if (!running || port != requestPort || !secret.equals(requestSecret)) return false;
                 stateRevision++;
                 tun = succeeded ? wanted : previous;
                 if (succeeded)
@@ -444,7 +465,7 @@ public final class BridgeService extends Service {
             long newInterval = value.optLong("refresh_interval_ms", 2000);
             if (newInterval < 500 || newInterval > 60000)
                 throw new IllegalArgumentException("invalid refresh interval");
-            String newDashboardUrl = value.optString("base_url", "https://cdash.koi.ci");
+            String newDashboardUrl = value.optString("base_url", "https://metacubex.github.io/metacubexd");
             String newHostname = value.optString("hostname", "127.0.0.1");
             if (newDashboardUrl.isEmpty() || newHostname.isEmpty())
                 throw new IllegalArgumentException("invalid dashboard location");

@@ -1,4 +1,4 @@
-/cpp/build/
+/daemon/build/
 /android/build/
 /android/app/build/
 /android/.gradle/
@@ -34,3 +34,4 @@ backups/
 Thumbs.db
 /dist/
 /*.tar.gz
+/*.apk

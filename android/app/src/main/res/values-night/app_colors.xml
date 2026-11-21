@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="app_background">#FF111318</color>
-    <color name="app_surface">#FF1C1F26</color>
-    <color name="app_surface_variant">#FF2A2E37</color>
-    <color name="app_on_surface">#FFE3E5EC</color>
-    <color name="app_on_surface_variant">#FFA9AEBC</color>
-    <color name="app_primary">#FFB4C4FF</color>
-    <color name="app_on_primary">#FF0E2366</color>
-    <color name="app_primary_container">#FF2B3F8A</color>
-    <color name="app_on_primary_container">#FFDCE2FF</color>
-    <color name="app_outline">#FF3A3F4B</color>
-    <color name="app_ripple">#29FFFFFF</color>
-    <color name="app_good">#FF6BD58F</color>
-    <color name="app_warn">#FFE3C35A</color>
-    <color name="app_bad">#FFF29A64</color>
-    <color name="app_error">#FFFF7676</color>
-    <color name="app_download">#FF63D59A</color>
-    <color name="app_upload">#FF74B9F5</color>
+    <color name="app_background">#FF23252B</color>
+    <color name="app_surface">#FF2D3037</color>
+    <color name="app_surface_variant">#FF383F48</color>
+    <color name="app_on_surface">#FFEBE6E0</color>
+    <color name="app_on_surface_variant">#FFC4C9CF</color>
+    <color name="app_primary">#FFCDA393</color>
+    <color name="app_on_primary">#FF382922</color>
+    <color name="app_primary_container">#FF584842</color>
+    <color name="app_on_primary_container">#FFEFDDD4</color>
+    <color name="app_outline">#FF454A51</color>
+    <color name="app_ripple">#1FFFFFFF</color>
+    <color name="app_good">#FF9AB8A7</color>
+    <color name="app_warn">#FFD0B591</color>
+    <color name="app_bad">#FFD3A58E</color>
+    <color name="app_error">#FFE4A0A4</color>
+    <color name="app_download">#FF9AB8A7</color>
+    <color name="app_upload">#FF9DB5C9</color>
 </resources>

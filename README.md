@@ -1,25 +1,28 @@
-# mihomod
+> For how the projects fit together, the node configuration and the current maintenance flow, start at the [Proxy overview](../README.md). 中文版：[docs/zh/README.md](docs/zh/README.md).
 
-`mihomo` 负责代理，`mihomod` 负责完整生命周期和通知服务的定时保活。APK 包含两部分：原生管理界面（取代网页面板，并能用 root 一键部署内核和守护进程），以及运行在独立 `:bridge` 进程里、由 `mihomod` 拉起的通知服务。有 root 时 App 本身不运行 Mihomo；没有 root 的设备可以改用 [VPN 模式](#vpn-模式免-root)，由 App 通过 Android VPN 自己运行内置内核。
+# calibox
 
-## 目录与部署
+`mihomo` does the proxying; `mihomod` manages its whole lifecycle and keeps the notification service alive with a periodic check. The calibox APK has two parts: a native management UI (it replaces the web panel and can deploy the core and daemon with one tap using root), and the notification service, which runs in a separate `:bridge` process started by `mihomod`. With root, the app itself never runs Mihomo; devices without root can use [VPN mode](#vpn-mode-no-root), where the app runs the bundled core through Android's VPN.
 
-| 路径 | 用途 |
+## Layout and deployment
+
+| Path | Purpose |
 | --- | --- |
-| `cpp/` | C++ 守护进程、CMake 和原生构建脚本 |
-| `android/` | 通知 APK 的 Gradle 工程与构建脚本 |
-| `build.sh` | 依次构建守护进程和 APK |
-| `dist/` | 要部署到 `/data/adb/mihomo` 的内容 |
+| `daemon/` | C++ daemon, CMake and the native build script |
+| `android/` | Gradle project and build script for the APK |
+| `build.sh` | Builds the daemon, then the APK |
+| `dist/` | What gets deployed to `/data/adb/mihomo` |
 
-`dist/` 布局：
+`dist/` layout:
 
 ```text
 dist/
 ├── mihomod
+├── profile-helper       # the same profile compiler as the bundled core; survives root core upgrades
 ├── mihomo-vpn-exec
 ├── mihomod-bridge.apk
 ├── config.json
-├── clash_profile.yaml    # 本地副本，不部署（见“配置文件”）
+├── clash_profile.yaml    # local copy, not deployed (see "Profile")
 ├── start.sh
 ├── stop.sh
 └── work-dir/
@@ -28,127 +31,185 @@ dist/
     └── GeoSite.dat
 ```
 
-`.enabled` 位于 `/data/adb/mihomo/.enabled`，由启动和停止脚本管理，不预置在 `dist/`。`dist/clash_profile.yaml` 只是本地留存的配置副本，含个人代理与控制器凭据；它和属于运行数据的 `dist/work-dir/cache.db` 都不会提交到 Git，也不会打进 APK。
+`.enabled` lives at `/data/adb/mihomo/.enabled`. The start and stop scripts manage it, so it is not shipped in `dist/`. `dist/clash_profile.yaml` is only a local copy of the profile and contains personal proxy and controller credentials; neither it nor the runtime file `dist/work-dir/cache.db` is committed to Git or packed into the APK.
 
-首次部署只需安装 APK 并授予通知权限：
+A first deployment only needs the APK and the notification permission:
 
 ```sh
 adb install -r dist/mihomod-bridge.apk
-adb shell pm grant dev.mihomod.bridge android.permission.POST_NOTIFICATIONS
+adb shell pm grant com.calimoe.calibox android.permission.POST_NOTIFICATIONS
 ```
 
-然后打开 App，在“管理”页授予 root 并点“安装 / 更新内核与守护进程”，再导入配置文件或从订阅下载，最后在“概览”页启动服务。也可以照旧手动把 `dist/` 复制到 `/data/adb/mihomo`。
+Then open the app, grant root under Settings → Service and tap "Install / update core and daemon". Import a profile or download one from a subscription under Dashboard → Profile, and finally start the service on Overview. Copying `dist/` to `/data/adb/mihomo` by hand still works too.
 
 ## App
 
-底部五个标签：
+Navigation is a floating, icon-only bar at the bottom (names show as tooltips on long press and are read by screen readers). It slides away while you scroll on through a page and comes back as soon as you scroll back or reach the top; every scrolling view registers with `MainActivity.floatAbove` so its last item can scroll clear of the bar. Pages fade in and rise when switching, and the selected button shows a Material 3 pill indicator:
 
-| 标签 | 内容 |
+| Button | Contents |
 | --- | --- |
-| 概览 | 服务状态与启动/停止/重启、实时上下行曲线、总流量、连接数、内存、TUN 开关、出站模式；右上角地球按钮打开网页面板 |
-| 代理 | 代理组（按 GLOBAL 顺序，`xxx[abc]` 形式的组收进抽屉 abc）、点选切换节点、长按节点单独测速、长按代理组整组测速（带测速动画，不做自动测速）、组名带品牌关键词时显示品牌图标（OpenAI、Anthropic、Claude、Gemini、Google、Meta、Microsoft、Apple、Grok、DeepSeek、Perplexity、Mistral 及通用 AI）、搜索、排序、隐藏不可用节点、落地节点默认只显示中转条目（名字最后一段形如 `v<地区><编号>t` 或 `…u`，如 `<落地>_vhk1u`、`<落地>_vjp1t`，设置里“允许直连落地节点”打开后才显示落地本身）、代理集合的更新/流量与到期 |
-| 连接 | 每秒刷新的活动连接、实时速度、筛选与排序、详情、断开单个或全部 |
-| 日志 | 按级别实时日志、筛选、暂停、清空 |
-| 管理 | 运行方式（Root / VPN）、root 部署、导入本地配置、保存订阅地址一键更新（同 update.sh 下载，并经内核检查后重载；首次自动读取 update.sh 里的地址）、开机自启、端口/局域网/IPv6/嗅探/日志级别/TUN 协议栈、重载配置、更新 GEO、刷新 DNS 缓存、清空 FakeIP、重启或升级内核、测速设置、控制器地址、打开网页面板、界面语言 |
+| Overview | Service state, a round start/stop button floating above the navigation (play while stopped, stop while running; long press restarts), live up/down chart, total traffic, connections, memory, TUN switch and outbound mode; the globe button at the top right opens the web panel |
+| Dashboard | A segment bar at the top switches between four parts (the last choice is remembered, and the title bar shows the current part's name and tool buttons): **Proxies**, **Profile**, **Connections** and **Logs**, see below |
+| Settings | Three categories at the top (the last choice is remembered): **Service** (run mode, deployment, start on boot, per-app proxy), **Core** (core settings, GEO data source, core actions, controller) and **Interface** (proxy display, testing and switching, appearance, language). Every card folds by tapping its title, and each card remembers whether it is open; deployment, per-app proxy, core settings, proxy display and appearance start open |
 
-界面支持英文和简体中文，默认跟随系统语言，也可在“管理”页底部切换。Android 13 及以上使用系统的“应用语言”设置（两处互通），通知和快捷设置磁贴同步切换。文案在 `android/app/src/main/res/values/strings.xml`（英文，默认）和 `values-zh/strings.xml`；新增语言时添加 `values-xx/strings.xml`，并在 `Lang.TAGS` 和“管理”页的语言选项里加上它；系统设置所需的语言列表由构建自动生成。
+Dashboard parts:
 
-控制器地址默认读取守护进程（或 VPN 模式）写入的 `files/panel.json`；从未运行过时，通过 root（VPN 模式则直接）读取配置文件顶层的 `external-controller` 和 `secret`；切换运行方式时会删除旧的 `panel.json`；也可以在“管理”页手动指定。
+| Part | Contents |
+| --- | --- |
+| Proxies | Proxy groups (in GLOBAL order; groups named `xxx[abc]` go into drawer abc), tap to switch node, long-press a node to test it, long-press a group to test the whole group (with a test animation; there is no automatic testing), brand icons for groups whose names contain brand keywords (OpenAI, Anthropic, Claude, Gemini, Google, Meta, Microsoft, Apple, Grok, DeepSeek, Perplexity, Mistral and generic AI), search, sorting, hiding unavailable nodes. Landing nodes show only their relay entries by default (names ending in an explicit non-empty `{tag}`, such as `<landing>{vhk1u}` or `<landing>{vjp1t}`; the landing node itself appears only when "Allow direct landing nodes" is on in Settings). Proxy providers show update time, traffic and expiry |
+| Profile | Several saved profiles, each with its own name, subscription URL or local file, request headers and download proxy; tap one to use it, refresh to update a subscription, edit or delete (see "Profile" below); profile compatibility |
+| Connections | Active connections refreshed every second, live speed, filter and sort, details, close one or all |
+| Logs | Live logs by level, filter, pause, clear |
 
-部署内容由构建时的 `stagePayload` 任务从 `dist/` 打进 APK 的 `assets/payload/`，附带 sha256 清单（内核例外：它以 `lib/arm64-v8a/libmihomo.so` 的形式打包，因为 Android 只允许 App 执行原生库目录里的文件；root 部署从该目录复制同一份文件，APK 里不会有两份）：`mihomod`、`start.sh`、`stop.sh` 和内核每次安装都会替换（内容相同则跳过），`config.json` 与 GEO 数据只在设备上缺失时写入；`clash_profile.yaml` 和 `cache.db` 永不打包。文件先写成 `.new` 再改名，替换正在运行的二进制也安全；服务运行中替换了守护进程或内核时会在后台自动重启。部署状态与内置版本一致时，管理页只显示一行摘要，点开才显示详情和安装按钮。开机自启会写入 `/data/adb/service.d/mihomod.sh`（Magisk、KernelSU、APatch 通用），开机完成后仅在 `.enabled` 存在时运行 `start.sh`。
+The look follows the dashboard of [FlClash](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/dashboard) and the Material 3 Expressive settings of [LibChecker](https://github.com/LibChecker/LibChecker), implemented with this project's native Java views (`Ui.java`):
 
-停止和重启通过 `setsid` 脱离 App 进程执行，App 随后轮询 `mihomod --status` 直到状态到位。
+- Cards have 28dp corners and a soft shadow; titles start with a 40dp tonal icon tile.
+- Overview: while running, the status dot sends out a pulsing ring; speeds are large tabular figures with small units, marked by coloured ↓/↑ arrows instead of words; the chart is a smooth Bézier curve with a gradient fill, new samples slide in from the right and the scale eases when it changes; total traffic, connections and memory are separate tiles, and tapping "Connections" opens the Dashboard's Connections part.
+- Motion: buttons, cards and nodes sink slightly when pressed and spring back; the highlight of segmented controls slides with a little overshoot; pages and parts slide in from the direction of travel and their cards rise one after another; the title text slides when it changes; navigation icons bounce and the indicator grows out; settings cards open and close by animating their height; the header lifts and takes the surface colour once the content scrolls.
+- The selected node is marked with a tonal background and a primary outline.
+- State is shown by icons rather than sentences (`Ui.StatusLine`): the header subtitle has a green tick with the kernel version or a red mark when the controller is unreachable; the Core card shows the kernel state (tick, waiting, error) and the controller address behind a link icon, and adds an error line only when it says more than "can't connect"; the deploy summary in Settings has a tick, warning or error. Proxy groups that choose a node by themselves get a small type icon (URLTest, Fallback, LoadBalance, Relay; the name shows on long press), while ordinary Selector groups carry no badge.
 
-## 配置文件
+Swipe left or right to move between Home, Dashboard and Settings. The floating bottom navigation pill and icon colours follow the same fractional page position, including cancelled drags, flings and interrupted tap animations. Vertical scrolling and child controls retain their touch handling; previewing a neighbour does not start its background polling. Dashboard's inner tabs still use their segment bar.
 
-两种运行方式共用一份配置：`/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml`，位于 App 自己的设备加密存储（device-protected storage）。App 不需要 root 就能读写它；mihomod 以 root 身份直接读取，`config.json` 的 `profile` 默认指向这里。之所以不用普通私有目录 `/data/user/0/…`，是因为那里要等开机后首次解锁才能访问，而开机自启和“始终开启的 VPN”可能在解锁前就要读配置。这份文件受设备密钥加密，但不受锁屏密码保护，与 `/data/adb` 相同。卸载 App 会同时删除它。
+The UI is available in English and Simplified Chinese. It follows the system language by default and can be switched in the list under Settings → Interface → Language (each language is shown in its own name). On Android 13 and later the system's per-app language setting is used (the two stay in sync), and the notification and Quick Settings tile switch with it. Strings live in `android/app/src/main/res/values/strings.xml` (English, the default) and `values-zh/strings.xml`. To add a language, add `values-xx/strings.xml` and add it to `Lang.TAGS` and the name list in `SettingsPage.buildLanguage`; the locale list the system settings need is generated by the build.
 
-导入本地文件和订阅更新都由 App 完成：先用内置内核 `mihomo -t` 检查（VPN 模式检查的是改写 tun 段后的版本），旧文件备份为 `clash_profile.yaml.bak`，服务运行中则立即重载。
+Appearance is under Settings → Interface → Appearance. The theme mode can follow the system or be forced light or dark. The default calibox palette uses the launcher artwork’s orange, ink blue, and pale blue. You can also choose wallpaper colours on Android 12 and later or one of eight presets. Presets are generated by `Palette.java` the Material 3 way: the seed's hue is taken and the primary, container, background, surface and other roles are produced at fixed CIE L\* tones, so changing the colour never changes contrast (`tests/run.sh` checks the contrast of every preset in light and dark). `Theme.java` overrides the light/dark mode and replaces the `app_*` colours; pages must read colours through `Ui.color`, since a direct `getColor` does not follow the accent. Status colours (running, warning, error) and the download/upload colours do not follow the accent.
 
-从旧版升级时，root 模式下 App 会做一次迁移：若 App 还没有配置，就把 `/data/adb/mihomo/clash_profile.yaml` 复制过来；若 `config.json` 仍指向旧路径，就改成新路径，并在 mihomod 运行中时重启一次。旧文件保留不动，确认无误后可以手动删除。
+Settings → Interface → Proxy display has separate switches for folding proxy groups by their `[tag]` suffix, folding relay node variants, and allowing direct landing nodes. With group folding off, names like `Video[media]` show in full as separate groups; with variant folding off, variants show as separate nodes, and landing nodes are still governed by the direct-landing switch. The defaults keep the original behaviour, and the switches never change the profile or the current node selection; saved group expansion is kept.
 
-## VPN 模式（免 root）
+The node layout can be adaptive (2–4 columns depending on screen width), list (1 column) or grid (2 columns). The lightning button on the right of a group tests it directly; long-pressing the group name still works. Searching temporarily expands matching groups and proxy providers, and search results can be collapsed by hand; clearing the search restores the previous expansion, and a hint is shown when nothing matches. The layout choice and the explicit test buttons follow [FlClash's proxies view](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/proxies), implemented in this project's native Java UI.
 
-在“管理”页把运行方式切到“VPN（免 root）”即可在没有 root 的设备上使用；首次打开 App 时若找不到 `su`，会自动选中 VPN 模式。切换前需先停止当前方式的服务（两者会抢同一组端口）。
+Settings → Core → GEO data source picks where Mihomo downloads GeoIP, GeoSite, MMDB and ASN data: **From the profile** (no override, the default), **MetaCubeX (GitHub)**, **MetaCubeX (jsDelivr CDN)**, **Loyalsoldier** (GeoIP/GeoSite from `v2ray-rules-dat`, MMDB from `Loyalsoldier/geoip`; ASN stays as the profile has it) or **Custom URLs** (http/https; an empty field keeps the profile's URL). The choice is stored in `profile-options.json` (`geo-provider`, `geox-url`) and applied by the profile compiler as `geox-url` entries in the runtime copy, in both run modes (root mode through mihomod and `profile-helper`); the subscription itself is never changed. Saving restarts an active core. Files already in the work directory stay in use until they are refreshed, so tap "Update GEO data" in the same card afterwards.
 
-- 使用上面的共享配置。下文的 `files/vpn/` 同样位于设备加密存储（`/data/user_de/0/dev.mihomod.bridge/files/vpn/`）。GEO 数据首次使用时从 APK 复制到 `files/vpn/work-dir/`。
-- 启动时 `VpnCoreService`（`:bridge` 进程）先由配置生成 `files/vpn/config.yaml`：删掉顶层的 `tun`、`find-process-mode`、`routing-mark`、`interface-name`，追加一个 `file-descriptor: 3`、不做 auto-route、协议栈固定为 gVisor 的 `tun` 段和 `find-process-mode: off`。system 栈（以及 mixed 的 TCP 部分）要经内核里属于本 App 的 socket 应答，而本 App 被排除在自己的 VPN 之外，应答会从真实网络发出，TCP 因此无法建立。其余内容逐行保留。
-- 然后用 `VpnService` 建立 VPN（`172.19.0.1/30`、`fdfe:dcba:9876::1/126`，全部 IPv4/IPv6 路由，DNS `172.19.0.2` 由 `dns-hijack` 接管，MTU 9000），并把本 App 排除在 VPN 之外。内核以 App 的 uid 运行，它的出站连接因此直接走真实网络，不会绕回 VPN。
-- Android 的 `ProcessBuilder` 会关闭子进程里 stderr 以外的所有描述符，所以由 `libvpnexec.so`（`cpp/src/vpn_exec.cpp`）中转：它监听一个随机命名的 abstract socket，只接受同 uid 的连接，经 `SCM_RIGHTS` 收到 TUN 后放到 fd 3，再 exec 内核。它设置了 `PR_SET_PDEATHSIG`，内核不会比启动它的服务线程活得更久。
-- 内核 API 可用后启动通知服务；通知、快捷设置磁贴与 root 模式一致，共用一条通知。在 VPN 模式下 TUN 就是 VPN 本身：通知或磁贴上的“关闭 TUN”会停止 VPN 模式，磁贴在停止状态下点按会重新启动（需要时先打开 App 申请 VPN 权限）。
-- 内核异常退出时沿用同一个 TUN 在 1 秒后重启，60 秒内崩溃 5 次则放弃。启动失败的原因写入 `files/vpn/last_error`，在“概览”页和通知里显示；内核输出见 `files/vpn/mihomo.log`。
+The controller address is read by default from `files/panel.json`, written by the daemon (or by VPN mode). If neither has ever run, the top-level `external-controller` and `secret` of the profile are read through root (directly in VPN mode). Switching the run mode deletes the old `panel.json`. The address can also be set by hand under Settings → Core → Controller.
 
-限制：内核修改 TUN 后无法重新拿到描述符，所以 VPN 模式下“管理”页的 TUN 开关、协议栈和内核升级按钮都不可用（从网页面板修改 TUN 也会断开 VPN，需重新启动）。进程规则不可用；配置里的 `dns.listen` 若是 53 等特权端口会监听失败，只影响局域网 DNS 服务，不影响 VPN 内的 DNS。开机自启请改用系统设置里的“始终开启的 VPN”。
+At build time the `stagePayload` task packs the deployment from `dist/` into the APK's `assets/payload/`, with a sha256 manifest. The core is the exception: it is packed as `lib/arm64-v8a/libmihomo.so`, because Android only lets an app execute files in its native library directory; root deployment copies that same file from there, so the APK does not carry two copies. `mihomod`, `start.sh`, `stop.sh` and the core are replaced on every install (skipped when the content is identical); `config.json` and the GEO data are written only when missing on the device; `clash_profile.yaml` and `cache.db` are never packed. Files are written as `.new` and then renamed, so replacing a running binary is safe; if the daemon or the core is replaced while the service runs, it is restarted in the background. When the deployment matches the bundled version, the management page shows a single summary line, and details and the install button appear only when it is expanded. Start on boot writes `/data/adb/service.d/mihomod.sh` (works with Magisk, KernelSU and APatch), which runs `start.sh` after boot only if `.enabled` exists.
 
-## 工作流程
+Stop and restart run detached from the app process through `setsid`; the app then polls `mihomod --status` until the state settles.
 
-`start.sh` 写入 `.enabled` 后直接后台启动 `mihomod`。重复运行脚本是安全的：只有成功占用管理 socket 的守护进程会继续启动流程。
+## Profile
 
-守护进程按以下顺序启动：
+Both run modes share one source profile: `/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml`, in the app's device-protected storage. The app can read and write it without root; mihomod reads it directly as root, and the `profile` entry of `config.json` points here by default. The normal private directory `/data/user/0/…` is not used because it is only accessible after the first unlock following boot, while start on boot and always-on VPN may need the profile before that. The file is encrypted with the device key but not protected by the lock screen credential, the same as `/data/adb`. Uninstalling the app deletes it too.
 
-1. 读取 `/data/adb/mihomo/config.json`。
-2. 创建并进入 `/sys/fs/cgroup/mihomod` 独立 cgroup。
-3. 启动 Mihomo；Mihomo 使用 `PR_SET_PDEATHSIG` 绑定守护进程生命周期。
-4. 从 Clash 配置顶层的 `external-controller` 和 `secret` 读取面板端口和密钥。
-5. 将面板信息和通知周期写入 APK 私有目录的 `files/panel.json`。
-6. 通过 `am start-foreground-service` 启动通知 App。
-7. 等待 `app_start_grace_ms`，然后定时检测 App 的存活 socket。
+Android treats `com.calimoe.calibox` as a separate app from `dev.mihomod.bridge`. Deploying root mode from calibox imports the old shared profile if calibox has none and updates the old default profile path in `config.json`. Android permissions and app preferences belong to the new installation.
 
-App 的前台 Service 在运行期间独占名为 `dev.mihomod.bridge.7f3c91.alive` 的 abstract Unix datagram socket。`mihomod` 每隔 `watchdog_interval_ms` 尝试 bind 同一 socket：返回 `EADDRINUSE` 表示 App 仍在；bind 成功表示 App 已死亡，守护进程立即释放探测 socket 并重新拉起 App。其他 socket 错误不会触发误重启。
+Root-mode subscription updates send the generated runtime YAML as an inline controller API payload. This allows hot reload when app-private storage is outside the kernel home directory, while retaining Mihomo's safe-path checks for file-based API requests.
 
-通知服务启动时只读取一次 `files/panel.json`，运行期间不轮询文件。它按 `notification_refresh_interval_ms` 直接请求 `/traffic`、`/connections` 和 `/configs` 更新通知，并通过 `/configs` 切换 TUN。通知使用紧凑和展开两套自定义布局，显示 TUN 本次持续开启时长、实时上下行、连接数与本次累计流量，并适配浅色和深色主题。持续时间使用 Android 系统 Chronometer 每秒更新，不增加 API 请求或文件 I/O。点击通知按钮后会立即显示切换进度，并在核心接受切换后立刻显示最终状态；关闭 TUN 会清零计时，下次开启重新计时，定时刷新不会用旧状态覆盖切换结果。流程中没有 `/version` 请求或 ready 握手。
+Dashboard → Profile → Compatibility → "Fill in missing settings with compatible defaults" is on by default. It fills in missing DNS, controller, ports, TUN, a node selection group and a fallback rule in the runtime copy, and enables DNS if it was turned off; existing resolvers, rules and groups take precedence. With it off, root mode runs the profile as is; VPN mode still has to adapt the TUN that Android takes over and the privileged listening ports it cannot use, and reports a clear error when required DNS is missing. The original subscription is always kept, and the runtime copy is regenerated on start, import and reload: `.runtime.yaml` next to the original for root, `files/vpn/config.yaml` for VPN. This processing follows [CMFA's profile processing](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/core/src/main/golang/native/config/process.go).
 
-APK 还提供 `Mihomo TUN` 快捷设置磁贴。用户从系统的快捷设置编辑页面添加后，可以直接开关 TUN；磁贴会同步显示已启用、已关闭、切换中和服务未运行状态。
+The Profile part keeps any number of profiles. Each row shows the source (cloud for a subscription, document for a local file), the name and when it last changed; the one in use is tinted and ticked. Tapping another row puts it in use, the refresh button downloads that profile's subscription again, and the pencil (or a long press) edits its name, URL, request headers and download proxy, or deletes it. The profile in use can't be deleted; switch first, so the core always has one.
 
-Mihomo 异常退出时，只要 `.enabled` 存在，守护进程会在 `mihomo_restart_delay_ms` 后重新启动它。
+Profiles are stored in `files/profiles/` in the same device-protected storage: `profiles.json` holds the list (it can contain header tokens and stays in the app's private storage), and each profile has its own `<id>.yaml` plus a `.bak` of the previous version. The profile in use is copied to the shared `clash_profile.yaml`, so the daemon, `config.json` and VPN mode run it exactly as before. On first start after upgrading, an existing `clash_profile.yaml` is adopted as the first profile together with the old subscription URL, headers and proxy settings; in root mode the URL in a hand-written update.sh is still picked up once if the profile has none.
 
-`stop.sh` 先通过管理 socket 发送关闭命令，再删除 `.enabled`，固定等待 5 秒。守护进程收到 socket 命令、发现 `.enabled` 消失或收到结束信号时，均会依次结束 Mihomo、用 `am stopservice` 停止通知服务（2 秒内未释放存活 socket 则 `SIGKILL` 掉 `dev.mihomod.bridge:bridge` 进程），然后退出并尝试清理独立 cgroup。管理界面在另一个进程里，不受影响。5 秒后 `mihomod`、`mihomo` 或 `dev.mihomod.bridge:bridge` 仍有进程时，脚本会对它们发送 `SIGKILL`。
+New content (an imported file, a new subscription, an update) is checked with the bundled kernel before it is saved; content that fails stays out of the list and the log gives the kernel's reason. A new subscription is listed only once its first download worked, and on failure the editor comes back with what was typed. The first profile is put in use straight away; later ones are added alongside, and a tap puts them in use. Switching to a saved profile skips the full kernel check (it was checked when saved) and only adapts it for the current mode, so a switch takes a few seconds; updating the profile in use reloads the running core as before.
 
-管理 socket 只接受 root 客户端：
+Saving content: the profile is first checked with the bundled core's `mihomo -t` (VPN mode checks the version with the rewritten tun section), the previous version of that profile is kept as its `.bak`, and if it is the profile in use it also replaces `clash_profile.yaml` (backed up as `clash_profile.yaml.bak`) and a running service reloads right away. The progress panel goes through connecting/reading, downloaded bytes (a determinate bar when the server sends a length), the core check and the reload; it fades out after success, and on failure it stays and the log gives the reason.
+
+Download settings belong to each profile and are set in its editor:
+
+- **Extra request headers**: one `Name: value` per line; lines starting with `#` are ignored, and for repeated names (case-insensitive) the last line wins. Invalid names or values are flagged in place and the download is refused. The default is `User-Agent: clash.meta`, which can be overridden here.
+- **Download through**: direct (no proxy; in VPN mode the app's own traffic still goes through the VPN), Mihomo (reads the running core's mixed port through the controller's `/configs`, falling back to the HTTP and then SOCKS port; needs the service to be running), or a custom proxy (`http://host:port`, `socks5://host:port` or `host:port`).
+
+Headers may contain tokens, so logs record only header names.
+
+When upgrading from an old version in root mode, the app migrates once: if it has no profile yet, it copies `/data/adb/mihomo/clash_profile.yaml`; if `config.json` still points to the old path, it is changed to the new path, and mihomod is restarted once if it is running. The old file is left in place and can be deleted by hand once everything checks out.
+
+## VPN mode (no root)
+
+Switch the run mode to "VPN (no root)" under Settings → Service to use the app on a device without root. If `su` is not found the first time the app opens, VPN mode is selected automatically. Stop the service of the current mode before switching (both use the same ports).
+
+- The shared profile above is used. The `files/vpn/` below is also in device-protected storage (`/data/user_de/0/com.calimoe.calibox/files/vpn/`). GEO data is copied from the APK to `files/vpn/work-dir/` on first use.
+- On start, `VpnCoreService` (in the `:bridge` process) generates the runtime copy with the bundled core's profile compiler, replacing the TUN with one that receives fd 3 and turning off the core's auto-route and process lookup. Without root, Settings → Core → Core settings → TUN stack offers **System / gVisor / Mixed**; switching restarts the core.
+- **Per-app proxy**: Settings → Service → Per-app proxy offers "All apps / Only selected / Bypass selected", picked from an app list (searchable, can show system apps, lists only apps that request network access). Without root the core cannot map package names to uids, so filtering is done with `VpnService.Builder`'s `addAllowedApplication` / `addDisallowedApplication` rather than `tun.include-package` / `exclude-package` in the profile (those work only in root mode). With "Only selected" this app always stays inside the VPN, otherwise replies on the system/mixed stack could not get back to the TUN. Uninstalled package names stay in the selection and are skipped when building the VPN; if "Only selected" has no installed selected apps, all apps are proxied, so the VPN never shows connected while proxying nothing. Settings are stored in `files/profile-options.json` (`vpn-apps-mode`, `vpn-apps`); changing them while the VPN runs rebuilds the VPN interface and restarts the core. Listing all apps needs the `QUERY_ALL_PACKAGES` permission.
+- `VpnService` establishes the VPN (`172.19.0.1/30`, `fdfe:dcba:9876::1/126`, full IPv4/IPv6 routes, DNS `172.19.0.2`, MTU 9000). The app itself also stays in the VPN, so TCP replies on the system/mixed stack can return to the TUN. Only the core's outbound sockets are passed to the service over a same-UID abstract Unix socket, and `VpnService.protect` is called on each one before it connects; if protecting fails the connection fails, with no fallback to an unprotected dial. This follows [FlClash's per-socket protection](https://github.com/chen08209/FlClash/blob/be84736605527034689c95bf27828ff27d912c5e/android/service/src/main/java/com/follow/clash/service/VpnService.kt#L163).
+- Android's `ProcessBuilder` closes every descriptor except stderr in the child, so `libvpnexec.so` (`daemon/src/vpn_exec.cpp`) relays: it listens on a randomly named abstract socket, accepts only same-uid connections, receives the TUN over `SCM_RIGHTS`, puts it at fd 3 and execs the core. It sets `PR_SET_PDEATHSIG`, so the core never outlives the service thread that started it.
+- The foreground notification appears during startup. Overview reports the VPN as running once the core API confirms its TUN is enabled. In VPN mode, "Turn off TUN" in the notification or Quick Settings tile stops the VPN. Tapping the tile while stopped starts it again, opening the app for VPN permission if needed.
+- If the core exits unexpectedly it is restarted on the same TUN after 1 second; after 5 crashes within 60 seconds it gives up. The reason for a failed start is written to `files/vpn/last_error` and shown on Overview and in the notification; the core's output is in `files/vpn/mihomo.log`.
+
+Stack changes, profile reloads and per-app proxy changes restart the core. The service rebuilds the VPN interface with the current per-app settings and hands over the new TUN descriptor. An automatic restart after an unexpected crash reuses the original TUN. VPN mode cannot replace the read-only core inside the APK while running, and process rules are unavailable. Start on boot uses the system's always-on VPN. In root mode, online core upgrades leave the separately deployed `profile-helper` in place.
+
+## How it works
+
+`start.sh` writes `.enabled` and then starts `mihomod` in the background. Running the script repeatedly is safe: only the daemon that manages to take the management socket continues starting up.
+
+The daemon starts in this order:
+
+1. Read `/data/adb/mihomo/config.json`.
+2. Create and enter its own cgroup, `/sys/fs/cgroup/mihomod`.
+3. Start Mihomo; Mihomo is tied to the daemon's lifetime with `PR_SET_PDEATHSIG`.
+4. Read the panel port and secret from the top-level `external-controller` and `secret` of the Clash profile.
+5. Write the panel information and notification interval to `files/panel.json` in the APK's private directory.
+6. Start the notification app with `am start-foreground-service`.
+7. Wait `app_start_grace_ms`, then check the app's alive socket periodically.
+
+While running, the app's foreground service holds the abstract Unix datagram socket `com.calimoe.calibox.7f3c91.alive`. Every `watchdog_interval_ms`, `mihomod` tries to bind the same socket: `EADDRINUSE` means the app is still there; a successful bind means the app has died, so the daemon releases the probe socket immediately and starts the app again. Other socket errors never trigger a restart.
+
+The notification service reads `files/panel.json` when it is created or receives a start command, and does not poll the file while running. Every `notification_refresh_interval_ms` it requests `/traffic`, `/connections` and `/configs` directly to update the notification, and switches TUN through `/configs`. The notification has compact and expanded custom layouts showing how long TUN has been on this time, live up/down speed, connection count and traffic for this session, in light and dark themes. The duration uses Android's Chronometer, updating every second without extra API requests or file I/O. Tapping a notification button shows switching progress immediately, and the final state as soon as the core accepts the switch; turning TUN off resets the timer, which starts again the next time it is on, and periodic refreshes never overwrite the switch result with stale state. There is no `/version` request or ready handshake.
+
+Add **calibox switch** from the Android launcher’s widget picker or Settings → Interface if the launcher supports pinning. The 2 × 1 widget shows the service state and starts or stops the currently selected run mode. VPN mode opens Android’s consent dialog if permission is needed.
+
+The APK also provides a `Mihomo TUN` Quick Settings tile. Once added from the system's Quick Settings editor, it turns TUN on and off directly and shows enabled, disabled, switching and service-not-running states.
+
+If Mihomo exits unexpectedly while `.enabled` exists, the daemon restarts it after `mihomo_restart_delay_ms`.
+
+`stop.sh` first sends a shutdown command over the management socket, then deletes `.enabled` and waits a fixed 5 seconds. Whether the daemon receives the socket command, notices `.enabled` is gone or gets a termination signal, it stops Mihomo, stops the notification service with `am stopservice` (sending `SIGKILL` to the `com.calimoe.calibox:bridge` process if it has not released the alive socket within 2 seconds), then exits and tries to clean up its cgroup. The management UI runs in another process and is not affected. If `mihomod`, `mihomo` or `com.calimoe.calibox:bridge` still has processes after 5 seconds, the script sends them `SIGKILL`.
+
+The management socket accepts only root clients:
 
 ```sh
 /data/adb/mihomo/mihomod --status
 /data/adb/mihomo/mihomod --stop
 ```
 
-正常停止应使用 `stop.sh`，以便同时删除 `.enabled` 并执行 5 秒后的兜底检查。
+Normal shutdowns should use `stop.sh`, so that `.enabled` is deleted as well and the check after 5 seconds runs.
 
-## 配置
+## Configuration
 
-`config.json` 支持以下字段：
+`config.json` supports these fields:
 
-| 字段 | 默认值 | 用途 |
+| Field | Default | Purpose |
 | --- | ---: | --- |
-| `workdir` | `/data/adb/mihomo/work-dir` | Mihomo 工作目录 |
-| `binary` | `/data/adb/mihomo/work-dir/mihomo` | Mihomo 可执行文件 |
-| `profile` | `/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml` | Mihomo 配置文件，与 App 共用 |
-| `dashboard_url` | `https://cdash.koi.ci` | 通知打开的面板地址 |
-| `watchdog_interval_ms` | `1000` | APK socket 检测间隔 |
-| `mihomo_restart_delay_ms` | `1000` | Mihomo 异常退出后的重启等待 |
-| `app_start_grace_ms` | `3000` | 拉起 APK 后首次 socket 检测的等待时间 |
-| `notification_refresh_interval_ms` | `2000` | APK 更新通知的周期 |
+| `workdir` | `/data/adb/mihomo/work-dir` | Mihomo working directory |
+| `binary` | `/data/adb/mihomo/work-dir/mihomo` | Mihomo executable |
+| `profile` | `/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml` | Source profile, shared with the app |
+| `profile_helper` | `/data/adb/mihomo/profile-helper` | Bundled compiler that produces the runtime copy from the source profile |
+| `dashboard_url` | `https://metacubex.github.io/metacubexd` | Panel opened from the notification |
+| `watchdog_interval_ms` | `1000` | Interval of the APK socket check |
+| `mihomo_restart_delay_ms` | `1000` | Wait before restarting Mihomo after an unexpected exit |
+| `app_start_grace_ms` | `3000` | Wait before the first socket check after starting the APK |
+| `notification_refresh_interval_ms` | `2000` | How often the APK updates the notification |
 
-时间字段单位都是毫秒，最大值为 60000。通知周期最小为 500，其余周期最小为 200；超出范围时使用默认值。
+All time fields are in milliseconds, with a maximum of 60000. The notification interval has a minimum of 500 and the others a minimum of 200; out-of-range values fall back to the default.
 
-`external-controller` 可以写成 `:9090` 或 `127.0.0.1:9090`。无法解析有效端口时使用 9090。点击通知或通知上的“打开面板”按钮会打开原生 App；网页面板可从概览右上角的地球按钮、“管理”页，或长按桌面图标的“网页面板”快捷方式直接打开，它在内嵌 WebView 中加载 `dashboard_url/?hostname=…&port=…&secret=…`，需要 Mihomo 配置允许 `dashboard_url` 来源使用 CORS 和私有网络访问。
+`external-controller` can be written as `:9090` or `127.0.0.1:9090`; if no valid port can be parsed, 9090 is used. Tapping the notification or its "Open panel" button opens the native app. The web panel opens from the globe button at the top right of Overview, from the Settings page, or from the "Web panel" shortcut when long-pressing the launcher icon. It loads `dashboard_url/?hostname=…&port=…&secret=…` in an embedded WebView, which needs the Mihomo profile to allow CORS and private network access from the `dashboard_url` origin.
 
-## 构建
+## Building
 
-需要 Android NDK、CMake、Ninja、JDK 17 或更新版本，以及包含 Android 35 平台的完整 Android SDK。构建全部产物：
+Requires Python 3.12+, Go 1.27.3, CMake, Ninja, JDK 21, Android SDK Platform 35, Build Tools 36.0.0 and NDK 30.0.16248370. The first build needs network access to download dependencies. Android 8.0+ on arm64-v8a is supported. To build everything:
 
 ```sh
 ./build.sh
 ```
 
-使用其他 NDK 路径时设置 `ANDROID_NDK_HOME` 或 `ANDROID_NDK_ROOT`。`cpp/build.sh` 固定生成 Android `arm64-v8a`、API 34、静态 C++ 运行库的 `dist/mihomod` 和 `dist/mihomo-vpn-exec`，并检查 ELF 架构和 Android linker。`android/build.sh` 生成 `dist/mihomod-bridge.apk`，并把当时 `dist/` 里的守护进程、VPN 启动器、内核、脚本和 GEO 数据打进 APK（约 35 MB），所以应先构建原生程序再构建 APK。
+`build.sh` first runs `tools/prepare_payload.py`: it copies missing public templates from `payload/`, downloads and verifies the pinned source per `payload.lock.json`, and through `tools/build_core.py` compiles in the profile compiler and the VPN socket protection bridge. A compatible existing core and local profile are kept; an old standalone core without the bridge is rejected. To use your own fork, run `python3 tools/build_core.py --source /path/to/mihomo` first; the build works on a separate copy of the source and never changes the original repository. The source URL and binary digest are recorded in the APK's payload manifest; publish the matching source when releasing a custom core. GEO data is optional: it is packed when present, and otherwise the core downloads it as the profile says. A missing daemon, VPN launcher, core or template fails the packaging.
 
-单独构建 APK 或运行 Android Lint：
+Set `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` to use another NDK path. `daemon/build.sh` always produces `dist/mihomod` and `dist/mihomo-vpn-exec` for Android `arm64-v8a`, API 26, with the static C++ runtime, and checks the ELF architecture and Android linker. `android/build.sh` produces `dist/mihomod-bridge.apk` and packs the daemon, VPN launcher, core, scripts and GEO data currently in `dist/` into it (about 35 MB), so build the native programs before the APK.
+
+To build only the APK or run Android Lint:
 
 ```sh
 ./android/gradlew -p android :app:assembleDebug --no-daemon
 ./android/gradlew -p android :app:lintDebug --no-daemon
 ```
 
-Mihomo 自身仍会写入 `work-dir/cache.db` 等运行文件；APK 除启动时读取一次初始配置外，只执行通知和 Mihomo API 所需操作。
+Mihomo itself still writes runtime files such as `work-dir/cache.db`. Apart from reading the initial configuration once at start, the APK only does what the notification and the Mihomo API need.
 
-代理组图标都在 `res/drawable/ic_brand_*.xml`。AI 品牌来自 [lobe-icons](https://github.com/lobehub/lobe-icons)（MIT），由 `android/tools/svg2vd.py` 转换；其余品牌（[Simple Icons](https://simpleicons.org)，CC0）、通用图标（[Material Design Icons](https://pictogrammers.com/library/mdi/)）和国旗（[country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons)，MIT）由 `android/tools/gen_icons.py` 按固定版本从 npm 拉取后生成，加图标就往它的 `ICONS` 里加一项，再在 `Brands.BRANDS` 里配关键词。
+Proxy group icons are all in `res/drawable/ic_brand_*.xml`. AI brands come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT), converted by `android/tools/svg2vd.py`. The other brands ([Simple Icons](https://simpleicons.org), CC0), general icons ([Material Design Icons](https://pictogrammers.com/library/mdi/)) and flags ([country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons), MIT) are generated by `android/tools/gen_icons.py` from pinned npm versions. To add an icon, add an entry to its `ICONS` and the keywords to `Brands.BRANDS`.
+
+Release builds use `./build.sh release`. Signing is read only from the environment variables `MIHOMOD_KEYSTORE`, `MIHOMOD_STORE_PASSWORD`, `MIHOMOD_KEY_ALIAS` and `MIHOMOD_KEY_PASSWORD`; if any is missing the build fails, with no fallback to debug signing. The default version is 1.2.0 / 3; later releases set increasing versions with the Gradle properties `appVersionName` and `appVersionCode` (or the matching `ORG_GRADLE_PROJECT_*` environment variables). Existing personal installs can keep using the retained debug build; deal with signature compatibility of the existing install before switching signing identity.
+
+`bash tests/run.sh` runs the host regression tests, covering concurrent file writes, recovery from failed profile replacement, continuous and paused logs, latency result parsing, rapid node switching, subscription request headers, download proxy parsing, download progress counting and the contrast of the accent palettes. `tools/verify_apk.py` checks the APK's required payload, architecture and digests, and rejects personal profiles, the subscription update script and cache databases. GitHub Actions builds in a clean environment, runs the regression tests and Lint, checks that a missing payload fails, and outputs the APK checksum; when triggered manually it can build a signed release with the repository secrets. Third-party licences and attributions are in `android/app/src/main/assets/licenses/` and ship with the APK.
+
+Before building, `tools/build_core.py` runs the regression tests for profile merging and SCM_RIGHTS socket protection, covering the three TUN stacks, the switch turned off, precedence of existing rules and resolvers, protection of the original file, rejection of invalid YAML, and successful and failed descriptor passing.
+
+Documentation is written in English. The Chinese translation is in [`docs/zh/`](docs/zh/README.md); update it in the same change.
