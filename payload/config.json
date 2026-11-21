@@ -1,0 +1,11 @@
+{
+  "workdir": "/data/adb/mihomo/work-dir",
+  "binary": "/data/adb/mihomo/work-dir/mihomo",
+  "profile_helper": "/data/adb/mihomo/profile-helper",
+  "profile": "/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml",
+  "dashboard_url": "https://metacubex.github.io/metacubexd",
+  "watchdog_interval_ms": 1000,
+  "mihomo_restart_delay_ms": 1000,
+  "app_start_grace_ms": 3000,
+  "notification_refresh_interval_ms": 2000
+}

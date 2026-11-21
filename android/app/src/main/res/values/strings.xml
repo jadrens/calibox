@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name" translatable="false">calibox</string>
+    <string name="widget_label">calibox switch</string>
+    <string name="widget_add">Add home screen switch</string>
+    <string name="widget_add_from_launcher">Add calibox switch from your launcher’s widget picker</string>
+    <string name="widget_description">Start or stop calibox from the home screen</string>
+    <string name="widget_on">On</string>
+    <string name="widget_off">Off</string>
+    <string name="widget_setup">Set up</string>
+    <string name="widget_accessibility">%1$s, %2$s. %3$s</string>
+    <string name="tile_label" translatable="false">calibox TUN</string>
     <string name="web_panel">Web panel</string>
-    <string name="panel_label">Mihomo panel</string>
+    <string name="panel_label">calibox panel</string>
 
     <!-- Common -->
     <string name="refresh">Refresh</string>
@@ -20,7 +30,8 @@
     <string name="nav_proxies">Proxies</string>
     <string name="nav_connections">Connections</string>
     <string name="nav_logs">Logs</string>
-    <string name="nav_settings">Manage</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_dashboard">Dashboard</string>
 
     <!-- Overview -->
     <string name="home_checking">Checking service…</string>
@@ -33,6 +44,7 @@
     <string name="home_total_down">Total down</string>
     <string name="home_total_up">Total up</string>
     <string name="home_connections">Connections</string>
+    <string name="home_traffic">Network speed</string>
     <string name="home_memory">Memory</string>
     <string name="home_proxy">Proxy</string>
     <string name="home_tun_mode">TUN mode</string>
@@ -42,16 +54,14 @@
     <string name="mode_direct">Direct</string>
     <string name="home_core">Core</string>
     <string name="home_unknown_version">unknown version</string>
-    <string name="home_core_info">mihomo %1$s\nController %2$s (%3$s)</string>
-    <string name="home_controller_info">Controller %1$s (%2$s)</string>
-    <string name="home_subtitle_connected">Connected · mihomo %s</string>
+    <string name="home_subtitle_connected">mihomo %s</string>
     <string name="home_subtitle_disconnected">Controller not connected</string>
     <string name="home_tun_on">TUN enabled</string>
     <string name="home_tun_off">TUN disabled</string>
     <string name="home_tun_failed">Couldn\'t switch TUN: %s</string>
     <string name="home_mode_failed">Couldn\'t switch mode: %s</string>
     <string name="status_no_root">No root access</string>
-    <string name="status_no_root_detail">Managing the service needs root. Grant it, then tap the button below to retry, or switch to VPN mode under Manage.</string>
+    <string name="status_no_root_detail">Managing the service needs root. Grant it, then tap the button below to retry, or switch to VPN mode in Settings.</string>
     <string name="status_request_root">Request root access</string>
     <string name="status_not_installed">Not installed</string>
     <string name="status_not_installed_detail">The daemon or kernel is missing from %s</string>
@@ -59,8 +69,8 @@
     <string name="status_kernel_down">Daemon running, kernel not running</string>
     <string name="status_waiting_kernel">Waiting for the kernel to restart</string>
     <string name="status_stopped">Service stopped</string>
-    <string name="status_stopped_detail">Tap Start to run mihomod</string>
-    <string name="status_no_profile_detail">No profile yet. Import one under Manage first.</string>
+    <string name="status_stopped_detail">Tap ▶ to run mihomod</string>
+    <string name="status_no_profile_detail">No profile yet. Import one under Dashboard → Profile first.</string>
     <string name="status_import_profile">Import profile</string>
     <string name="status_starting">Starting…</string>
     <string name="status_stopping">Stopping…</string>
@@ -68,10 +78,11 @@
     <string name="status_wait_timeout">Timed out waiting for the service</string>
     <string name="status_vpn_running">VPN running</string>
     <string name="status_vpn_stopped">VPN stopped</string>
-    <string name="status_vpn_stopped_detail">Tap Start to run the bundled kernel as a VPN, no root needed</string>
-    <string name="status_vpn_detail">VPN mode · kernel %s</string>
+    <string name="status_vpn_stopped_detail">Tap ▶ to run the bundled kernel as a VPN, no root needed</string>
+    <string name="status_vpn_detail">VPN mode</string>
 
     <!-- Proxies -->
+    <string name="vpn_api_timeout">The VPN core did not report an active TUN within 120 seconds</string>
     <string name="proxies_search">Search nodes or groups (separate words with spaces)</string>
     <string name="proxies_sort">Sort</string>
     <string name="proxies_hide_dead">Hide unavailable nodes</string>
@@ -81,8 +92,11 @@
     <string name="proxies_sort_latency">Sorted by latency</string>
     <string name="proxies_sort_natural">Original order</string>
     <string name="proxies_none">No proxy groups</string>
+    <string name="proxies_no_matches">No matching nodes, groups or providers</string>
+    <string name="proxies_test_group">Test group latency</string>
     <string name="proxies_read_failed">Can\'t read proxies: %s</string>
     <string name="proxies_test_failed">Latency test failed: %s</string>
+    <string name="proxies_invalid_delay">The controller returned an invalid latency result</string>
     <string name="proxies_switch_failed">Couldn\'t switch %1$s: %2$s</string>
     <string name="proxies_provider_updated">%s updated</string>
     <string name="proxies_provider_error">%1$s: %2$s</string>
@@ -137,23 +151,21 @@
     <string name="logs_no_match">No matching logs</string>
     <string name="logs_load_file">Load the log file</string>
     <string name="logs_file_loaded">Last %1$d lines of the log file; tap play for live logs</string>
-    <string name="logs_file_empty">The log file is empty; the core only writes entries at its own log level (Manage page)</string>
+    <string name="logs_file_empty">The log file is empty; the core only writes entries at its own log level (Settings → Core)</string>
     <string name="logs_file_failed">Can\'t read the log file: %1$s</string>
 
-    <!-- Manage: deployment -->
-    <string name="deploy_title">Deployment and profile</string>
+    <!-- Settings: deployment -->
+    <string name="deploy_title">Deployment</string>
     <string name="mode_title">Run mode</string>
     <string name="mode_root">Root (mihomod)</string>
     <string name="mode_vpn">VPN (no root)</string>
     <string name="mode_root_hint">mihomod runs the kernel from /data/adb/mihomo as root.</string>
     <string name="mode_vpn_hint">The app runs the bundled kernel itself through Android\'s VPN. Process rules, auto-route and boot start via Magisk are unavailable; use the system\'s Always-on VPN instead.</string>
     <string name="mode_stop_first">Stop the running service before switching modes</string>
+    <string name="err_sync_selections">Could not transfer proxy selections: %1$s</string>
     <string name="mode_switched">Switched to %s</string>
     <string name="deploy_vpn_summary">VPN mode · profile %1$s%2$s</string>
     <string name="deploy_install">Install / update kernel and daemon</string>
-    <string name="deploy_subscription_label">Subscription URL (checked by the kernel, then replaces %s and reloads)</string>
-    <string name="deploy_import_local">Import local profile</string>
-    <string name="deploy_update_subscription">Update subscription</string>
     <string name="deploy_boot">Start on boot (if the service was on)</string>
     <string name="deploy_no_root">No root access. Allow this app in Magisk / KernelSU, then tap Install to retry.</string>
     <string name="deploy_dir">Directory: %s</string>
@@ -182,16 +194,12 @@
     <string name="deploy_no_picker">No file picker available</string>
     <string name="deploy_importing">Importing %s</string>
     <string name="deploy_read_failed">Can\'t read the selected file</string>
-    <string name="deploy_subscription_updated">Last updated %s ago</string>
-    <string name="deploy_subscription_never">Not yet updated from this app</string>
-    <string name="deploy_subscription_missing">Enter an http(s) subscription URL first</string>
-    <string name="deploy_downloading">Downloading subscription</string>
     <string name="deploy_profile_written">Profile written, the old one was backed up as clash_profile.yaml.bak</string>
     <string name="deploy_reloaded">The core reloaded the profile</string>
     <string name="deploy_reload_failed">Reload failed (%s), restart the service from Overview</string>
     <string name="deploy_profile_updated">Profile updated</string>
 
-    <!-- Manage: core -->
+    <!-- Settings: core -->
     <string name="core_title">Core settings</string>
     <string name="core_ports">Ports (0 turns one off, applied when you press Done)</string>
     <string name="core_allow_lan">Allow LAN connections</string>
@@ -199,10 +207,26 @@
     <string name="core_log_level">Log level</string>
     <string name="core_tun_enable">Enable TUN device</string>
     <string name="core_tun_stack">TUN stack</string>
-    <string name="core_tun_vpn">In VPN mode the TUN is the VPN itself: start and stop it from Overview. The stack is always gVisor, since the system stack does not work for an app that bypasses its own VPN.</string>
+    <string name="core_tun_vpn">VPN owns the TUN interface. Changing its stack restarts the core; start or stop the VPN from Overview.</string>
+    <string name="vpn_bridge_required">The bundled core needs the Mihomod VPN bridge. Rebuild the core with tools/build_core.py.</string>
+    <string name="profile_options_title">Profile compatibility</string>
+    <string name="profile_defaults">Fill missing settings with compatible defaults</string>
+    <string name="profile_defaults_hint">Add missing DNS, controller, TUN and basic routing settings. Supplied resolvers and rules are preserved; disabled DNS is enabled. The original subscription stays unchanged. Changes restart an active core.</string>
+    <string name="profile_options_saved">Profile settings saved</string>
+    <string name="profile_options_restarting">Profile settings saved; restarting core</string>
     <string name="core_port_range">Ports must be between 0 and 65535</string>
     <string name="core_change_failed">Couldn\'t apply the change: %s</string>
     <string name="core_read_failed">Can\'t read the core configuration: %s</string>
+    <string name="geo_title">GEO data source</string>
+    <string name="geo_profile">From the profile</string>
+    <string name="geo_metacubex">MetaCubeX (GitHub)</string>
+    <string name="geo_jsdelivr">MetaCubeX (jsDelivr CDN)</string>
+    <string name="geo_loyalsoldier">Loyalsoldier</string>
+    <string name="geo_custom">Custom URLs</string>
+    <string name="geo_keep">Empty: keep the profile\'s URL</string>
+    <string name="geo_save">Save URLs</string>
+    <string name="geo_invalid">Enter an http:// or https:// URL</string>
+    <string name="geo_hint">Replaces geox-url in the runtime copy of the profile; the subscription is unchanged. Saving restarts an active core. Files already downloaded stay in use until you update GEO data.</string>
     <string name="actions_title">Core actions</string>
     <string name="actions_reload">Reload profile</string>
     <string name="actions_geo">Update GEO data</string>
@@ -216,7 +240,18 @@
     <string name="actions_done">%s: done</string>
     <string name="actions_failed">%1$s failed: %2$s</string>
 
-    <!-- Manage: latency test -->
+    <!-- Settings: proxy display -->
+    <string name="proxy_display_title">Proxy display</string>
+    <string name="proxy_display_layout">Node layout</string>
+    <string name="proxy_display_auto">Adaptive</string>
+    <string name="proxy_display_list">List</string>
+    <string name="proxy_display_grid">Grid</string>
+    <string name="proxy_display_fold_groups">Fold groups by [tag] suffix</string>
+    <string name="proxy_display_fold_groups_hint">Collect groups such as Video[media] into a media drawer. Turn off to show each group with its full name.</string>
+    <string name="proxy_display_fold_relays">Fold relay variants</string>
+    <string name="proxy_display_fold_relays_hint">Fold only nodes named base{tag} into their matching base node picker. Turn off to show them separately.</string>
+
+    <!-- Settings: latency test -->
     <string name="testing_title">Latency test and switching</string>
     <string name="testing_url">Test URL (a group\'s own url takes precedence)</string>
     <string name="testing_timeout">Test timeout</string>
@@ -224,7 +259,7 @@
     <string name="testing_auto_close">Close old connections after switching node</string>
     <string name="testing_direct_landing">Allow connecting to landing nodes directly</string>
 
-    <!-- Manage: controller -->
+    <!-- Settings: controller -->
     <string name="endpoint_title">Controller</string>
     <string name="endpoint_manual">Set the address manually</string>
     <string name="endpoint_host">Host, e.g. 127.0.0.1</string>
@@ -239,11 +274,57 @@
     <string name="source_profile">profile</string>
     <string name="source_default">default address</string>
 
-    <!-- Manage: language -->
+    <!-- Profiles -->
+    <string name="profiles_title">Profiles</string>
+    <string name="profiles_add_url">Add from URL</string>
+    <string name="profiles_import">Import file</string>
+    <string name="profiles_empty">No profiles yet. Add one from a subscription URL or import a file.</string>
+    <string name="profiles_local">Local file</string>
+    <string name="profiles_in_use">In use</string>
+    <string name="profiles_never_updated">never updated</string>
+    <string name="profiles_updated_ago">%s ago</string>
+    <string name="profiles_new">New profile</string>
+    <string name="profiles_edit">Edit profile</string>
+    <string name="profiles_name">Name</string>
+    <string name="profiles_url">Subscription URL (empty for a local file)</string>
+    <string name="profiles_save">Save</string>
+    <string name="profiles_add_download">Add and download</string>
+    <string name="profiles_delete">Delete</string>
+    <string name="profiles_delete_confirm">Delete %s? Its saved file is removed too.</string>
+    <string name="profiles_delete_active">This profile is in use. Switch to another one before deleting it.</string>
+    <string name="profiles_update">Update %s</string>
+    <string name="profiles_switching">Switching to %s</string>
+    <string name="profiles_switched">Switched to %s</string>
+    <string name="profiles_added">Added %s. Tap it to use it.</string>
+    <string name="profiles_saved">Saved %s</string>
+    <string name="profiles_default_name">Default</string>
+    <string name="profiles_index_broken">The profile list is unreadable</string>
+    <string name="profiles_stored">Checked and saved; the profile in use is unchanged</string>
+    <string name="profiles_url_needed">Enter an http(s) subscription URL</string>
+
+    <!-- Settings: appearance -->
+    <string name="appearance_title">Appearance</string>
+    <string name="appearance_mode">Theme</string>
+    <string name="appearance_mode_system">System</string>
+    <string name="appearance_mode_light">Light</string>
+    <string name="appearance_mode_dark">Dark</string>
+    <string name="appearance_accent">Accent colour</string>
+    <string name="appearance_accent_wallpaper">Wallpaper</string>
+    <string name="appearance_accent_calibox">calibox</string>
+    <string name="appearance_accent_blue">Blue</string>
+    <string name="appearance_accent_teal">Teal</string>
+    <string name="appearance_accent_green">Green</string>
+    <string name="appearance_accent_amber">Amber</string>
+    <string name="appearance_accent_orange">Orange</string>
+    <string name="appearance_accent_red">Red</string>
+    <string name="appearance_accent_pink">Pink</string>
+    <string name="appearance_accent_purple">Purple</string>
+
+    <!-- Settings: language -->
     <string name="language_title">Language</string>
     <string name="language_system">System</string>
     <string name="language_en" translatable="false">English</string>
-    <string name="language_zh" translatable="false">中文</string>
+    <string name="language_zh" translatable="false">简体中文</string>
 
     <!-- Errors from root, the controller client and the deployer -->
     <string name="err_no_su">su not found, the device may not be rooted</string>
@@ -283,7 +364,7 @@
     <string name="install_done">Installation complete</string>
 
     <!-- Notification and quick settings tile -->
-    <string name="notif_channel">Mihomo status</string>
+    <string name="notif_channel">calibox status</string>
     <string name="notif_connecting">Connecting</string>
     <string name="notif_invalid">Invalid configuration</string>
     <string name="notif_unknown">TUN state unknown</string>
@@ -310,10 +391,10 @@
     <string name="vpn_notif_starting">Starting VPN</string>
     <string name="vpn_failed">VPN mode stopped</string>
     <string name="vpn_no_kernel">This APK has no bundled kernel for VPN mode; rebuild it with build.sh</string>
-    <string name="vpn_no_profile">No profile for VPN mode yet. Import one under Manage first.</string>
+    <string name="vpn_no_profile">No profile for VPN mode yet. Import one under Dashboard → Profile first.</string>
     <string name="vpn_kernel_exited">The kernel exited:\n%s</string>
     <string name="vpn_permission_denied">The VPN permission was not granted</string>
-    <string name="tile_description">Mihomo TUN, %s</string>
+    <string name="tile_description">calibox TUN, %s</string>
     <plurals name="notif_connections">
         <item quantity="one">%d connection</item>
         <item quantity="other">%d connections</item>
@@ -322,4 +403,45 @@
         <item quantity="one">%d active connection</item>
         <item quantity="other">%d active connections</item>
     </plurals>
+    <string name="apps_title">Per-app proxy</string>
+    <string name="apps_all">All apps</string>
+    <string name="apps_allow">Only selected</string>
+    <string name="apps_bypass">Bypass selected</string>
+    <string name="apps_selected">Selected apps: %d</string>
+    <string name="apps_choose">Choose apps</string>
+    <string name="apps_hint">VPN mode only, applied by Android\'s VPN. \"Only selected\" proxies just those apps (this app always stays inside; with none selected, every app is proxied); \"Bypass selected\" sends them directly. Changes briefly reconnect a running VPN. In root mode use tun include-package / exclude-package in the profile.</string>
+    <string name="apps_search">Search apps</string>
+    <string name="apps_show_system">Show system apps</string>
+    <string name="apps_loading">Loading apps…</string>
+    <string name="apps_none">No matching apps</string>
+    <string name="apps_clear">Clear</string>
+    <string name="apps_saved">Per-app proxy saved</string>
+    <string name="apps_reconnecting">Per-app proxy saved; reconnecting VPN</string>
+    <string name="settings_service">Service</string>
+    <string name="settings_core">Core</string>
+    <string name="settings_interface">Interface</string>
+    <string name="settings_profile">Profile</string>
+    <string name="profile_headers_label">Extra request headers (one Name: value per line)</string>
+    <string name="profile_headers_hint">Sent with every subscription download. User-Agent defaults to clash.meta and can be overridden here. Lines starting with # are ignored.</string>
+    <string name="profile_headers_invalid">Invalid headers: %s</string>
+    <string name="profile_proxy_label">Download through</string>
+    <string name="profile_proxy_direct">Direct</string>
+    <string name="profile_proxy_core">Mihomo</string>
+    <string name="profile_proxy_custom">Custom</string>
+    <string name="profile_proxy_direct_hint">No explicit proxy. In VPN mode the app\'s own traffic still passes through the VPN while it runs.</string>
+    <string name="profile_proxy_core_hint">Uses the running core\'s mixed port (or HTTP / SOCKS port), read from the controller. The service has to be running.</string>
+    <string name="profile_proxy_custom_hint">http://host:port, socks5://host:port, or host:port for HTTP.</string>
+    <string name="profile_proxy_invalid">Invalid proxy: %s</string>
+    <string name="profile_proxy_core_down">The core isn\'t reachable; start the service or download directly</string>
+    <string name="profile_proxy_core_no_port">The running core has no mixed, HTTP or SOCKS port</string>
+    <string name="profile_via_proxy">Through proxy %s</string>
+    <string name="profile_with_headers">With headers: %s</string>
+    <string name="profile_stage_connecting">Connecting…</string>
+    <string name="profile_stage_reading">Reading file…</string>
+    <string name="profile_stage_downloading">Downloading…</string>
+    <string name="profile_stage_checking">Checking with the kernel…</string>
+    <string name="profile_stage_reloading">Reloading the core…</string>
+    <string name="profile_stage_done">Profile updated</string>
+    <string name="profile_stage_failed">Update failed</string>
+    <string name="profile_bytes_of">%1$s / %2$s</string>
 </resources>

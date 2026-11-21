@@ -11,6 +11,8 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <charconv>
@@ -32,6 +34,7 @@ using Json = nlohmann::json;
 constexpr const char* kDeploymentDirectory = "/data/adb/mihomo";
 constexpr const char* kEnabledFile = "/data/adb/mihomo/.enabled";
 constexpr const char* kConfigFile = "/data/adb/mihomo/config.json";
+constexpr const char* kProfileOptions = "/data/user_de/0/com.calimoe.calibox/files/profile-options.json";
 // The kernel's stdout/stderr; it holds what the core prints at its own log-level.
 constexpr const char* kLogFile = "/data/adb/mihomo/mihomo.log";
 constexpr const char* kLogBackup = "/data/adb/mihomo/mihomo.log.1";
@@ -40,12 +43,12 @@ constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/mihomod";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/mihomod/cgroup.procs";
 constexpr char kControlSocketName[] = "mihomod-control-v1";
-constexpr char kBridgeAliveSocket[] = "dev.mihomod.bridge.7f3c91.alive";
-constexpr const char* kPanelFile = "/data/user/0/dev.mihomod.bridge/files/panel.json";
-constexpr const char* kBridgeData = "/data/user/0/dev.mihomod.bridge";
-constexpr const char* kBridgeComponent = "dev.mihomod.bridge/.BridgeService";
+constexpr char kBridgeAliveSocket[] = "com.calimoe.calibox.7f3c91.alive";
+constexpr const char* kPanelFile = "/data/user/0/com.calimoe.calibox/files/panel.json";
+constexpr const char* kBridgeData = "/data/user/0/com.calimoe.calibox";
+constexpr const char* kBridgeComponent = "com.calimoe.calibox/dev.mihomod.bridge.BridgeService";
 // BridgeService runs in its own process so stopping it leaves the app UI alone.
-constexpr const char* kBridgeProcess = "dev.mihomod.bridge:bridge";
+constexpr const char* kBridgeProcess = "com.calimoe.calibox:bridge";
 
 volatile sig_atomic_t stopping = 0;
 
@@ -61,9 +64,10 @@ std::string trim(std::string value) {
 struct Config {
     std::string workdir = std::string(kDeploymentDirectory) + "/work-dir";
     std::string binary = std::string(kDeploymentDirectory) + "/work-dir/mihomo";
+    std::string profile_helper = std::string(kDeploymentDirectory) + "/profile-helper";
     // Shared with the app's VPN mode; device-protected storage, so readable before first unlock.
-    std::string profile = "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml";
-    std::string dashboard_url = "https://cdash.koi.ci";
+    std::string profile = "/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml";
+    std::string dashboard_url = "https://metacubex.github.io/metacubexd";
     int watchdog_ms = 1000;
     int mihomo_restart_ms = 1000;
     int app_start_grace_ms = 3000;
@@ -102,6 +106,7 @@ Config load_config() {
 
     read_string(settings, "workdir", config.workdir);
     read_string(settings, "binary", config.binary);
+    read_string(settings, "profile_helper", config.profile_helper);
     read_string(settings, "profile", config.profile);
     read_string(settings, "dashboard_url", config.dashboard_url);
     config.watchdog_ms = read_interval(
@@ -411,7 +416,149 @@ struct Daemon {
 
     bool enabled() const { return access(kEnabledFile, F_OK) == 0; }
 
+    std::string runtime_profile() const { return config.profile + ".runtime.yaml"; }
+
+    enum class Prepared { Ready, HelperMissing, Failed };
+
+    // Leftovers of an interrupted adaptation: the daemon's staged runtime files and the
+    // helper's own temporaries. Only old ones, so an app import running right now is untouched.
+    void remove_stale_staged_files() const {
+        const auto slash = config.profile.rfind('/');
+        if (slash == std::string::npos) return;
+        const std::string directory = config.profile.substr(0, slash);
+        const std::string staged_prefix = runtime_profile().substr(slash + 1) + ".new.";
+        DIR* dir = opendir(directory.c_str());
+        if (dir == nullptr) return;
+        const time_t cutoff = time(nullptr) - 60;
+        while (const dirent* entry = readdir(dir)) {
+            const std::string_view name(entry->d_name);
+            if (name.rfind(staged_prefix, 0) != 0 && name.rfind(".mihomod-profile-", 0) != 0) continue;
+            const std::string path = directory + "/" + entry->d_name;
+            struct stat info {};
+            if (lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_mtime < cutoff &&
+                unlink(path.c_str()) == 0)
+                std::cerr << "Removed stale staged profile: " << path << '\n';
+        }
+        closedir(dir);
+    }
+
+    Prepared prepare_profile() {
+        if (access(config.profile_helper.c_str(), X_OK) != 0) {
+            std::cerr << "Profile helper unavailable (" << config.profile_helper << ": " << strerror(errno)
+                      << ")\n";
+            return Prepared::HelperMissing;
+        }
+        bool defaults = true;
+        std::ifstream input(kProfileOptions);
+        Json settings = input ? Json::parse(input, nullptr, false) : Json();
+        if (settings.is_object() && settings.contains("defaults") && settings["defaults"].is_boolean())
+            defaults = settings["defaults"].get<bool>();
+        // GEO download sources chosen in the app; the helper validates them.
+        std::string geox;
+        if (settings.is_object() && settings.contains("geox-url") && settings["geox-url"].is_object())
+            geox = settings["geox-url"].dump();
+        std::string staged = runtime_profile() + ".new.XXXXXX";
+        const int staged_fd = mkstemp(staged.data());
+        if (staged_fd < 0) {
+            std::cerr << "Cannot stage runtime profile " << staged << ": " << strerror(errno) << '\n';
+            return Prepared::Failed;
+        }
+        close(staged_fd);
+        const pid_t parent = getpid();
+        const pid_t helper = fork();
+        if (helper < 0) {
+            std::cerr << "Cannot start profile helper: " << strerror(errno) << '\n';
+            unlink(staged.c_str());
+            return Prepared::Failed;
+        }
+        if (helper == 0) {
+            if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
+            const int logfd = open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+            if (logfd >= 0) { dup2(logfd, STDOUT_FILENO); dup2(logfd, STDERR_FILENO); }
+            setenv("MIHOMOD_PREPARE_INPUT", config.profile.c_str(), 1);
+            setenv("MIHOMOD_PREPARE_OUTPUT", staged.c_str(), 1);
+            setenv("MIHOMOD_PREPARE_MODE", "root", 1);
+            setenv("MIHOMOD_PREPARE_DEFAULTS", defaults ? "1" : "0", 1);
+            if (!geox.empty()) setenv("MIHOMOD_PREPARE_GEOX", geox.c_str(), 1);
+            execl(config.profile_helper.c_str(), config.profile_helper.c_str(), "-v", static_cast<char*>(nullptr));
+            _exit(127);
+        }
+        // Bounded, and abandoned on SIGTERM or a removed .enabled so stopping is not held up.
+        const auto deadline = Clock::now() + std::chrono::seconds(15);
+        int status = 0;
+        bool finished = false;
+        while (!(finished = reap_process(helper, &status))) {
+            if (Clock::now() >= deadline || stopping || !enabled()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!finished) {
+            kill(helper, SIGKILL);
+            while (waitpid(helper, &status, 0) < 0 && errno == EINTR) {}
+            unlink(staged.c_str());
+            std::cerr << (stopping || !enabled() ? "Profile helper cancelled by stop\n"
+                                                 : "Profile helper timed out after 15 s\n");
+            return Prepared::Failed;
+        }
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
+            unlink(staged.c_str());
+            std::cerr << "Profile helper could not be executed: " << config.profile_helper << '\n';
+            return Prepared::HelperMissing;
+        }
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            unlink(staged.c_str());
+            if (WIFEXITED(status))
+                std::cerr << "Profile helper exited with status " << WEXITSTATUS(status) << " (details in "
+                          << kLogFile << ")\n";
+            else
+                std::cerr << "Profile helper killed by signal " << WTERMSIG(status) << '\n';
+            return Prepared::Failed;
+        }
+        struct stat info {};
+        if (stat(staged.c_str(), &info) != 0 || info.st_size == 0) {
+            unlink(staged.c_str());
+            std::cerr << "Profile helper produced no runtime profile; core lacks the mihomod bridge?\n";
+            return Prepared::Failed;
+        }
+        // The shared profile/runtime belong to the app, including its SELinux categories.
+        // A root-created 0600 file must not prevent the UI from importing or reloading later.
+        bool ok = true;
+        const char* step = "rename";
+        struct stat owner {};
+        if (stat(config.profile.c_str(), &owner) == 0) {
+            step = "chown";
+            ok = chown(staged.c_str(), owner.st_uid, owner.st_gid) == 0;
+            char label[4096];
+            const ssize_t length =
+                    ok ? getxattr(config.profile.c_str(), "security.selinux", label, sizeof(label)) : -1;
+            if (ok && length > 0) {
+                step = "setxattr security.selinux";
+                ok = setxattr(staged.c_str(), "security.selinux", label, static_cast<size_t>(length), 0) == 0;
+            }
+        }
+        if (ok) {
+            step = "rename";
+            ok = rename(staged.c_str(), runtime_profile().c_str()) == 0;
+        }
+        if (!ok) std::cerr << "Cannot install runtime profile (" << step << "): " << strerror(errno) << '\n';
+        unlink(staged.c_str());
+        return ok ? Prepared::Ready : Prepared::Failed;
+    }
+
     void start_mihomo() {
+        std::string profile = runtime_profile();
+        switch (prepare_profile()) {
+        case Prepared::Ready:
+            break;
+        case Prepared::HelperMissing:
+            // Older deployments have no helper: run the core on the raw profile as before.
+            std::cerr << "Starting core with the unadapted profile: " << config.profile << '\n';
+            profile = config.profile;
+            break;
+        case Prepared::Failed:
+            std::cerr << "Profile adaptation failed; core not started\n";
+            next_mihomo_start = Clock::now() + std::chrono::milliseconds(config.mihomo_restart_ms);
+            return;
+        }
         const pid_t parent = getpid();
         const pid_t child = fork();
         if (child < 0) {
@@ -430,10 +577,14 @@ struct Daemon {
                 dup2(logfd, STDERR_FILENO);
             }
             execl(config.binary.c_str(), config.binary.c_str(), "-d", config.workdir.c_str(),
-                  "-f", config.profile.c_str(), static_cast<char*>(nullptr));
+                  "-f", profile.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
         mihomo_pid = child;
+        // A restarted core reads the current profile, including its controller credentials.
+        dashboard = load_dashboard_config(profile);
+        app_config_written = write_app_config(config, dashboard);
+        if (app_config_written) launch_app();
     }
 
     void reap_mihomo() {
@@ -450,12 +601,10 @@ struct Daemon {
     }
 
     void start() {
+        remove_stale_staged_files();
         start_mihomo();
-        dashboard = load_dashboard_config(config.profile);
-        app_config_written = write_app_config(config, dashboard);
-        if (app_config_written) {
-            launch_app();
-        } else {
+        // A core that never started has already logged why; maintain() retries both.
+        if (mihomo_pid > 0 && !app_config_written) {
             std::cerr << "Cannot write APK configuration: " << kPanelFile << '\n';
             next_app_check = Clock::now() + std::chrono::milliseconds(config.watchdog_ms);
         }

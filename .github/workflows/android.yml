@@ -1,0 +1,73 @@
+name: Android
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Build a signed release with configured repository secrets
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: android-actions/setup-android@v3
+      - name: Install pinned Android toolchain
+        run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+      - name: Host regression tests
+        run: bash tests/run.sh
+      - name: Build from clean checkout
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
+        run: ./build.sh
+      - name: Lint and verify packaged payload
+        run: |
+          ./android/gradlew -p android :app:lintDebug --no-daemon
+          python3 tools/verify_apk.py dist/mihomod-bridge.apk
+      - name: Reject missing payloads
+        run: |
+          empty_payload="$(mktemp -d)"
+          if ./android/gradlew -p android :app:stagePayload -PpayloadDir="$empty_payload" --rerun-tasks --no-daemon > missing-payload.log 2>&1; then
+            cat missing-payload.log
+            exit 1
+          fi
+          grep -F 'Required payload missing' missing-payload.log
+      - name: Signed release
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MIHOMOD_KEYSTORE_BASE64 }}
+          MIHOMOD_KEYSTORE: ${{ runner.temp }}/mihomod-release.keystore
+          MIHOMOD_STORE_PASSWORD: ${{ secrets.MIHOMOD_STORE_PASSWORD }}
+          MIHOMOD_KEY_ALIAS: ${{ secrets.MIHOMOD_KEY_ALIAS }}
+          MIHOMOD_KEY_PASSWORD: ${{ secrets.MIHOMOD_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$MIHOMOD_KEYSTORE"
+          ./android/gradlew -p android :app:assembleRelease --no-daemon
+          install -m 644 android/app/build/outputs/apk/release/app-release.apk dist/mihomod-bridge-release.apk
+          python3 tools/verify_apk.py dist/mihomod-bridge-release.apk
+      - name: Artifact checksums
+        run: sha256sum dist/*.apk > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihomod-arm64
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS
+            android/app/build/reports/lint-results-debug.*

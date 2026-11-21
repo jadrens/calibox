@@ -1,9 +1,13 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:name=".App" android:label="Mihomo"
+    <!-- The per-app VPN picker lists every installed app; sideloaded, not on Play. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <application android:name=".App" android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false"
         android:usesCleartextTraffic="true">
         <!-- The bridge runs in its own process: mihomod stops it by killing that process,
@@ -19,7 +23,7 @@
             android:exported="true"
             android:process=":bridge"
             android:icon="@drawable/ic_mihomo_status"
-            android:label="Mihomo TUN"
+            android:label="@string/tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -45,6 +49,19 @@
         </service>
         <receiver android:name=".TunReceiver" android:exported="false"
             android:process=":bridge" />
+        <receiver android:name=".app.ServiceWidget" android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/service_widget" />
+        </receiver>
+        <activity android:name=".app.WidgetToggleActivity" android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/WidgetToggleTheme" />
         <activity
             android:name=".app.MainActivity"
             android:exported="true"

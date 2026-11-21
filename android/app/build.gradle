@@ -6,24 +6,33 @@ import groovy.json.JsonOutput
 import java.security.MessageDigest
 
 def legacyKeystore = rootProject.file('signing/debug.keystore')
+def releaseStore = System.getenv('MIHOMOD_KEYSTORE')
+def releasePassword = System.getenv('MIHOMOD_STORE_PASSWORD')
+def releaseAlias = System.getenv('MIHOMOD_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('MIHOMOD_KEY_PASSWORD')
+def releaseSigningReady = [releaseStore, releasePassword, releaseAlias, releaseKeyPassword].every { it }
+def appVersionCode = providers.gradleProperty('appVersionCode').orElse('3').get().toInteger()
+def appVersionName = providers.gradleProperty('appVersionName').orElse('1.2.0').get()
 
 // Files the app releases into /data/adb/mihomo. clash_profile.yaml holds credentials and
 // cache.db is runtime state, so neither is ever bundled. overwrite=false is only written
 // when missing on the device. Entries with `lib` ship as a native library instead of an asset:
 // Android only lets an app execute files from its native library directory, and VPN mode runs
 // the kernel from there, so the root deployment copies the same file instead of a second one.
-def distDir = rootProject.file('../dist')
+def distDir = rootProject.file(providers.gradleProperty('payloadDir').orElse('../dist').get())
 def payloadFiles = [
     [name: 'mihomod', target: 'mihomod', mode: '755', overwrite: true],
     [name: 'start.sh', target: 'start.sh', mode: '755', overwrite: true],
     [name: 'stop.sh', target: 'stop.sh', mode: '755', overwrite: true],
     [name: 'mihomo', source: 'work-dir/mihomo', target: 'work-dir/mihomo', mode: '755', overwrite: true,
      lib: 'libmihomo.so'],
+    [name: 'profile-helper', source: 'profile-helper', target: 'profile-helper', mode: '755', overwrite: true,
+     lib: 'libmihomo.so'],
     [name: 'config.json', target: 'config.json', mode: '600', overwrite: false],
-    [name: 'GeoIP.dat', source: 'work-dir/GeoIP.dat', target: 'work-dir/GeoIP.dat', mode: '644', overwrite: false],
-    [name: 'GeoSite.dat', source: 'work-dir/GeoSite.dat', target: 'work-dir/GeoSite.dat', mode: '644', overwrite: false],
+    [name: 'GeoIP.dat', source: 'work-dir/GeoIP.dat', target: 'work-dir/GeoIP.dat', mode: '644', overwrite: false, optional: true],
+    [name: 'GeoSite.dat', source: 'work-dir/GeoSite.dat', target: 'work-dir/GeoSite.dat', mode: '644', overwrite: false, optional: true],
 ]
-// Only needed inside the app: hands the VpnService TUN to the kernel (see cpp/src/vpn_exec.cpp).
+// Only needed inside the app: hands the VpnService TUN to the kernel (see daemon/src/vpn_exec.cpp).
 def appLibs = [[source: 'mihomo-vpn-exec', lib: 'libvpnexec.so']]
 def payloadOutput = layout.buildDirectory.dir('generated/payload-assets').get().asFile
 def libsOutput = layout.buildDirectory.dir('generated/payload-jniLibs').get().asFile
@@ -32,9 +41,14 @@ def stagePayload = tasks.register('stagePayload') {
     description = 'Copies the deployable dist/ files into the APK assets and native libraries with a sha256 manifest.'
     payloadFiles.each { inputs.files(new File(distDir, it.source ?: it.name)).optional() }
     appLibs.each { inputs.files(new File(distDir, it.source)).optional() }
+    inputs.files(new File(distDir, 'payload-sources.json')).optional()
     outputs.dir(payloadOutput)
     outputs.dir(libsOutput)
     doLast {
+        def required = payloadFiles.findAll { !it.optional }.collect { it.source ?: it.name } +
+                appLibs.collect { it.source }
+        def missing = required.findAll { !new File(distDir, it).isFile() || new File(distDir, it).length() == 0 }
+        if (missing) throw new GradleException("Required payload missing: ${missing.join(', ')}. Run ./build.sh first.")
         def target = new File(payloadOutput, 'payload')
         def libs = new File(libsOutput, 'arm64-v8a')
         project.delete(payloadOutput, libsOutput)
@@ -42,8 +56,7 @@ def stagePayload = tasks.register('stagePayload') {
         libs.mkdirs()
         appLibs.each { entry ->
             def source = new File(distDir, entry.source)
-            if (source.isFile()) java.nio.file.Files.copy(source.toPath(), new File(libs, entry.lib).toPath())
-            else logger.warn("payload: ${source} missing, VPN mode will not work")
+            java.nio.file.Files.copy(source.toPath(), new File(libs, entry.lib).toPath())
         }
         def manifest = []
         payloadFiles.each { entry ->
@@ -69,21 +82,25 @@ def stagePayload = tasks.register('stagePayload') {
             if (entry.lib) item.lib = entry.lib
             manifest << item
         }
-        new File(target, 'manifest.json').text = JsonOutput.prettyPrint(JsonOutput.toJson([files: manifest]))
+        def sourceInfo = new File(distDir, 'payload-sources.json')
+        def coreInfo = sourceInfo.isFile() ? new groovy.json.JsonSlurper().parse(sourceInfo)
+                : [origin: 'local core; source provenance not provided']
+        new File(target, 'manifest.json').text = JsonOutput.prettyPrint(JsonOutput.toJson([files: manifest, core: coreInfo]))
     }
 }
 
 android {
     namespace 'dev.mihomod.bridge'
     compileSdk 35
+    buildToolsVersion '36.0.0'
     enableKotlin false
 
     defaultConfig {
-        applicationId 'dev.mihomod.bridge'
+        applicationId 'com.calimoe.calibox'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode appVersionCode
+        versionName appVersionName
     }
 
     compileOptions {
@@ -98,6 +115,14 @@ android {
             keyAlias 'mihomod-debug'
             keyPassword 'android'
         }
+        publicRelease {
+            if (releaseSigningReady) {
+                storeFile file(releaseStore)
+                storePassword releasePassword
+                keyAlias releaseAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -106,11 +131,8 @@ android {
                 signingConfig signingConfigs.mihomodDebug
             }
         }
-        // Same key as debug so a release installs over the existing app.
         release {
-            if (legacyKeystore.isFile()) {
-                signingConfig signingConfigs.mihomodDebug
-            }
+            if (releaseSigningReady) signingConfig signingConfigs.publicRelease
         }
     }
 
@@ -143,3 +165,14 @@ android {
 }
 
 tasks.named('preBuild') { dependsOn stagePayload }
+
+tasks.register('requireReleaseSigning') {
+    doLast {
+        if (!releaseSigningReady) throw new GradleException(
+                'Release signing requires MIHOMOD_KEYSTORE, MIHOMOD_STORE_PASSWORD, MIHOMOD_KEY_ALIAS and MIHOMOD_KEY_PASSWORD.')
+        if (!file(releaseStore).isFile()) throw new GradleException('Release keystore does not exist.')
+    }
+}
+tasks.configureEach {
+    if (name == 'preReleaseBuild') dependsOn 'requireReleaseSigning'
+}

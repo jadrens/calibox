@@ -7,7 +7,7 @@ import android.util.Log;
 
 public final class TunReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
-        if (!"dev.mihomod.bridge.TUN_TOGGLE".equals(intent.getAction())) return;
+        if (!"com.calimoe.calibox.TUN_TOGGLE".equals(intent.getAction())) return;
         PendingResult pending = goAsync();
         new Thread(() -> {
             try {

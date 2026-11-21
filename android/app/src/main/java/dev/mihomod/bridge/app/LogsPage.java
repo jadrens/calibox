@@ -25,9 +25,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -59,10 +59,11 @@ final class LogsPage extends Page {
     }
 
     private final LinkedList<Entry> entries = new LinkedList<>();
-    private final List<Entry> pending = new ArrayList<>();
+    private final PendingLogs<Entry> pending = new PendingLogs<>(LIMIT);
     private final List<Entry> shown = new ArrayList<>();
     private final Adapter adapter = new Adapter();
-    private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
+    private final DateTimeFormatter clock = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
+    private volatile int streamVersion;
     private final Runnable flush = this::flush;
     private Closeable stream;
     private String streamKey;
@@ -85,9 +86,7 @@ final class LogsPage extends Page {
                     Prefs.get(activity).edit().putString(Prefs.LOG_LEVEL, value).apply();
                     // Entries of the old level would otherwise stay mixed into the new view.
                     entries.clear();
-                    synchronized (pending) {
-                        pending.clear();
-                    }
+                    pending.clear();
                     apply();
                     restart();
                 });
@@ -116,6 +115,7 @@ final class LogsPage extends Page {
         list.setClipToPadding(false);
         int pad = Ui.dp(activity, 16);
         list.setPadding(pad, 0, pad, pad);
+        activity.floatAbove(list);
         list.setAdapter(adapter);
         column.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -137,9 +137,7 @@ final class LogsPage extends Page {
                 activity.getString(R.string.logs_clear));
         clear.setOnClickListener(v -> {
             entries.clear();
-            synchronized (pending) {
-                pending.clear();
-            }
+            pending.clear();
             apply();
         });
         bar.addView(load);
@@ -158,9 +156,7 @@ final class LogsPage extends Page {
             List<Entry> loaded = parse(text);
             paused = true;
             if (pauseButton != null) pauseButton.setImageResource(R.drawable.ic_play);
-            synchronized (pending) {
-                pending.clear();
-            }
+            pending.clear();
             entries.clear();
             for (Entry entry : loaded) entries.addFirst(entry);
             while (entries.size() > LIMIT) entries.removeLast();
@@ -245,24 +241,23 @@ final class LogsPage extends Page {
 
     private void restart() {
         stop();
+        int version = streamVersion;
         Controller api = activity.api();
         streamKey = api.describe() + "|" + api.secret + "|" + level();
         // mihomo sends no response until the first entry of this level, so a quiet level gives
         // no sign of success; drop the failure note from the previous attempt instead.
         if (empty != null && entries.isEmpty()) empty.setText(R.string.logs_waiting);
         stream = api.stream("/logs?level=" + level(), 0, line -> {
+            if (version != streamVersion) return;
             try {
                 JSONObject value = new JSONObject(line);
-                Entry entry = new Entry(clock.format(new Date()), value.optString("type"),
+                Entry entry = new Entry(clock.format(LocalTime.now()), value.optString("type"),
                         value.optString("payload"));
-                synchronized (pending) {
-                    pending.add(entry);
-                }
-                activity.main.removeCallbacks(flush);
-                activity.main.postDelayed(flush, 250);
+                if (pending.offer(entry)) activity.main.postDelayed(flush, 250);
             } catch (Exception ignored) {
             }
         }, () -> activity.main.post(() -> {
+            if (version != streamVersion) return;
             if (!activity.isActive(this)) return;
             stream = null;
             if (entries.isEmpty()) empty.setText(R.string.logs_stream_failed);
@@ -273,6 +268,7 @@ final class LogsPage extends Page {
     }
 
     private void stop() {
+        streamVersion++;
         if (stream != null) {
             try {
                 stream.close();
@@ -283,11 +279,8 @@ final class LogsPage extends Page {
     }
 
     private void flush() {
+        for (Entry entry : pending.drain(paused)) entries.addFirst(entry);
         if (paused) return;
-        synchronized (pending) {
-            for (Entry entry : pending) entries.addFirst(entry);
-            pending.clear();
-        }
         while (entries.size() > LIMIT) entries.removeLast();
         apply();
     }

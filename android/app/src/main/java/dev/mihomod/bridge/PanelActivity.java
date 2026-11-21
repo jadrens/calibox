@@ -17,7 +17,7 @@ import android.widget.FrameLayout;
 import dev.mihomod.bridge.app.MainActivity;
 
 public final class PanelActivity extends Activity {
-    public static final String EXTRA_URL = "dev.mihomod.bridge.PANEL_URL";
+    public static final String EXTRA_URL = "com.calimoe.calibox.PANEL_URL";
     private static final String STATE_URL = "panel_url";
 
     private WebView web;

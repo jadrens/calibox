@@ -11,12 +11,15 @@ import android.text.Spanned;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -94,10 +97,11 @@ final class ProxiesPage extends Page {
         String label;
         String group;
         String[] nodes;
-        // Base node to the dialer-proxy variants folded into it.
+        // Base node to the explicitly tagged relay variants folded into it.
         Map<String, List<String>> variants;
         int depth;
         int count;
+        boolean open;
         Provider provider;
 
         Row(int kind, String key) {
@@ -109,17 +113,25 @@ final class ProxiesPage extends Page {
     private final Map<String, Proxy> proxies = new HashMap<>();
     private final List<String> groups = new ArrayList<>();
     private final List<Provider> providers = new ArrayList<>();
+    private final Set<String> landingNodes = new HashSet<>();
     private final Map<String, Integer> tested = new HashMap<>();
     private final Set<String> testing = new HashSet<>();
     // When each single-node result arrived, so its cells can animate it in.
     private final Map<String, Long> revealed = new HashMap<>();
+    private final Map<String, SelectionQueue> selections = new HashMap<>();
+    private final Map<String, Set<String>> groupTestNodes = new HashMap<>();
+    private volatile int contextVersion;
+    private int loadVersion;
     private final Set<String> expanded = new HashSet<>();
+    // Search expands matches temporarily, without overwriting the saved fold state.
+    private final Set<String> searchCollapsed = new HashSet<>();
     private final List<Row> rows = new ArrayList<>();
     private final Adapter adapter = new Adapter();
     private String filter = "";
     private String message;
     private int columns = 2;
     private boolean loading;
+    private PullToRefresh pullToRefresh;
     private ImageView sortButton;
     private ImageView hideButton;
     private PopupWindow menu;
@@ -146,6 +158,7 @@ final class ProxiesPage extends Page {
 
             @Override public void afterTextChanged(Editable s) {
                 filter = s.toString();
+                searchCollapsed.clear();
                 rebuild();
             }
         });
@@ -155,12 +168,117 @@ final class ProxiesPage extends Page {
         list.setSelector(android.R.color.transparent);
         list.setClipToPadding(false);
         list.setPadding(pad, 0, pad, pad);
+        activity.floatAbove(list);
         list.setAdapter(adapter);
-        column.addView(list, new LinearLayout.LayoutParams(
+        pullToRefresh = new PullToRefresh(list);
+        column.addView(pullToRefresh, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        float width = activity.getResources().getConfiguration().screenWidthDp;
-        columns = width >= 900 ? 4 : width >= 600 ? 3 : 2;
         return column;
+    }
+
+    private final class PullToRefresh extends FrameLayout {
+        private final ListView list;
+        private final ProgressBar indicator;
+        private final int touchSlop;
+        private final int threshold;
+        private float downX;
+        private float downY;
+        private float distance;
+        private boolean canPull;
+        private boolean dragging;
+        private boolean refreshing;
+
+        PullToRefresh(ListView list) {
+            super(activity);
+            this.list = list;
+            touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
+            threshold = Ui.dp(activity, 72);
+            addView(list, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            indicator = new ProgressBar(activity, null, android.R.attr.progressBarStyleSmall);
+            indicator.setIndeterminateTintList(ColorStateList.valueOf(
+                    Ui.color(activity, R.color.app_primary)));
+            int size = Ui.dp(activity, 36);
+            indicator.setBackground(Ui.rounded(Ui.color(activity, R.color.app_surface), size / 2f));
+            int pad = Ui.dp(activity, 8);
+            indicator.setPadding(pad, pad, pad, pad);
+            Ui.elevate(indicator, 3);
+            indicator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            indicator.setVisibility(INVISIBLE);
+            addView(indicator, new LayoutParams(size, size, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    dragging = false;
+                    canPull = !loading && !list.canScrollVertically(-1);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!canPull) break;
+                    float dx = Math.abs(event.getX() - downX);
+                    float dy = event.getY() - downY;
+                    if (Math.max(dx, Math.abs(dy)) <= touchSlop) break;
+                    // Decide once the gesture has a direction so sideways swipes reach the pager.
+                    canPull = false;
+                    if (dy > dx && !loading && !list.canScrollVertically(-1)) {
+                        dragging = true;
+                        updatePull(event.getY());
+                        return true;
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    canPull = false;
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        }
+
+        // This view consumes a drag only. The toolbar button provides the accessible action.
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!dragging) return false;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE:
+                    updatePull(event.getY());
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    updatePull(event.getY());
+                    endPull(distance >= threshold);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    endPull(false);
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        private void updatePull(float y) {
+            distance = Math.max(0, y - downY - touchSlop);
+            float progress = Math.min(1, distance / threshold);
+            indicator.setTranslationY(progress * Ui.dp(activity, 14));
+            indicator.setAlpha(progress);
+            indicator.setVisibility(distance > 0 ? VISIBLE : INVISIBLE);
+        }
+
+        private void endPull(boolean refresh) {
+            dragging = false;
+            if (refresh) refreshProxies();
+            if (!refreshing) indicator.setVisibility(INVISIBLE);
+        }
+
+        void setRefreshing(boolean refreshing) {
+            if (this.refreshing == refreshing) return;
+            this.refreshing = refreshing;
+            indicator.setTranslationY(Ui.dp(activity, 14));
+            indicator.setAlpha(1);
+            indicator.setVisibility(refreshing ? VISIBLE : INVISIBLE);
+        }
     }
 
     @Override void addActions(LinearLayout bar) {
@@ -179,7 +297,7 @@ final class ProxiesPage extends Page {
         });
         ImageView refresh = Ui.iconButton(activity, R.drawable.ic_refresh,
                 activity.getString(R.string.refresh));
-        refresh.setOnClickListener(v -> load());
+        refresh.setOnClickListener(v -> refreshProxies());
         bar.addView(sortButton);
         bar.addView(hideButton);
         bar.addView(refresh);
@@ -220,31 +338,63 @@ final class ProxiesPage extends Page {
         rebuild();
     }
 
-    @Override void onShow() { load(); }
+    @Override void onShow() {
+        // Display preferences can change while this page's views are kept alive.
+        rebuild();
+        load();
+    }
 
     @Override void onHide() {
         if (menu != null) menu.dismiss();
     }
 
+    private void refreshProxies() {
+        if (loading || switching() || !activity.isActive(this)) return;
+        onEndpointChanged();
+        if (loading && pullToRefresh != null) pullToRefresh.setRefreshing(true);
+    }
+
     @Override void onEndpointChanged() {
+        contextVersion++;
+        loadVersion++;
+        finishLoading();
+        tested.clear();
+        testing.clear();
+        groupTestNodes.clear();
+        revealed.clear();
+        selections.clear();
+        proxies.clear();
+        groups.clear();
+        providers.clear();
+        landingNodes.clear();
+        if (menu != null) menu.dismiss();
+        message = activity.getString(R.string.loading);
         if (activity.isActive(this)) load();
     }
 
     private void load() {
-        if (loading) return;
+        if (loading || switching()) return;
         loading = true;
+        int version = ++loadVersion;
         Controller api = activity.api();
         activity.async(() -> new JSONObject[]{api.json("/proxies"), providersOrEmpty(api)},
                 values -> {
-                    loading = false;
+                    if (version != loadVersion) return;
+                    finishLoading();
                     parse(values[0], values[1]);
                     message = groups.isEmpty() ? activity.getString(R.string.proxies_none) : null;
                     rebuild();
                 }, e -> {
-                    loading = false;
+                    if (version != loadVersion) return;
+                    finishLoading();
                     message = activity.getString(R.string.proxies_read_failed, MainActivity.message(e));
                     rebuild();
                 });
+    }
+
+    private void finishLoading() {
+        loading = false;
+        if (pullToRefresh != null) pullToRefresh.setRefreshing(false);
     }
 
     // Cores without provider support answer 404; that is not an error for this page.
@@ -280,7 +430,10 @@ final class ProxiesPage extends Page {
             Collections.sort(groups, (a, b) -> Integer.compare(order.indexOf(a), order.indexOf(b)));
         }
         JSONObject providerMap = providersJson.optJSONObject("providers");
-        if (providerMap == null) return;
+        if (providerMap == null) {
+            indexLandings();
+            return;
+        }
         Iterator<String> keys = providerMap.keys();
         while (keys.hasNext()) {
             JSONObject value = providerMap.optJSONObject(keys.next());
@@ -313,6 +466,15 @@ final class ProxiesPage extends Page {
                 provider.expire = sub.optLong("Expire");
             }
             providers.add(provider);
+        }
+        indexLandings();
+    }
+
+    private void indexLandings() {
+        landingNodes.clear();
+        for (String name : proxies.keySet()) {
+            String base = RelayNames.base(name);
+            if (base != null) landingNodes.add(base);
         }
     }
 
@@ -357,18 +519,15 @@ final class ProxiesPage extends Page {
     /** -1 unknown, 0 failed, otherwise milliseconds; groups show their selected member. */
     private int delay(String group, String name, int depth) {
         if (depth > 8) return -1;
-        Integer value = tested.get(name);
+        String url = effectiveTestUrl(group, name);
+        String leaf = leafOf(name);
+        Integer value = tested.get(LatencyResults.key(url, leaf));
         if (value != null) return value;
-        Proxy proxy = proxies.get(name);
+        Proxy proxy = proxies.get(leaf);
         if (proxy == null) return -1;
-        if (!proxy.now.isEmpty() && proxies.containsKey(proxy.now))
-            return delay(name, proxy.now, depth + 1);
-        Proxy owner = group == null ? null : proxies.get(group);
-        if (owner != null && !owner.testUrl.isEmpty()) {
-            Integer extra = proxy.extra.get(owner.testUrl);
-            if (extra != null && extra >= 0) return extra;
-        }
-        return proxy.history;
+        Integer extra = proxy.extra.get(url);
+        if (extra != null && extra >= 0) return extra;
+        return proxy.extra.isEmpty() ? proxy.history : -1;
     }
 
     private boolean isLeaf(String name) {
@@ -395,11 +554,13 @@ final class ProxiesPage extends Page {
         List<String> out = new ArrayList<>();
         boolean hideDead = Prefs.get(activity).getBoolean(Prefs.HIDE_DEAD, false);
         boolean direct = allowDirectLanding();
+        Proxy owner = proxies.get(group);
         for (String name : source) {
             if (filterNodes && !matches(name, segments)) continue;
             // A hidden landing node stays in the list only to fold its relays, so its own
             // (direct) latency must not drop it.
             if (hideDead && isLeaf(name) && delay(group, name, 0) == 0
+                    && (owner == null || !name.equals(owner.now))
                     && (direct || !isLanding(name))) continue;
             out.add(name);
         }
@@ -417,6 +578,10 @@ final class ProxiesPage extends Page {
     }
 
     private void rebuild() {
+        float width = activity.getResources().getConfiguration().screenWidthDp;
+        String layout = Prefs.get(activity).getString(Prefs.PROXY_LAYOUT, "auto");
+        columns = layout.equals("list") ? 1 : layout.equals("grid") ? 2
+                : width >= 900 ? 4 : width >= 600 ? 3 : 2;
         rows.clear();
         if (message != null && proxies.isEmpty()) {
             Row row = new Row(MESSAGE_ROW, "message");
@@ -427,11 +592,12 @@ final class ProxiesPage extends Page {
         }
         String[] segments = segments();
         boolean filtering = segments.length > 0;
+        boolean foldGroups = Prefs.get(activity).getBoolean(Prefs.FOLD_GROUPS, true);
         Map<String, List<String[]>> drawers = new LinkedHashMap<>();
-        List<Object> entries = new ArrayList<>();
+        List<String[]> entries = new ArrayList<>();
         for (String group : groups) {
             Matcher matcher = DRAWER.matcher(group);
-            if (matcher.matches() && !matcher.group(2).trim().isEmpty()) {
+            if (foldGroups && matcher.matches() && !matcher.group(2).trim().isEmpty()) {
                 String drawer = matcher.group(2).trim();
                 List<String[]> list = drawers.get(drawer);
                 if (list == null) {
@@ -444,8 +610,7 @@ final class ProxiesPage extends Page {
                 entries.add(new String[]{"group", group});
             }
         }
-        for (Object entry : entries) {
-            String[] value = (String[]) entry;
+        for (String[] value : entries) {
             if (value[0].equals("group")) {
                 addGroup(value[1], value[1], 0, segments);
                 continue;
@@ -458,21 +623,33 @@ final class ProxiesPage extends Page {
             Row drawer = new Row(DRAWER_ROW, "drawer:" + value[1]);
             drawer.label = value[1];
             drawer.count = visible.size();
+            drawer.open = isOpen(drawer.key, filtering);
             rows.add(drawer);
-            if (filtering || expanded.contains(drawer.key))
+            if (drawer.open)
                 for (String[] member : visible) addGroup(member[0], member[1], 1, segments);
         }
         if (!providers.isEmpty()) {
-            rows.add(new Row(SECTION_ROW, "section:providers"));
+            boolean sectionAdded = false;
             for (Provider provider : providers) {
                 List<String> nodes = members(null, provider.proxies,
                         !matches(provider.name, segments), segments);
                 if (filtering && nodes.isEmpty() && !matches(provider.name, segments)) continue;
+                if (!sectionAdded) {
+                    rows.add(new Row(SECTION_ROW, "section:providers"));
+                    sectionAdded = true;
+                }
                 Row row = new Row(PROVIDER_ROW, "provider:" + provider.name);
                 row.provider = provider;
+                row.open = isOpen(row.key, filtering);
                 rows.add(row);
-                if (expanded.contains(row.key)) addNodes(null, nodes, 0);
+                if (row.open) addNodes(null, nodes, 0);
             }
+        }
+        if (rows.isEmpty()) {
+            Row row = new Row(MESSAGE_ROW, "message");
+            row.label = activity.getString(filtering ? R.string.proxies_no_matches
+                    : R.string.proxies_none);
+            rows.add(row);
         }
         refresh();
     }
@@ -500,13 +677,14 @@ final class ProxiesPage extends Page {
         row.label = label;
         row.depth = depth;
         row.count = group.all.size();
+        row.open = isOpen(name, segments.length > 0);
         rows.add(row);
-        boolean open = expanded.contains(name) || (segments.length > 0 && !nameMatched);
-        if (open) addNodes(name, nodes, depth);
+        if (row.open) addNodes(name, nodes, depth);
     }
 
     private void addNodes(String group, List<String> nodes, int depth) {
-        Map<String, List<String>> variants = dialerVariants(nodes);
+        Map<String, List<String>> variants = Prefs.get(activity).getBoolean(Prefs.FOLD_RELAYS, true)
+                ? RelayNames.group(nodes) : Collections.emptyMap();
         if (!variants.isEmpty()) {
             Set<String> folded = new HashSet<>();
             for (List<String> list : variants.values()) folded.addAll(list);
@@ -530,51 +708,9 @@ final class ProxiesPage extends Page {
         }
     }
 
-    /**
-     * Nodes named base_suffix that dial through a dialer-proxy, folded under their base like the
-     * web dashboard does. Only when the base is in the same list, so a base dropped by the search
-     * or by hiding dead nodes leaves its variants standing on their own.
-     */
-    private Map<String, List<String>> dialerVariants(List<String> nodes) {
-        Set<String> present = new HashSet<>(nodes);
-        Map<String, List<String>> out = new HashMap<>();
-        for (String name : nodes) {
-            if (!isVariant(name)) continue;
-            int cut = name.lastIndexOf('_');
-            if (cut <= 0) continue;
-            String base = name.substring(0, cut);
-            if (!present.contains(base) || isVariant(base)) continue;
-            List<String> list = out.get(base);
-            if (list == null) {
-                list = new ArrayList<>();
-                out.put(base, list);
-            }
-            list.add(name);
-        }
-        return out;
-    }
-
-    /**
-     * Name suffixes (after the last '_') of server-side relay nodes, which carry no dialer-proxy:
-     * any _v + location, optionally followed by a number and a protocol letter, e.g. vhk1u (hy2),
-     * vjp1t (anytls), vhk. Matched by shape rather than listed, so relays added to
-     * clash-config-generator's transit.py RELAY_SUFFIXES are recognized without changing the app.
-     */
-    private static final Pattern RELAY_SUFFIX = Pattern.compile("^v[a-z]+\\d*[a-z]?$",
-            Pattern.CASE_INSENSITIVE);
-
-    private static boolean isRelay(String name) {
-        int cut = name.lastIndexOf('_');
-        return cut > 0 && RELAY_SUFFIX.matcher(name.substring(cut + 1)).matches();
-    }
-
     /** A landing node is one that server-side relay nodes forward to, i.e. base of a relay. */
     private boolean isLanding(String name) {
-        for (String other : proxies.keySet())
-            if (other.length() > name.length() + 1 && other.startsWith(name)
-                    && other.charAt(name.length()) == '_' && other.indexOf('_', name.length() + 1) < 0
-                    && isRelay(other)) return true;
-        return false;
+        return landingNodes.contains(name);
     }
 
     private boolean allowDirectLanding() {
@@ -588,17 +724,18 @@ final class ProxiesPage extends Page {
         return group == null || !name.equals(group.now);
     }
 
-    /** A variant either dials through a dialer-proxy or is a relay node named by suffix. */
-    private boolean isVariant(String name) {
-        Proxy proxy = proxies.get(name);
-        if (proxy != null && !proxy.dialer.isEmpty()) return true;
-        return isRelay(name);
+    private void toggle(String key) {
+        if (segments().length > 0) {
+            if (!searchCollapsed.remove(key)) searchCollapsed.add(key);
+        } else {
+            if (!expanded.remove(key)) expanded.add(key);
+            Prefs.get(activity).edit().putStringSet(Prefs.EXPANDED, new HashSet<>(expanded)).apply();
+        }
+        rebuild();
     }
 
-    private void toggle(String key) {
-        if (!expanded.remove(key)) expanded.add(key);
-        Prefs.get(activity).edit().putStringSet(Prefs.EXPANDED, new HashSet<>(expanded)).apply();
-        rebuild();
+    private boolean isOpen(String key, boolean filtering) {
+        return filtering ? !searchCollapsed.contains(key) : expanded.contains(key);
     }
 
     private String testUrl(String group) {
@@ -607,30 +744,54 @@ final class ProxiesPage extends Page {
         return Prefs.get(activity).getString(Prefs.TEST_URL, Prefs.DEFAULT_TEST_URL);
     }
 
+    private String effectiveTestUrl(String group, String name) {
+        String url = testUrl(group);
+        for (int i = 0; i < 8; i++) {
+            Proxy proxy = proxies.get(name);
+            if (proxy == null || proxy.now.isEmpty()) break;
+            if (!proxy.testUrl.isEmpty()) url = proxy.testUrl;
+            name = proxy.now;
+        }
+        return url;
+    }
+
+    private String nodeTestKey(String group, String name) {
+        return LatencyResults.key(effectiveTestUrl(group, name), leafOf(name));
+    }
+
     private int testTimeout() { return Prefs.get(activity).getInt(Prefs.TEST_TIMEOUT, 5000); }
 
     private void testNode(String group, String name) {
-        if (testing.contains("node:" + name)) return;
-        testing.add("node:" + name);
+        String url = effectiveTestUrl(group, name);
+        String target = testTarget(name);
+        if (target == null) return;
+        String key = LatencyResults.key(url, target);
+        if (isTesting(key)) return;
+        if (!testing.add("node:" + key)) return;
+        int version = contextVersion;
         refresh();
         Controller api = activity.api();
         int timeout = testTimeout();
-        String path = "/proxies/" + Controller.encode(name) + "/delay?url="
-                + Controller.encode(testUrl(group)) + "&timeout=" + timeout;
-        activity.async(() -> api.call("GET", path, null, timeout + 5000), result -> {
-            testing.remove("node:" + name);
-            int value = 0;
-            if (result.ok()) {
-                try {
-                    value = result.json().optInt("delay", 0);
-                } catch (Exception ignored) {
-                }
+        String path = "/proxies/" + Controller.encode(target) + "/delay?url="
+                + Controller.encode(url) + "&timeout=" + timeout;
+        activity.async(() -> {
+            Controller.Result result = api.call("GET", path, null, timeout + 5000);
+            if (!result.ok()) {
+                if (LatencyResults.probeFailed(result.code, result.json().optString("message"))) return 0;
+                throw new java.io.IOException(result.error());
             }
-            tested.put(name, value);
-            revealed.put(name, SystemClock.uptimeMillis());
+            Integer value = LatencyResults.value(result.json().opt("delay"));
+            if (value == null) throw new java.io.IOException(activity.getString(R.string.proxies_invalid_delay));
+            return value;
+        }, value -> {
+            if (version != contextVersion) return;
+            testing.remove("node:" + key);
+            tested.put(key, value);
+            revealed.put(key, SystemClock.uptimeMillis());
             rebuild();
         }, e -> {
-            testing.remove("node:" + name);
+            if (version != contextVersion) return;
+            testing.remove("node:" + key);
             activity.toast(activity.getString(R.string.proxies_test_failed, MainActivity.message(e)));
             rebuild();
         });
@@ -643,63 +804,113 @@ final class ProxiesPage extends Page {
         Map<String, String> targets = new LinkedHashMap<>();
         for (String member : group.all) {
             String target = testTarget(member);
-            if (target != null && !testing.contains("node:" + target)) targets.put(member, target);
+            if (target != null) targets.put(member, target);
         }
         if (targets.isEmpty()) return;
+        int version = contextVersion;
+        String url = testUrl(name);
         testing.add("group:" + name);
-        for (String target : targets.values()) testing.add("node:" + target);
+        // Stored under the key each cell reads (nodeTestKey). That differs from the request URL
+        // only for nested groups with their own url, which mihomo probes with this group's URL.
+        Map<String, String> resultKeys = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : targets.entrySet())
+            resultKeys.put(entry.getKey(), LatencyResults.key(
+                    effectiveTestUrl(name, entry.getKey()), entry.getValue()));
+        Set<String> keys = new HashSet<>(resultKeys.values());
+        groupTestNodes.put(name, keys);
         refresh();
         Controller api = activity.api();
         int timeout = testTimeout();
         String path = "/group/" + Controller.encode(name) + "/delay?url="
-                + Controller.encode(testUrl(name)) + "&timeout=" + timeout;
-        activity.async(() -> api.call("GET", path, null, timeout + 5000), result -> {
-            finishGroupTest(name, targets.values());
-            JSONObject values = new JSONObject();
-            if (result.ok()) {
-                try {
-                    values = result.json();
-                } catch (Exception ignored) {
+                + Controller.encode(url) + "&timeout=" + timeout;
+        activity.async(() -> {
+            Controller.Result result = api.call("GET", path, null, timeout + 5000);
+            if (!result.ok()) {
+                if (result.code == 504 && result.json().optString("message")
+                        .equals("get delay: all proxies timeout")) {
+                    JSONObject failed = new JSONObject();
+                    for (String member : targets.keySet()) failed.put(member, 0);
+                    return failed;
                 }
+                throw new java.io.IOException(result.error());
             }
+            return result.json();
+        }, values -> {
+            if (version != contextVersion) return;
+            testing.remove("group:" + name);
+            groupTestNodes.remove(name);
             long now = SystemClock.uptimeMillis();
             for (Map.Entry<String, String> entry : targets.entrySet()) {
-                tested.put(entry.getValue(), values.optInt(entry.getKey(), 0));
-                revealed.put(entry.getValue(), now);
+                if (!entry.getValue().equals(testTarget(entry.getKey()))) continue;
+                Integer value = LatencyResults.value(values.opt(entry.getKey()));
+                if (value == null) continue; // Omitted entries do not mean a failed probe.
+                String key = resultKeys.get(entry.getKey());
+                tested.put(key, value);
+                revealed.put(key, now);
             }
             rebuild();
         }, e -> {
-            finishGroupTest(name, targets.values());
+            if (version != contextVersion) return;
+            testing.remove("group:" + name);
+            groupTestNodes.remove(name);
             activity.toast(activity.getString(R.string.proxies_test_failed, MainActivity.message(e)));
             rebuild();
         });
     }
 
-    private void finishGroupTest(String name, java.util.Collection<String> targets) {
-        testing.remove("group:" + name);
-        for (String target : targets) testing.remove("node:" + target);
+    private boolean switching() {
+        for (SelectionQueue queue : selections.values()) if (queue.running()) return true;
+        return false;
+    }
+
+    private boolean isTesting(String key) {
+        if (testing.contains("node:" + key)) return true;
+        for (Set<String> keys : groupTestNodes.values()) if (keys.contains(key)) return true;
+        return false;
     }
 
     private void select(String groupName, String node) {
         Proxy group = proxies.get(groupName);
         if (group == null || !SELECTABLE.contains(group.type) || node.equals(group.now)) return;
-        String previous = group.now;
+        SelectionQueue queue = selections.get(groupName);
+        if (queue == null || !queue.running()) {
+            queue = new SelectionQueue(group.now);
+            selections.put(groupName, queue);
+        }
+        String send = queue.choose(node);
         group.now = node;
+        loadVersion++; // An older snapshot cannot overwrite an optimistic selection.
+        finishLoading();
         rebuild();
+        if (send != null) sendSelection(groupName, send, queue);
+    }
+
+    private void sendSelection(String groupName, String node, SelectionQueue queue) {
+        int version = contextVersion;
         Controller api = activity.api();
         boolean autoClose = Prefs.get(activity).getBoolean(Prefs.AUTO_CLOSE, true);
         String leaf = leafOf(node);
         activity.async(() -> {
+            if (version != contextVersion) return false;
             api.send("PUT", "/proxies/" + Controller.encode(groupName),
                     new JSONObject().put("name", node).toString());
-            if (autoClose) closeOffLeaf(api, groupName, leaf);
+            if (autoClose && version == contextVersion) closeOffLeaf(api, groupName, leaf);
             return true;
-        }, ok -> load(), e -> {
-            group.now = previous;
-            activity.toast(activity.getString(R.string.proxies_switch_failed, groupName,
-                    MainActivity.message(e)));
-            rebuild();
-        });
+        }, ok -> finishSelection(groupName, node, queue, version, null),
+                e -> finishSelection(groupName, node, queue, version, e));
+    }
+
+    private void finishSelection(String groupName, String sent, SelectionQueue queue,
+            int version, Exception error) {
+        if (version != contextVersion) return;
+        String next = queue.complete(sent, error == null);
+        Proxy group = proxies.get(groupName);
+        if (group != null) group.now = queue.shown();
+        if (error != null) activity.toast(activity.getString(R.string.proxies_switch_failed,
+                groupName, MainActivity.message(error)));
+        rebuild();
+        if (next != null) sendSelection(groupName, next, queue);
+        else if (!switching()) load();
     }
 
     private String leafOf(String name) {
@@ -738,6 +949,7 @@ final class ProxiesPage extends Page {
     }
 
     private void updateProvider(Provider provider) {
+        int version = contextVersion;
         String key = "update:" + provider.name;
         if (testing.contains(key)) return;
         testing.add(key);
@@ -749,10 +961,12 @@ final class ProxiesPage extends Page {
             if (!result.ok()) throw new java.io.IOException(result.error());
             return true;
         }, ok -> {
+            if (version != contextVersion) return;
             testing.remove(key);
             activity.toast(activity.getString(R.string.proxies_provider_updated, provider.name));
             load();
         }, e -> {
+            if (version != contextVersion) return;
             testing.remove(key);
             activity.toast(activity.getString(R.string.proxies_provider_error, provider.name,
                     MainActivity.message(e)));
@@ -818,13 +1032,30 @@ final class ProxiesPage extends Page {
         }
     }
 
+    /**
+     * Icons for the group types that pick a node by themselves; -1 for a plain Selector, which
+     * gets no badge at all since it is the usual case, and 0 for types without an icon.
+     */
+    private static int groupTypeIcon(String type) {
+        switch (type) {
+            case "Selector": return -1;
+            case "URLTest": return R.drawable.ic_speed;
+            case "Fallback": return R.drawable.ic_group_fallback;
+            case "LoadBalance": return R.drawable.ic_brand_load;
+            case "Relay": return R.drawable.ic_link;
+            default: return 0;
+        }
+    }
+
     private static final class HeaderHolder {
         LinearLayout root;
         ImageView brand;
         TextView name;
         TextView type;
+        ImageView typeIcon;
         TextView detail;
         TextView latency;
+        ImageView test;
         ImageView expand;
     }
 
@@ -839,8 +1070,9 @@ final class ProxiesPage extends Page {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             LinearLayout card = Ui.horizontal(activity);
             card.setBackground(Ui.rounded(Ui.color(activity, R.color.app_surface),
-                    Ui.dp(activity, 16)));
-            Ui.clickable(card, 16);
+                    Ui.dp(activity, 22)));
+            Ui.clickable(card, 22);
+            Ui.press(card);
             card.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 10), Ui.dp(activity, 4),
                     Ui.dp(activity, 10));
             holder.brand = new ImageView(activity);
@@ -855,6 +1087,14 @@ final class ProxiesPage extends Page {
             holder.type = Ui.chip(activity, "", Ui.color(activity, R.color.app_on_primary_container),
                     Ui.color(activity, R.color.app_primary_container));
             titleRow.addView(holder.type, Ui.margins(Ui.wrap(), activity, 8, 0, 0, 0));
+            holder.typeIcon = Ui.icon(activity, R.drawable.ic_speed,
+                    R.color.app_on_primary_container, 14);
+            int chipPad = Ui.dp(activity, 4);
+            holder.typeIcon.setPadding(chipPad, chipPad, chipPad, chipPad);
+            holder.typeIcon.setBackground(Ui.rounded(Ui.color(activity, R.color.app_primary_container),
+                    Ui.dp(activity, 8)));
+            titleRow.addView(holder.typeIcon, Ui.margins(new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 22), Ui.dp(activity, 22)), activity, 8, 0, 0, 0));
             texts.addView(titleRow, Ui.matchWidth());
             holder.detail = Ui.single(Ui.text(activity, "", 12, R.color.app_on_surface_variant));
             holder.detail.setPadding(0, Ui.dp(activity, 2), 0, 0);
@@ -863,6 +1103,9 @@ final class ProxiesPage extends Page {
             holder.latency = Ui.text(activity, "", 12, R.color.app_on_surface_variant);
             holder.latency.setTypeface(Typeface.DEFAULT_BOLD);
             card.addView(holder.latency, Ui.margins(Ui.wrap(), activity, 8, 0, 0, 0));
+            holder.test = Ui.iconButton(activity, R.drawable.ic_latency_test,
+                    activity.getString(R.string.proxies_test_group));
+            card.addView(holder.test);
             holder.expand = Ui.icon(activity, R.drawable.ic_expand,
                     R.color.app_on_surface_variant, 24);
             card.addView(holder.expand, Ui.margins(new LinearLayout.LayoutParams(
@@ -873,7 +1116,6 @@ final class ProxiesPage extends Page {
             convert = outer;
         }
         boolean drawer = row.kind == DRAWER_ROW;
-        boolean open = expanded.contains(row.key);
         ((LinearLayout) convert).setPadding(Ui.dp(activity, row.depth * 12), Ui.dp(activity, 8),
                 0, Ui.dp(activity, 2));
         holder.name.setText(row.label);
@@ -886,14 +1128,28 @@ final class ProxiesPage extends Page {
             return true;
         });
         holder.root.setLongClickable(!drawer);
+        holder.test.setVisibility(drawer ? View.GONE : View.VISIBLE);
+        holder.test.setOnClickListener(drawer ? null : v -> testGroup(row.key));
+        Ui.setEnabled(holder.test, !testing.contains("group:" + row.key));
         if (drawer) {
             holder.type.setText(activity.getResources().getQuantityString(R.plurals.proxies_groups,
                     row.count, row.count));
+            holder.type.setVisibility(View.VISIBLE);
+            holder.typeIcon.setVisibility(View.GONE);
             holder.detail.setVisibility(View.GONE);
             holder.latency.setText("");
         } else {
             Proxy group = proxies.get(row.key);
+            // Known group types read as an icon (long press names it); others keep the text.
+            int typeIcon = groupTypeIcon(group.type);
             holder.type.setText(group.type);
+            holder.type.setVisibility(typeIcon == 0 ? View.VISIBLE : View.GONE);
+            holder.typeIcon.setVisibility(typeIcon > 0 ? View.VISIBLE : View.GONE);
+            if (typeIcon > 0) {
+                holder.typeIcon.setImageResource(typeIcon);
+                holder.typeIcon.setContentDescription(group.type);
+                holder.typeIcon.setTooltipText(group.type);
+            }
             String chain = nowChain(row.key);
             if (!group.fixed.isEmpty() && !group.type.equals("Selector"))
                 chain = activity.getString(R.string.proxies_fixed, chain);
@@ -904,7 +1160,7 @@ final class ProxiesPage extends Page {
             holder.latency.setText(delayText(delay));
             holder.latency.setTextColor(Ui.latencyColor(activity, delay));
         }
-        holder.expand.setRotation(open || !filter.trim().isEmpty() ? 180 : 0);
+        holder.expand.setRotation(row.open ? 180 : 0);
         return convert;
     }
 
@@ -918,7 +1174,7 @@ final class ProxiesPage extends Page {
 
     private Cell newCell() {
         Cell cell = new Cell();
-        cell.root = Ui.vertical(activity);
+        cell.root = Ui.press(Ui.vertical(activity));
         int pad = Ui.dp(activity, 10);
         cell.root.setPadding(pad, Ui.dp(activity, 8), pad, Ui.dp(activity, 8));
         LinearLayout top = Ui.horizontal(activity);
@@ -985,9 +1241,9 @@ final class ProxiesPage extends Page {
     }
 
     private void styleCell(Cell cell, boolean selected) {
-        cell.root.setBackground(Ui.ripple(activity, Ui.rounded(Ui.color(activity, selected
-                ? R.color.app_primary_container : R.color.app_surface), Ui.dp(activity, 12)),
-                Ui.dp(activity, 12)));
+        android.graphics.drawable.GradientDrawable shape = Ui.rounded(Ui.color(activity, selected
+                ? R.color.app_primary_container : R.color.app_surface), Ui.dp(activity, 16));
+        cell.root.setBackground(Ui.ripple(activity, shape, Ui.dp(activity, 16)));
         cell.name.setTextColor(Ui.color(activity,
                 selected ? R.color.app_on_primary_container : R.color.app_on_surface));
         cell.name.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -1017,7 +1273,7 @@ final class ProxiesPage extends Page {
         }
         boolean measurable = proxy == null || !NO_LATENCY.contains(proxy.type);
         String target = testTarget(name);
-        bindLatency(cell.bottom, target == null ? name : target,
+        bindLatency(cell.bottom, nodeTestKey(groupName, name),
                 measurable ? delay(groupName, name, 0) : -1);
         cell.root.setOnClickListener(selectable ? v -> {
             select(groupName, name);
@@ -1025,7 +1281,7 @@ final class ProxiesPage extends Page {
         } : null);
         cell.root.setClickable(selectable);
         cell.root.setOnLongClickListener(v -> {
-            if (target != null) testNode(groupName, target);
+            if (target != null) testNode(groupName, name);
             return true;
         });
     }
@@ -1037,7 +1293,7 @@ final class ProxiesPage extends Page {
     }
 
     /**
-     * A base node with its dialer-proxy variants folded in. Tapping opens a picker of all of them;
+     * A base node with its {tag} relay variants folded in. Tapping opens a picker of all of them;
      * a long press tests the selected member, or every member when none is selected.
      */
     private void bindMenu(Cell cell, String groupName, String base, List<String> variants) {
@@ -1054,7 +1310,7 @@ final class ProxiesPage extends Page {
         cell.badge.setVisibility(View.VISIBLE);
         if (now != null && !now.equals(base)) {
             Proxy picked = proxies.get(now);
-            String suffix = now.substring(base.length()).replaceFirst("^_", "");
+            String suffix = now.substring(base.length());
             cell.type.setText(picked == null || picked.dialer.isEmpty() ? suffix : suffix + " → " + picked.dialer);
         } else {
             cell.type.setText(typeText(proxies.get(base)));
@@ -1064,19 +1320,20 @@ final class ProxiesPage extends Page {
         if (shown == null) {
             shown = members.get(0);
             for (String member : members) {
-                if (testing.contains("node:" + member)) {
+                if (isTesting(nodeTestKey(groupName, member))) {
                     shown = member;
                     break;
                 }
             }
         }
-        bindLatency(cell.bottom, shown, now == null ? -1 : delay(groupName, now, 0));
+        bindLatency(cell.bottom, nodeTestKey(groupName, shown),
+                now == null ? -1 : delay(groupName, now, 0));
         cell.root.setOnClickListener(v -> openMenu(v, groupName, base, members));
         cell.root.setClickable(true);
         cell.root.setOnLongClickListener(v -> {
             for (String member : now == null ? members : Collections.singletonList(now)) {
                 String target = testTarget(member);
-                if (target != null) testNode(groupName, target);
+                if (target != null) testNode(groupName, member);
             }
             return true;
         });
@@ -1136,7 +1393,7 @@ final class ProxiesPage extends Page {
             reveal = new Reveal();
             latency.setTag(reveal);
         }
-        if (testing.contains("node:" + name)) {
+        if (isTesting(name)) {
             if (reveal.animator != null) reveal.animator.cancel();
             latency.setVisibility(View.GONE);
             if (spinner.getVisibility() != View.VISIBLE) {
@@ -1214,8 +1471,9 @@ final class ProxiesPage extends Page {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             LinearLayout card = Ui.vertical(activity);
             card.setBackground(Ui.rounded(Ui.color(activity, R.color.app_surface),
-                    Ui.dp(activity, 16)));
-            Ui.clickable(card, 16);
+                    Ui.dp(activity, 22)));
+            Ui.clickable(card, 22);
+            Ui.press(card);
             card.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 10), Ui.dp(activity, 4),
                     Ui.dp(activity, 10));
             LinearLayout top = Ui.horizontal(activity);
@@ -1278,7 +1536,7 @@ final class ProxiesPage extends Page {
         Ui.setEnabled(holder.update, !testing.contains("update:" + provider.name));
         holder.update.setOnClickListener(v -> updateProvider(provider));
         holder.card.setOnClickListener(v -> toggle(row.key));
-        holder.expand.setRotation(expanded.contains(row.key) ? 180 : 0);
+        holder.expand.setRotation(row.open ? 180 : 0);
         return convert;
     }
 

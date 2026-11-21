@@ -1,0 +1,19 @@
+Mihomod third-party notices
+
+Mihomo: MetaCubeX/mihomo, GPL-3.0. The public bootstrap pins source version v1.19.34 and applies the Mihomod bridge.
+Source: https://github.com/MetaCubeX/mihomo/tree/0455d0d28c4526937380505153e65a843d8612e8
+The bundled core's provenance and SHA-256 are recorded in assets/payload/manifest.json.
+Local core overrides must include the bridge and be distributed with their corresponding source and notices.
+Bridge sources and tests: tools/core/; build recipe: tools/build_core.py.
+
+yaml-cpp 0.8.0: https://github.com/jbeder/yaml-cpp — MIT.
+nlohmann-json: https://github.com/nlohmann/json — MIT; vendored in daemon/third_party.
+lobe-icons: https://github.com/lobehub/lobe-icons — MIT; AI brand VectorDrawables.
+Simple Icons 16.36.0: https://simpleicons.org — CC0-1.0; brand VectorDrawables.
+Material Design Icons 7.4.47: https://pictogrammers.com/library/mdi/ — see mdi-svg license.
+country-flag-icons 1.6.20: https://gitlab.com/catamphetamine/country-flag-icons — MIT.
+Full license texts are included alongside this notice. Brand names and logos remain
+the property of their respective owners.
+
+FlClash was consulted for interaction design; no FlClash implementation was copied.
+https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="calibox_icon_background">#DDE7F5</color>
     <color name="notification_primary">#FF202124</color>
     <color name="notification_secondary">#FF5F6368</color>
     <color name="notification_metric_background">#10000000</color>

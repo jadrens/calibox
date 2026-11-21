@@ -107,6 +107,7 @@ final class ConnectionsPage extends Page {
         list.setClipToPadding(false);
         int pad = Ui.dp(activity, 16);
         list.setPadding(pad, 0, pad, pad);
+        activity.floatAbove(list);
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> details(shown.get(position)));
         column.addView(list, new LinearLayout.LayoutParams(
@@ -345,7 +346,7 @@ final class ConnectionsPage extends Page {
                 int pad = Ui.dp(activity, 12);
                 card.setPadding(Ui.dp(activity, 14), pad, Ui.dp(activity, 4), pad);
                 card.setBackground(Ui.rounded(Ui.color(activity, R.color.app_surface),
-                        Ui.dp(activity, 14)));
+                        Ui.dp(activity, 20)));
                 LinearLayout first = Ui.horizontal(activity);
                 holder.host = Ui.single(Ui.text(activity, "", 14, R.color.app_on_surface));
                 holder.host.setTypeface(Typeface.DEFAULT_BOLD);
