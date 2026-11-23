@@ -256,9 +256,11 @@ export const TAURI_EVENTS = {
   CORE_STATUS_CHANGED: 'core-status-changed',
   PROFILE_PROGRESS: 'profile-progress',
   PROFILES_UPDATED: 'profiles-updated',
+  PROXIES_UPDATED: 'proxies-updated',
   CORE_LOG_LINE: 'core-log-line',
   SYSTEM_PROXY_CHANGED: 'system-proxy-changed',
   TUN_STATUS_CHANGED: 'tun-status-changed',
   DEEP_LINK_IMPORT: 'deep-link-import',
   OUTBOUND_MODE_CHANGED: 'outbound-mode-changed',
+  TRAY_COPY_PROXY_ENV: 'tray-copy-proxy-env',
 } as const;

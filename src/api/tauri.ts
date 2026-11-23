@@ -38,6 +38,7 @@ export const tauriApi = {
   probeConnectivity: () => invoke<ConnectivityTargetResult[]>('probe_connectivity'),
   listGeoResources: () => invoke<ResourceFileInfo[]>('list_geo_resources'),
   syncOutboundMode: (mode: string) => invoke<void>('sync_outbound_mode', { mode }),
+  syncTrayProxies: () => invoke<void>('sync_tray_proxies'),
 
   // System Proxy & TUN
   getSystemProxyStatus: () => invoke<SystemProxyStatus>('get_system_proxy_status'),
@@ -114,4 +115,16 @@ export const tauriApi = {
     listen<DeepLinkImportPayload>(TAURI_EVENTS.DEEP_LINK_IMPORT, (ev) => handler(ev.payload)),
   onOutboundModeChanged: (handler: (payload: { mode: string }) => void): Promise<UnlistenFn> =>
     listen<{ mode: string }>(TAURI_EVENTS.OUTBOUND_MODE_CHANGED, (ev) => handler(ev.payload)),
+  onProxiesUpdated: (
+    handler: (payload: { group: string; node: string }) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ group: string; node: string }>(TAURI_EVENTS.PROXIES_UPDATED, (ev) =>
+      handler(ev.payload)
+    ),
+  onTrayCopyProxyEnv: (
+    handler: (payload: { port: number; command: string }) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ port: number; command: string }>(TAURI_EVENTS.TRAY_COPY_PROXY_ENV, (ev) =>
+      handler(ev.payload)
+    ),
 };

@@ -402,6 +402,7 @@ pub fn run() {
             commands::system::webdav_restore_backup,
             commands::system::drain_pending_deep_links,
             commands::system::sync_outbound_mode,
+            commands::system::sync_tray_proxies,
             commands::profile::list_profiles,
             commands::profile::create_subscription_profile,
             commands::profile::import_local_profile,

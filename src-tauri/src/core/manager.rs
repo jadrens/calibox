@@ -361,7 +361,16 @@ async fn start_core_prepare_and_spawn(
     if *state.system_proxy_managed.lock().await {
         crate::sysproxy::sync_system_proxy_port(app, state, compiled.proxy_port).await;
     }
-    crate::tray::sync_tray_state(app).await;
+    crate::tray::rebuild_or_sync_tray(app).await;
+
+    let app_tray_refresh = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let st = app_tray_refresh.state::<AppState>();
+        if st.core_generation.load(Ordering::SeqCst) == gen_id {
+            crate::tray::sync_tray_proxy_selection(&app_tray_refresh).await;
+        }
+    });
 
     // Monitor child exit
     let app_monitor = app.clone();
@@ -432,7 +441,7 @@ async fn start_core_prepare_and_spawn(
                     *state.current_outbound_mode.lock().await = None;
                     crate::sysproxy::cleanup_system_proxy(Some(&app_monitor), &state).await;
                 }
-                crate::tray::sync_tray_state(&app_monitor).await;
+                crate::tray::rebuild_or_sync_tray(&app_monitor).await;
                 break;
             }
         }
@@ -485,7 +494,7 @@ async fn stop_core_inner(app: &AppHandle, state: &AppState) -> AppResult<CoreSta
         status.clone()
     };
     emit_core_status(app, &new_status);
-    crate::tray::sync_tray_state(app).await;
+    crate::tray::rebuild_or_sync_tray(app).await;
     Ok(new_status)
 }
 
@@ -576,7 +585,7 @@ async fn reload_core_config_inner(app: &AppHandle, state: &AppState) -> AppResul
             if prev_port != compiled.proxy_port && *state.system_proxy_managed.lock().await {
                 crate::sysproxy::sync_system_proxy_port(app, state, compiled.proxy_port).await;
             }
-            crate::tray::sync_tray_state(app).await;
+            crate::tray::rebuild_or_sync_tray(app).await;
             Ok(())
         }
         _ => {

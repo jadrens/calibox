@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from 'jotai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MihomoApiError } from '~/api/mihomo';
+import { tauriApi } from '~/api/tauri';
 import { useI18n } from '~/i18n';
 import { appSettingsAtom, coreStatusAtom, notify, useMihomoClient } from '~/store/app';
 import {
@@ -251,6 +252,7 @@ export function useProxiesData() {
             await dispatch(next);
           } else {
             void load();
+            void tauriApi.syncTrayProxies().catch(() => {});
           }
         } catch (err) {
           notify(

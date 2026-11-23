@@ -132,6 +132,8 @@ export function AppShell() {
     let unlistenTun: (() => void) | undefined;
     let unlistenDeepLink: (() => void) | undefined;
     let unlistenOutboundMode: (() => void) | undefined;
+    let unlistenProxiesUpdated: (() => void) | undefined;
+    let unlistenTrayCopyEnv: (() => void) | undefined;
 
     void tauriApi
       .onCoreStatusChanged((ev) => {
@@ -172,6 +174,25 @@ export function AppShell() {
         else unlistenOutboundMode = u;
       })
       .catch(() => {});
+    void tauriApi
+      .onProxiesUpdated(() => {
+        window.dispatchEvent(new CustomEvent('calibox:refresh'));
+      })
+      .then((u) => {
+        if (disposed) u();
+        else unlistenProxiesUpdated = u;
+      })
+      .catch(() => {});
+    void tauriApi
+      .onTrayCopyProxyEnv((payload) => {
+        void navigator.clipboard?.writeText?.(payload.command).catch(() => {});
+        notify(tRef.current('overview.envCopied', 'Copied proxy environment commands'), 'success');
+      })
+      .then((u) => {
+        if (disposed) u();
+        else unlistenTrayCopyEnv = u;
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;
@@ -183,6 +204,8 @@ export function AppShell() {
       unlistenTun?.();
       unlistenDeepLink?.();
       unlistenOutboundMode?.();
+      unlistenProxiesUpdated?.();
+      unlistenTrayCopyEnv?.();
     };
   }, [setSettings, setCoreStatus, setSystemProxy, setTunStatus, switchTab]);
 

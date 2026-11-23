@@ -926,6 +926,12 @@ pub async fn sync_outbound_mode(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn sync_tray_proxies(app: AppHandle) -> AppResult<()> {
+    crate::tray::sync_tray_proxy_selection(&app).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
