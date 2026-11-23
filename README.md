@@ -1,14 +1,16 @@
 # Calibox (Desktop)
 
-Cross-platform desktop client (**Calibox**, directory `mihomo-desktop/`) for [Mihomo](https://github.com/MetaCubeX/mihomo) built with **Tauri v2**, **Rust**, **React 19**, and **TypeScript**, porting the core experience and conventions of `mihomo-android` to **Linux**, **Windows**, and **macOS**.
+Cross-platform desktop client (**Calibox**, directory `mihomo-desktop/`) for [Mihomo](https://github.com/MetaCubeX/mihomo) built with **Tauri v2**, **Rust**, **React 19**, and **TypeScript**, combining a **Material 3** desktop interface inspired by **FlClash** with core conventions from `mihomo-android` on **Linux**, **Windows**, and **macOS**.
 
 ## Features & Parity
 
-- **Overview**: Service lifecycle control (Start / Stop / Restart), live `/traffic` and `/memory` WebSocket streams with smooth Bézier chart, active connection & total traffic tiles, System Proxy toggle, TUN mode toggle, Outbound Mode (`rule` / `global` / `direct`), and core/controller status.
-- **Proxies**: `GLOBAL.all` group ordering, `[tag]` group drawer folding, `{tag}` relay variant folding (strictly when the exact base node is visible) with `allowDirectLanding` filter, group type badges (`URLTest` / `Fallback` / `LoadBalance` / `Relay`), brand/flag icons, `auto` / `list` / `grid` layouts, search, sort (`natural` / `name` / `latency`), hide unavailable, manual single/group delay testing, serialized switching with optional auto-close of stale connections, and Proxy Providers with quota/expiry display.
-- **Profiles**: Multi-profile store (`profiles.json`, `<id>.yaml`, `.bak` backups), local YAML import, subscription download with custom headers (default `User-Agent: clash.meta`) and download proxy (`direct` / `mihomo` / custom), `mihomo -t` validation, and optional compatibility-defaults + `geox-url` compiler.
-- **Connections & Logs**: 1s-polled active connections with per-connection speed, filtering, sorting, metadata inspection, and single/bulk closing; live WebSocket log stream (`debug`/`info`/`warning`/`error`) + `mihomo.log` tail.
-- **Desktop System Integration**: System Tray (Show/Hide, Core Start/Stop, System Proxy, TUN, Outbound Mode, Quit), close-to-tray, Autostart at login, Single Instance lock, Light/Dark/System theme with 8 CIE L* accent presets, and `en`/`zh` i18n.
+- **Design System & AppShell**: Borderless Material 3 tonal elevation (`--surface-low` -> `--surface-3`), Light / Dark / System theme modes plus AMOLED `pureBlack`, 8 CIE L* accent presets plus arbitrary custom hex seed color picker, wide navigation sidebar with 1-click core Start/Stop + SysProxy/TUN badges, keyboard shortcuts (`Ctrl/Cmd + 1..7`, `Ctrl/Cmd + F` / `/`, `Ctrl/Cmd + R`, `Esc`), and bottom-centered toast notifications.
+- **Overview (4-Column Bento Dashboard)**: Hero power/outbound/auto-probed privacy-maskable Exit IP card with ticking uptime timer, live `/traffic` and `/memory` sparkline speed cards, concentric System Proxy & TUN takeover tiles, Active Profile quick-switcher with subscription quota bar, copyable LAN endpoints, Connections & Proxy Groups summary, and Connectivity Matrix.
+- **Proxies (FlClash Tab & List Modes)**: Toggleable Horizontal Group Tabs and Accordion List views, 3 node card densities (`comfortable`, `standard`, `minimal`), bottom-right Speedtest & Locate Active FAB dock, `GLOBAL.all` group ordering, `[tag]` group drawer folding, `{tag}` relay variant folding (strictly when the exact base node is visible) with `allowDirectLanding` filter, search, sort (`natural` / `name` / `latency`), hide unavailable, serialized switching with optional auto-close of stale connections, and Proxy Providers with quota/expiry display.
+- **Profiles**: Multi-profile store (`profiles.json`, `<id>.yaml`, `.bak` backups), local YAML import, subscription download with custom headers (`clash.meta` default `User-Agent`) and download proxy (`direct` / `mihomo` / custom), `mihomo -t` validation, deep-link (`clash://` / `flclash://`) handling, and profile compiler.
+- **Connections, Rules & Logs**: Active connections with per-connection speed, filtering, sorting, metadata inspection, and 1-click rule creation; searchable rules & rule-providers table + built-in DNS query tool; live WebSocket log stream + `mihomo.log` tail.
+- **Master-Detail Settings & Cloud Sync**: 6-category split Settings (`General & System`, `Network & TUN`, `DNS, Sniffer & Overrides`, `Core & GEO`, `Backup & Cloud Sync`, `Appearance & Shortcuts`) with PAC script editor, structured DNS (`nameserver`, `fallback`, `fake-ip-filter`) & `sniffer.skip-domain` visual editors, compiled `config.yaml` preview modal, local JSON bundle backup/restore, and **WebDAV Cloud Sync** (connection test, upload, credential-safe restore).
+- **Desktop System Integration**: System Tray with Show/Hide, Lightweight Mode (WebView destroy/recreate), Core Start/Stop, System Proxy, TUN, Outbound Mode, Profile switcher, **Proxy Group quick-switch submenu** with bidirectional UI sync, Copy Proxy Env, Autostart at login, and Single Instance lock.
 
 ## Prerequisites
 
@@ -30,6 +32,7 @@ Frontend checks:
 ```sh
 bun run typecheck   # tsc --noEmit
 bun run lint        # oxlint src
+bun test            # unit tests
 bun run build       # vite build -> dist/
 ```
 
