@@ -75,6 +75,16 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     globalClientFingerprint: null,
     snifferEnabled: null,
     dnsEnhancedMode: null,
+    dnsNameservers: [],
+    dnsFallback: [],
+    fakeIpFilter: [],
+    snifferSkipDomain: [],
+  },
+  webdav: {
+    url: '',
+    username: '',
+    password: '',
+    fileName: 'calibox-backup.json',
   },
 };
 

@@ -20,6 +20,7 @@ import {
   type SystemProxyStatus,
   type TunStatus,
   type UpdateProfileInput,
+  type WebDavConfig,
 } from '~/types/ipc';
 
 export const tauriApi = {
@@ -77,6 +78,12 @@ export const tauriApi = {
     invoke<void>('open_app_dir', { target }),
   exportBackup: (destPath: string) => invoke<void>('export_backup', { destPath }),
   importBackup: (srcPath: string) => invoke<AppSettings>('import_backup', { srcPath }),
+  testWebdavConnection: (config: WebDavConfig) =>
+    invoke<string>('test_webdav_connection', { config }),
+  webdavUploadBackup: (config?: WebDavConfig) =>
+    invoke<string>('webdav_upload_backup', { config: config ?? null }),
+  webdavRestoreBackup: (config?: WebDavConfig) =>
+    invoke<AppSettings>('webdav_restore_backup', { config: config ?? null }),
   hideToTray: () => invoke<void>('hide_to_tray'),
   enterLightweightMode: () => invoke<void>('enter_lightweight_mode'),
   quitApp: () => invoke<void>('quit_app'),

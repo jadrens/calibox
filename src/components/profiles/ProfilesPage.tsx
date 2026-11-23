@@ -519,6 +519,7 @@ export function ProfilesPage() {
     const nextSettings: AppSettings = {
       ...appSettings,
       configOverrides: {
+        ...appSettings.configOverrides,
         prependRules: parseLinesList(overridesModal.prependRulesText),
         appendRules: parseLinesList(overridesModal.appendRulesText),
         tunStack: overridesModal.tunStack.trim() || null,

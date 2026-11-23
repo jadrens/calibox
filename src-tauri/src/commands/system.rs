@@ -13,7 +13,7 @@ use crate::profile::store as profile_store;
 use crate::settings;
 use crate::state::{
     AppSettings, AppState, ConnectivityTargetResult, CoreRunState, DeepLinkImportPayload,
-    OutboundIpInfo, ProfileMeta, ResourceFileInfo, SystemProxyStatus, TunStatus,
+    OutboundIpInfo, ProfileMeta, ResourceFileInfo, SystemProxyStatus, TunStatus, WebDavConfig,
 };
 use crate::sysproxy;
 use crate::tun;
@@ -520,8 +520,10 @@ struct BackupBundle {
 
 async fn build_backup_bundle(
     paths: &crate::state::AppPaths,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> AppResult<BackupBundle> {
+    // Never serialize WebDAV passwords into exported or cloud-uploaded backup bundles
+    settings.webdav.password.clear();
     let profiles = profile_store::list_profiles(paths).await?;
     let mut yamls = HashMap::new();
     for p in &profiles {
@@ -536,6 +538,20 @@ async fn build_backup_bundle(
         profiles,
         yamls,
     })
+}
+
+fn merge_preserved_webdav(restored: &mut AppSettings, existing: &WebDavConfig) {
+    if restored.webdav.url.trim().is_empty() && !existing.url.trim().is_empty() {
+        restored.webdav = existing.clone();
+        return;
+    }
+    if restored.webdav.password.is_empty()
+        && !existing.password.is_empty()
+        && restored.webdav.url.trim() == existing.url.trim()
+        && restored.webdav.username.trim() == existing.username.trim()
+    {
+        restored.webdav.password = existing.password.clone();
+    }
 }
 
 async fn export_backup_to_paths(
@@ -558,8 +574,12 @@ async fn export_backup_to_paths(
 async fn restore_backup_bundle(
     paths: &crate::state::AppPaths,
     mut bundle: BackupBundle,
+    existing_webdav: Option<&WebDavConfig>,
 ) -> AppResult<(AppSettings, usize)> {
     validate_custom_yaml(&bundle.settings.config_overrides.custom_yaml)?;
+    if let Some(prev_dav) = existing_webdav {
+        merge_preserved_webdav(&mut bundle.settings, prev_dav);
+    }
 
     let mut seen_ids = HashSet::new();
     for p in &bundle.profiles {
@@ -613,6 +633,7 @@ async fn restore_backup_bundle(
 async fn import_backup_from_paths(
     paths: &crate::state::AppPaths,
     src_path: &str,
+    existing_webdav: Option<&WebDavConfig>,
 ) -> AppResult<(AppSettings, usize)> {
     let trimmed = src_path.trim();
     if trimmed.is_empty() {
@@ -623,7 +644,7 @@ async fn import_backup_from_paths(
 
     let raw = tokio::fs::read_to_string(trimmed).await?;
     let bundle: BackupBundle = serde_json::from_str(&raw)?;
-    restore_backup_bundle(paths, bundle).await
+    restore_backup_bundle(paths, bundle, existing_webdav).await
 }
 
 #[tauri::command]
@@ -640,6 +661,31 @@ pub async fn export_backup(state: State<'_, AppState>, dest_path: String) -> App
     export_backup_to_paths(&state.paths, settings, trimmed).await
 }
 
+async fn apply_restored_state(
+    app: &AppHandle,
+    state: &AppState,
+    restored_settings: AppSettings,
+    imported_count: usize,
+) -> AppSettings {
+    *state.settings.lock().await = restored_settings.clone();
+    state
+        .minimize_to_tray_flag
+        .store(restored_settings.minimize_to_tray, Ordering::SeqCst);
+
+    let _ = app.emit(
+        "profiles-updated",
+        serde_json::json!({ "imported": imported_count }),
+    );
+
+    let is_running = matches!(state.core_status.lock().await.state, CoreRunState::Running);
+    if is_running {
+        let _ = manager::reload_core_config(app, state).await;
+    }
+
+    crate::tray::rebuild_or_sync_tray(app).await;
+    restored_settings
+}
+
 #[tauri::command]
 pub async fn import_backup(
     app: AppHandle,
@@ -653,28 +699,205 @@ pub async fn import_backup(
         ));
     }
 
+    let existing_webdav = state.settings.lock().await.webdav.clone();
     let (restored_settings, imported_count) = {
         let _guard = state.profile_lock.lock().await;
-        import_backup_from_paths(&state.paths, trimmed).await?
+        import_backup_from_paths(&state.paths, trimmed, Some(&existing_webdav)).await?
     };
 
-    *state.settings.lock().await = restored_settings.clone();
-    state
-        .minimize_to_tray_flag
-        .store(restored_settings.minimize_to_tray, Ordering::SeqCst);
+    Ok(apply_restored_state(&app, &state, restored_settings, imported_count).await)
+}
 
-    let _ = app.emit(
-        "profiles-updated",
-        serde_json::json!({ "imported": imported_count }),
-    );
-
-    let is_running = matches!(state.core_status.lock().await.state, CoreRunState::Running);
-    if is_running {
-        let _ = manager::reload_core_config(&app, &state).await;
+fn resolve_webdav_urls(cfg: &WebDavConfig) -> AppResult<(String, String)> {
+    let base = cfg.url.trim();
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err(AppError::InvalidInput(
+            "WebDAV URL must start with http:// or https://".to_string(),
+        ));
+    }
+    let parsed = reqwest::Url::parse(base)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid WebDAV URL: {}", e)))?;
+    if parsed.host_str().is_none() {
+        return Err(AppError::InvalidInput(
+            "WebDAV URL is missing host".to_string(),
+        ));
     }
 
-    crate::tray::rebuild_or_sync_tray(&app).await;
-    Ok(restored_settings)
+    let file_name = cfg.file_name.trim();
+    let file_name = if file_name.is_empty() {
+        "calibox-backup.json"
+    } else {
+        file_name
+    };
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err(AppError::InvalidInput(
+            "WebDAV backup filename must be a plain file name".to_string(),
+        ));
+    }
+
+    let base_trimmed = base.trim_end_matches('/');
+    let suffix = format!("/{}", file_name);
+    if base_trimmed.ends_with(&suffix) {
+        let dir_base = base_trimmed[..base_trimmed.len() - file_name.len()].to_string();
+        return Ok((dir_base, base_trimmed.to_string()));
+    }
+
+    Ok((
+        format!("{}/", base_trimmed),
+        format!("{}/{}", base_trimmed, file_name),
+    ))
+}
+
+fn build_webdav_client() -> AppResult<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()?)
+}
+
+fn apply_webdav_auth(req: reqwest::RequestBuilder, cfg: &WebDavConfig) -> reqwest::RequestBuilder {
+    let user = cfg.username.trim();
+    if user.is_empty() && cfg.password.is_empty() {
+        req
+    } else {
+        req.basic_auth(user, Some(cfg.password.as_str()))
+    }
+}
+
+async fn test_webdav_connection_impl(
+    client: &reqwest::Client,
+    cfg: &WebDavConfig,
+) -> AppResult<String> {
+    let (dir_url, _) = resolve_webdav_urls(cfg)?;
+    let propfind = reqwest::Method::from_bytes(b"PROPFIND")
+        .map_err(|e| AppError::Core(format!("Invalid PROPFIND method: {}", e)))?;
+    let resp = apply_webdav_auth(
+        client
+            .request(propfind, &dir_url)
+            .header("Depth", "0"),
+        cfg,
+    )
+    .send()
+    .await?;
+
+    let status = resp.status();
+    if status.as_u16() == 405 {
+        let opt_resp = apply_webdav_auth(
+            client.request(reqwest::Method::OPTIONS, &dir_url),
+            cfg,
+        )
+        .send()
+        .await?;
+        if opt_resp.status().is_success() {
+            return Ok(format!("HTTP {}", opt_resp.status().as_u16()));
+        }
+        return Err(AppError::Core(format!(
+            "WebDAV connection failed with HTTP {}",
+            opt_resp.status()
+        )));
+    }
+
+    if status.is_success() || status.as_u16() == 207 {
+        return Ok(format!("HTTP {}", status.as_u16()));
+    }
+
+    Err(AppError::Core(format!(
+        "WebDAV connection failed with HTTP {}",
+        status
+    )))
+}
+
+async fn webdav_upload_backup_impl(
+    client: &reqwest::Client,
+    paths: &crate::state::AppPaths,
+    settings: AppSettings,
+    cfg: &WebDavConfig,
+) -> AppResult<String> {
+    let (dir_url, file_url) = resolve_webdav_urls(cfg)?;
+    if let Ok(mkcol) = reqwest::Method::from_bytes(b"MKCOL") {
+        let _ = apply_webdav_auth(client.request(mkcol, &dir_url), cfg)
+            .send()
+            .await;
+    }
+
+    let bundle = build_backup_bundle(paths, settings).await?;
+    let exported_at = bundle.exported_at.clone();
+    let json = serde_json::to_string_pretty(&bundle)?;
+
+    let resp = apply_webdav_auth(
+        client
+            .put(&file_url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(json),
+        cfg,
+    )
+    .send()
+    .await?;
+
+    if !resp.status().is_success() {
+        return Err(AppError::Core(format!(
+            "WebDAV upload failed with HTTP {}",
+            resp.status()
+        )));
+    }
+
+    Ok(exported_at)
+}
+
+async fn webdav_restore_backup_impl(
+    client: &reqwest::Client,
+    paths: &crate::state::AppPaths,
+    cfg: &WebDavConfig,
+) -> AppResult<(AppSettings, usize)> {
+    let (_, file_url) = resolve_webdav_urls(cfg)?;
+    let resp = apply_webdav_auth(client.get(&file_url), cfg)
+        .send()
+        .await?;
+
+    if !resp.status().is_success() {
+        return Err(AppError::Core(format!(
+            "WebDAV download failed with HTTP {}",
+            resp.status()
+        )));
+    }
+
+    let raw = resp.text().await?;
+    let bundle: BackupBundle = serde_json::from_str(&raw)?;
+    restore_backup_bundle(paths, bundle, Some(cfg)).await
+}
+
+#[tauri::command]
+pub async fn test_webdav_connection(config: WebDavConfig) -> AppResult<String> {
+    let client = build_webdav_client()?;
+    test_webdav_connection_impl(&client, &config).await
+}
+
+#[tauri::command]
+pub async fn webdav_upload_backup(
+    state: State<'_, AppState>,
+    config: Option<WebDavConfig>,
+) -> AppResult<String> {
+    let settings = state.settings.lock().await.clone();
+    let cfg = config.unwrap_or_else(|| settings.webdav.clone());
+    let client = build_webdav_client()?;
+    let _guard = state.profile_lock.lock().await;
+    webdav_upload_backup_impl(&client, &state.paths, settings, &cfg).await
+}
+
+#[tauri::command]
+pub async fn webdav_restore_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: Option<WebDavConfig>,
+) -> AppResult<AppSettings> {
+    let saved_webdav = state.settings.lock().await.webdav.clone();
+    let cfg = config.unwrap_or(saved_webdav);
+    let client = build_webdav_client()?;
+    let (restored_settings, imported_count) = {
+        let _guard = state.profile_lock.lock().await;
+        webdav_restore_backup_impl(&client, &state.paths, &cfg).await?
+    };
+
+    Ok(apply_restored_state(&app, &state, restored_settings, imported_count).await)
 }
 
 #[tauri::command]
@@ -826,7 +1049,7 @@ mod tests {
         assert!(!paths.profiles_index_file().exists());
 
         let (restored_settings, count) =
-            import_backup_from_paths(&paths, backup_file.to_str().unwrap())
+            import_backup_from_paths(&paths, backup_file.to_str().unwrap(), None)
                 .await
                 .expect("import_backup_from_paths should succeed");
         assert_eq!(count, 2);
@@ -893,7 +1116,7 @@ mod tests {
             let backup_file = base.join("bad-backup.json");
             std::fs::write(&backup_file, serde_json::to_string(&bundle).unwrap()).unwrap();
 
-            let err = import_backup_from_paths(&paths, backup_file.to_str().unwrap())
+            let err = import_backup_from_paths(&paths, backup_file.to_str().unwrap(), None)
                 .await
                 .expect_err("path-traversal profile ID must be rejected");
             assert!(
@@ -930,7 +1153,7 @@ mod tests {
         };
         let sneaky_file = base.join("sneaky-backup.json");
         std::fs::write(&sneaky_file, serde_json::to_string(&bundle).unwrap()).unwrap();
-        assert!(import_backup_from_paths(&paths, sneaky_file.to_str().unwrap())
+        assert!(import_backup_from_paths(&paths, sneaky_file.to_str().unwrap(), None)
             .await
             .is_err());
 
@@ -975,7 +1198,7 @@ mod tests {
         let path = base.join("no-active.json");
         std::fs::write(&path, serde_json::to_string(&bundle).unwrap()).unwrap();
 
-        let (_, count) = import_backup_from_paths(&paths, path.to_str().unwrap())
+        let (_, count) = import_backup_from_paths(&paths, path.to_str().unwrap(), None)
             .await
             .unwrap();
         assert_eq!(count, 2);
@@ -983,6 +1206,224 @@ mod tests {
         assert!(list[0].active);
         assert!(!list[1].active);
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolves_and_validates_webdav_urls() {
+        let cfg = WebDavConfig {
+            url: "https://dav.example.com/calibox/".to_string(),
+            username: "alice".to_string(),
+            password: "secret".to_string(),
+            file_name: "backup.json".to_string(),
+        };
+        let (dir, file) = resolve_webdav_urls(&cfg).unwrap();
+        assert_eq!(dir, "https://dav.example.com/calibox/");
+        assert_eq!(file, "https://dav.example.com/calibox/backup.json");
+
+        let direct_file_cfg = WebDavConfig {
+            url: "https://dav.example.com/calibox/backup.json".to_string(),
+            username: String::new(),
+            password: String::new(),
+            file_name: "backup.json".to_string(),
+        };
+        let (dir2, file2) = resolve_webdav_urls(&direct_file_cfg).unwrap();
+        assert_eq!(dir2, "https://dav.example.com/calibox/");
+        assert_eq!(file2, "https://dav.example.com/calibox/backup.json");
+
+        let mut bad_scheme = cfg.clone();
+        bad_scheme.url = "ftp://dav.example.com".to_string();
+        assert!(resolve_webdav_urls(&bad_scheme).is_err());
+
+        let mut bad_name = cfg;
+        bad_name.file_name = "../escape.json".to_string();
+        assert!(resolve_webdav_urls(&bad_name).is_err());
+    }
+
+    #[tokio::test]
+    async fn webdav_connection_upload_and_restore_round_trip_with_mock_server() {
+        use crate::state::{DownloadProxyConfig, ProfileSourceKind};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stored_body = Arc::new(tokio::sync::Mutex::new(Vec::<u8>::new()));
+        let stored_body_srv = stored_body.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let body_store = stored_body_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let mut header_end = None;
+                    let mut content_len = 0usize;
+
+                    loop {
+                        let Ok(n) = sock.read(&mut tmp).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if header_end.is_none() {
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                header_end = Some(pos + 4);
+                                let headers = String::from_utf8_lossy(&buf[..pos]);
+                                for line in headers.lines() {
+                                    if let Some((k, v)) = line.split_once(':') {
+                                        if k.trim().eq_ignore_ascii_case("content-length") {
+                                            content_len = v.trim().parse::<usize>().unwrap_or(0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(end) = header_end {
+                            if buf.len() >= end + content_len {
+                                break;
+                            }
+                        }
+                    }
+
+                    let Some(end) = header_end else {
+                        return;
+                    };
+                    let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                    let first_line = head.lines().next().unwrap_or("");
+                    let mut parts = first_line.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let _path = parts.next().unwrap_or("/");
+                    let has_auth = head
+                        .lines()
+                        .any(|l| l.to_ascii_lowercase().starts_with("authorization: basic "));
+
+                    if !has_auth {
+                        let _ = sock
+                            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await;
+                        return;
+                    }
+
+                    match method {
+                        "PROPFIND" => {
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 207 Multi-Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                        "MKCOL" => {
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                        "PUT" => {
+                            let payload = buf[end..end + content_len].to_vec();
+                            *body_store.lock().await = payload;
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                        "GET" => {
+                            let payload = body_store.lock().await.clone();
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                payload.len()
+                            );
+                            let _ = sock.write_all(header.as_bytes()).await;
+                            let _ = sock.write_all(&payload).await;
+                        }
+                        _ => {
+                            let _ = sock
+                                .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let (base, paths) = temp_backup_paths();
+        std::fs::create_dir_all(&base).unwrap();
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+
+        let bad_auth_cfg = WebDavConfig {
+            url: format!("http://{}/calibox/", addr),
+            username: String::new(),
+            password: String::new(),
+            file_name: "sync.json".to_string(),
+        };
+        assert!(test_webdav_connection_impl(&client, &bad_auth_cfg)
+            .await
+            .is_err());
+
+        let cfg = WebDavConfig {
+            url: format!("http://{}/calibox/", addr),
+            username: "alice".to_string(),
+            password: "top-secret-password".to_string(),
+            file_name: "sync.json".to_string(),
+        };
+
+        let status_msg = test_webdav_connection_impl(&client, &cfg).await.unwrap();
+        assert_eq!(status_msg, "HTTP 207");
+
+        let mut settings = AppSettings::default();
+        settings.accent_preset = "ocean".to_string();
+        settings.webdav = cfg.clone();
+        settings::save_settings(&paths, &settings).unwrap();
+
+        let profile = profile_store::insert_new_profile(
+            &paths,
+            None,
+            "Cloud Profile".to_string(),
+            ProfileSourceKind::Local,
+            None,
+            HashMap::new(),
+            DownloadProxyConfig::default(),
+            "mixed-port: 7892\nmode: rule\n",
+            true,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+
+        webdav_upload_backup_impl(&client, &paths, settings, &cfg)
+            .await
+            .expect("upload should succeed");
+
+        let uploaded_json = String::from_utf8(stored_body.lock().await.clone()).unwrap();
+        assert!(!uploaded_json.contains("top-secret-password"));
+
+        // Wipe local files and restore from WebDAV
+        std::fs::remove_dir_all(&paths.config_dir).unwrap();
+        std::fs::remove_dir_all(&paths.data_dir).unwrap();
+
+        let (restored, count) = webdav_restore_backup_impl(&client, &paths, &cfg)
+            .await
+            .expect("restore should succeed");
+        assert_eq!(count, 1);
+        assert_eq!(restored.accent_preset, "ocean");
+        assert_eq!(restored.webdav.password, "top-secret-password");
+        assert_eq!(
+            profile_store::read_profile_yaml(&paths, &profile.id)
+                .await
+                .unwrap(),
+            "mixed-port: 7892\nmode: rule\n"
+        );
+
+        server.abort();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

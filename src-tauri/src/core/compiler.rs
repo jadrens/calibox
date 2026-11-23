@@ -215,6 +215,24 @@ fn is_match_rule(val: &Value) -> bool {
         .unwrap_or(false)
 }
 
+fn clean_string_list(items: &[String]) -> Vec<String> {
+    items
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn append_unique_strings(seq: &mut Vec<Value>, items: &[String]) {
+    for item in items {
+        let exists = seq.iter().any(|v| v.as_str() == Some(item.as_str()));
+        if !exists {
+            seq.push(Value::String(item.clone()));
+        }
+    }
+}
+
 fn apply_config_overrides(root: &mut Mapping, overrides: &ConfigOverrides) -> AppResult<()> {
     if let Some(ref custom_yaml) = overrides.custom_yaml {
         if !custom_yaml.trim().is_empty() {
@@ -309,6 +327,49 @@ fn apply_config_overrides(root: &mut Mapping, overrides: &ConfigOverrides) -> Ap
         if !trimmed.is_empty() {
             let dns = ensure_submap(root, "dns");
             dns.insert(k("enhanced-mode"), Value::String(trimmed.to_string()));
+        }
+    }
+
+    let nameservers = clean_string_list(&overrides.dns_nameservers);
+    if !nameservers.is_empty() {
+        let dns = ensure_submap(root, "dns");
+        dns.insert(k("enable"), Value::Bool(true));
+        dns.insert(
+            k("nameserver"),
+            Value::Sequence(nameservers.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    let fallbacks = clean_string_list(&overrides.dns_fallback);
+    if !fallbacks.is_empty() {
+        let dns = ensure_submap(root, "dns");
+        dns.insert(
+            k("fallback"),
+            Value::Sequence(fallbacks.into_iter().map(Value::String).collect()),
+        );
+    }
+
+    let fake_ip_filters = clean_string_list(&overrides.fake_ip_filter);
+    if !fake_ip_filters.is_empty() {
+        let dns = ensure_submap(root, "dns");
+        let key = k("fake-ip-filter");
+        if !matches!(dns.get(&key), Some(Value::Sequence(_))) {
+            dns.insert(key.clone(), Value::Sequence(Vec::new()));
+        }
+        if let Some(Value::Sequence(seq)) = dns.get_mut(&key) {
+            append_unique_strings(seq, &fake_ip_filters);
+        }
+    }
+
+    let skip_domains = clean_string_list(&overrides.sniffer_skip_domain);
+    if !skip_domains.is_empty() {
+        let sniffer = ensure_submap(root, "sniffer");
+        let key = k("skip-domain");
+        if !matches!(sniffer.get(&key), Some(Value::Sequence(_))) {
+            sniffer.insert(key.clone(), Value::Sequence(Vec::new()));
+        }
+        if let Some(Value::Sequence(seq)) = sniffer.get_mut(&key) {
+            append_unique_strings(seq, &skip_domains);
         }
     }
 
@@ -982,5 +1043,55 @@ tun:
         assert!(parsed["sniffer"]["sniff"]["HTTP"]["ports"].is_sequence());
         assert!(parsed["sniffer"]["sniff"]["TLS"]["ports"].is_sequence());
         assert!(parsed["sniffer"]["sniff"]["QUIC"]["ports"].is_sequence());
+    }
+
+    #[test]
+    fn structured_dns_and_sniffer_overrides_merge_cleanly() {
+        let raw = r#"
+mixed-port: 7890
+dns:
+  enable: false
+  fake-ip-filter:
+    - "*.lan"
+sniffer:
+  enable: true
+  skip-domain:
+    - "Mijia Cloud"
+"#;
+        let mut settings = AppSettings::default();
+        settings.fill_compatible_defaults = false;
+        settings.config_overrides.dns_nameservers =
+            vec![" 223.5.5.5 ".to_string(), "".to_string(), "119.29.29.29".to_string()];
+        settings.config_overrides.dns_fallback = vec!["https://1.1.1.1/dns-query".to_string()];
+        settings.config_overrides.fake_ip_filter =
+            vec!["*.lan".to_string(), "+.stun.*.*".to_string()];
+        settings.config_overrides.sniffer_skip_domain =
+            vec!["Mijia Cloud".to_string(), "+.apple.com".to_string()];
+
+        let compiled = compile_profile(raw, &settings).unwrap();
+        let parsed: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+
+        assert_eq!(parsed["dns"]["enable"].as_bool(), Some(true));
+        assert_eq!(parsed["dns"]["nameserver"][0].as_str(), Some("223.5.5.5"));
+        assert_eq!(parsed["dns"]["nameserver"][1].as_str(), Some("119.29.29.29"));
+        assert_eq!(
+            parsed["dns"]["fallback"][0].as_str(),
+            Some("https://1.1.1.1/dns-query")
+        );
+        let filters: Vec<&str> = parsed["dns"]["fake-ip-filter"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(filters, vec!["*.lan", "+.stun.*.*"]);
+
+        let skips: Vec<&str> = parsed["sniffer"]["skip-domain"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(skips, vec!["Mijia Cloud", "+.apple.com"]);
     }
 }

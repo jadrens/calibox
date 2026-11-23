@@ -139,6 +139,13 @@ export interface WindowGeometry {
   maximized: boolean;
 }
 
+export interface WebDavConfig {
+  url: string;
+  username: string;
+  password: string;
+  fileName: string;
+}
+
 export interface ConfigOverrides {
   prependRules: string[];
   appendRules: string[];
@@ -151,6 +158,10 @@ export interface ConfigOverrides {
   globalClientFingerprint?: string | null;
   snifferEnabled?: boolean | null;
   dnsEnhancedMode?: string | null;
+  dnsNameservers?: string[];
+  dnsFallback?: string[];
+  fakeIpFilter?: string[];
+  snifferSkipDomain?: string[];
 }
 
 export interface OutboundIpInfo {
@@ -225,6 +236,7 @@ export interface AppSettings {
   tunEnabled?: boolean | null;
   windowGeometry?: WindowGeometry | null;
   configOverrides: ConfigOverrides;
+  webdav?: WebDavConfig;
 }
 
 export interface LogTailResult {

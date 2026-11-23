@@ -282,6 +282,34 @@ fn default_manual_mode() -> String {
     "manual".to_string()
 }
 
+fn default_webdav_file_name() -> String {
+    "calibox-backup.json".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default = "default_webdav_file_name")]
+    pub file_name: String,
+}
+
+impl Default for WebDavConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            username: String::new(),
+            password: String::new(),
+            file_name: default_webdav_file_name(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGeometry {
@@ -320,6 +348,14 @@ pub struct ConfigOverrides {
     pub sniffer_enabled: Option<bool>,
     #[serde(default)]
     pub dns_enhanced_mode: Option<String>,
+    #[serde(default)]
+    pub dns_nameservers: Vec<String>,
+    #[serde(default)]
+    pub dns_fallback: Vec<String>,
+    #[serde(default)]
+    pub fake_ip_filter: Vec<String>,
+    #[serde(default)]
+    pub sniffer_skip_domain: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,6 +458,8 @@ pub struct AppSettings {
     pub language: String,
     #[serde(default)]
     pub tun_enabled: Option<bool>,
+    #[serde(default)]
+    pub webdav: WebDavConfig,
 }
 
 impl Default for AppSettings {
@@ -459,6 +497,7 @@ impl Default for AppSettings {
             custom_accent_hex: None,
             language: "system".to_string(),
             tun_enabled: None,
+            webdav: WebDavConfig::default(),
         }
     }
 }
@@ -610,5 +649,6 @@ mod tests {
         assert_eq!(parsed.custom_accent_hex, None);
         assert_eq!(parsed.proxy_view_mode, "tab");
         assert_eq!(parsed.proxy_card_density, "standard");
+        assert_eq!(parsed.webdav, WebDavConfig::default());
     }
 }

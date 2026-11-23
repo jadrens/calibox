@@ -64,6 +64,10 @@ mod tests {
             global_client_fingerprint: Some("chrome".to_string()),
             sniffer_enabled: Some(true),
             dns_enhanced_mode: Some("redir-host".to_string()),
+            dns_nameservers: vec!["223.5.5.5".to_string()],
+            dns_fallback: vec!["https://1.1.1.1/dns-query".to_string()],
+            fake_ip_filter: vec!["*.lan".to_string()],
+            sniffer_skip_domain: vec!["Mijia Cloud".to_string()],
         };
         settings.tun_enabled = Some(true);
         settings.language = "zh-CN".to_string();
