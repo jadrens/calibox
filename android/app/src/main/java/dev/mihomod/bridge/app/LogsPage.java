@@ -92,18 +92,12 @@ final class LogsPage extends Page {
                 });
         levels.select(level());
         column.addView(levels, Ui.margins(Ui.matchWidth(), activity, 16, 4, 16, 8));
-        EditText search = Ui.input(activity, activity.getString(R.string.logs_filter), false);
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-
-            @Override public void afterTextChanged(Editable s) {
-                filter = s.toString().trim().toLowerCase(Locale.ROOT);
-                apply();
-            }
-        });
-        column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16, 0, 16, 6));
+        Ui.SearchBar search = new Ui.SearchBar(activity, activity.getString(R.string.logs_filter))
+                .listener(text -> {
+                    filter = text.trim().toLowerCase(Locale.ROOT);
+                    apply();
+                });
+        column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16, 0, 16, 8));
         empty = Ui.text(activity, activity.getString(R.string.logs_waiting), 14,
                 R.color.app_on_surface_variant);
         empty.setGravity(Gravity.CENTER);

@@ -150,19 +150,13 @@ final class ProxiesPage extends Page {
     @Override View build() {
         LinearLayout column = Ui.vertical(activity);
         int pad = Ui.dp(activity, 16);
-        EditText search = Ui.input(activity, activity.getString(R.string.proxies_search), false);
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-
-            @Override public void afterTextChanged(Editable s) {
-                filter = s.toString();
-                searchCollapsed.clear();
-                rebuild();
-            }
-        });
-        column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16, 4, 16, 4));
+        Ui.SearchBar search = new Ui.SearchBar(activity, activity.getString(R.string.proxies_search))
+                .listener(text -> {
+                    filter = text;
+                    searchCollapsed.clear();
+                    rebuild();
+                });
+        column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16, 6, 16, 8));
         ListView list = new ListView(activity);
         list.setDivider(null);
         list.setSelector(android.R.color.transparent);
@@ -686,10 +680,21 @@ final class ProxiesPage extends Page {
         Map<String, List<String>> variants = Prefs.get(activity).getBoolean(Prefs.FOLD_RELAYS, true)
                 ? RelayNames.group(nodes) : Collections.emptyMap();
         if (!variants.isEmpty()) {
+            Set<String> present = new HashSet<>(nodes);
+            Set<String> insertedBases = new HashSet<>();
             Set<String> folded = new HashSet<>();
             for (List<String> list : variants.values()) folded.addAll(list);
             List<String> kept = new ArrayList<>();
-            for (String name : nodes) if (!folded.contains(name)) kept.add(name);
+            for (String name : nodes) {
+                if (!folded.contains(name)) {
+                    kept.add(name);
+                    continue;
+                }
+                String base = RelayNames.base(name);
+                if (base != null && !present.contains(base) && insertedBases.add(base)) {
+                    kept.add(base);
+                }
+            }
             nodes = kept;
         }
         if (!allowDirectLanding()) {
@@ -1298,13 +1303,14 @@ final class ProxiesPage extends Page {
      */
     private void bindMenu(Cell cell, String groupName, String base, List<String> variants) {
         Proxy group = groupName == null ? null : proxies.get(groupName);
+        boolean hasBase = proxies.containsKey(base);
         List<String> members = new ArrayList<>();
-        if (!hiddenLanding(groupName, base)) members.add(base);
+        if (hasBase && !hiddenLanding(groupName, base)) members.add(base);
         members.addAll(variants);
         String now = group != null && members.contains(group.now) ? group.now : null;
         styleCell(cell, now != null);
         cell.name.setText(base);
-        cell.badge.setText("+" + variants.size() + " ▾");
+        cell.badge.setText((hasBase ? "+" : "") + variants.size() + " ▾");
         cell.badge.setBackground(Ui.rounded(Ui.color(activity, now != null
                 ? R.color.app_surface : R.color.app_primary_container), Ui.dp(activity, 8)));
         cell.badge.setVisibility(View.VISIBLE);
@@ -1313,7 +1319,7 @@ final class ProxiesPage extends Page {
             String suffix = now.substring(base.length());
             cell.type.setText(picked == null || picked.dialer.isEmpty() ? suffix : suffix + " → " + picked.dialer);
         } else {
-            cell.type.setText(typeText(proxies.get(base)));
+            cell.type.setText(typeText(hasBase ? proxies.get(base) : proxies.get(variants.get(0))));
         }
         // Only the selected member's latency is shown; the spinner follows whichever is measured.
         String shown = now;

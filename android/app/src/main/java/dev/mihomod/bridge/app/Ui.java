@@ -417,6 +417,113 @@ final class Ui {
         return view;
     }
 
+    interface QueryListener {
+        void onQuery(String text);
+    }
+
+    /** Pill search field with leading search icon, focus ring, and one-tap clear button. */
+    static final class SearchBar extends LinearLayout {
+        final EditText input;
+        private final ImageView icon;
+        private final ImageView clear;
+        private final GradientDrawable shape;
+        private QueryListener listener;
+
+        SearchBar(Context context, String hint) {
+            super(context);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(context, 44));
+            setPadding(dp(context, 14), 0, dp(context, 6), 0);
+
+            shape = rounded(color(context, R.color.app_surface_variant), dp(context, 22));
+            setBackground(shape);
+
+            icon = Ui.icon(context, R.drawable.ic_search, R.color.app_on_surface_variant, 18);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                    dp(context, 18), dp(context, 18));
+            iconParams.rightMargin = dp(context, 10);
+            addView(icon, iconParams);
+
+            input = new EditText(context);
+            input.setHint(hint);
+            input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            input.setTextColor(color(context, R.color.app_on_surface));
+            input.setHintTextColor(color(context, R.color.app_on_surface_variant));
+            input.setSingleLine(true);
+            input.setBackground(null);
+            input.setPadding(0, dp(context, 10), 0, dp(context, 10));
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            addView(input, weight(1));
+
+            clear = Ui.icon(context, R.drawable.ic_close, R.color.app_on_surface_variant, 32);
+            int pad = dp(context, 7);
+            clear.setPadding(pad, pad, pad, pad);
+            clear.setContentDescription(context.getString(R.string.apps_clear));
+            clear.setBackground(rounded(0x00000000, dp(context, 16)));
+            clickable(clear, 16);
+            clear.setVisibility(GONE);
+            clear.setOnClickListener(v -> {
+                input.setText("");
+                input.requestFocus();
+            });
+            addView(clear);
+
+            setOnClickListener(v -> {
+                input.requestFocus();
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) context.getSystemService(
+                                Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input, 0);
+            });
+
+            input.setOnFocusChangeListener((v, hasFocus) -> updateState(hasFocus));
+            input.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                        || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                    input.clearFocus();
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager) context.getSystemService(
+                                    Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+                    return true;
+                }
+                return false;
+            });
+            input.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    String text = s.toString();
+                    clear.setVisibility(text.isEmpty() ? GONE : VISIBLE);
+                    updateState(input.hasFocus());
+                    if (listener != null) listener.onQuery(text);
+                }
+            });
+        }
+
+        SearchBar listener(QueryListener value) {
+            listener = value;
+            return this;
+        }
+
+        String text() {
+            return input.getText().toString();
+        }
+
+        private void updateState(boolean focused) {
+            Context context = getContext();
+            boolean active = focused || input.length() > 0;
+            shape.setStroke(focused ? Math.max(2, dp(context, 1.5f)) : 0,
+                    color(context, R.color.app_primary));
+            icon.setImageTintList(ColorStateList.valueOf(color(context,
+                    active ? R.color.app_primary : R.color.app_on_surface_variant)));
+        }
+    }
+
     static Switch switchRow(Context context, String value) {
         Switch view = new Switch(context);
         view.setText(value);

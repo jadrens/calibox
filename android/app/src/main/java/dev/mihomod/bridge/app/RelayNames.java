@@ -1,11 +1,9 @@
 package dev.mihomod.bridge.app;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,11 +21,10 @@ final class RelayNames {
     }
 
     static Map<String, List<String>> group(List<String> names) {
-        Set<String> present = new HashSet<>(names);
         Map<String, List<String>> variants = new LinkedHashMap<>();
         for (String name : names) {
             String base = base(name);
-            if (base != null && present.contains(base))
+            if (base != null)
                 variants.computeIfAbsent(base, ignored -> new ArrayList<>()).add(name);
         }
         return variants;

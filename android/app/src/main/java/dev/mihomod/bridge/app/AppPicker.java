@@ -110,8 +110,8 @@ final class AppPicker {
         LinearLayout root = Ui.vertical(a);
         int pad = Ui.dp(a, 16);
         root.setPadding(pad, Ui.dp(a, 8), pad, 0);
-        android.widget.EditText search = Ui.input(a, a.getString(R.string.apps_search), false);
-        root.addView(search, Ui.matchWidth());
+        Ui.SearchBar search = new Ui.SearchBar(a, a.getString(R.string.apps_search));
+        root.addView(search, Ui.margins(Ui.matchWidth(), a, 0, 0, 0, 4));
         Switch system = Ui.switchRow(a, a.getString(R.string.apps_show_system));
         root.addView(system, Ui.matchWidth());
         TextView empty = Ui.text(a, a.getString(R.string.apps_none), 13, R.color.app_on_surface_variant);
@@ -160,7 +160,7 @@ final class AppPicker {
         };
         list.setAdapter(adapter);
         Runnable filter = () -> {
-            String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            String query = search.text().trim().toLowerCase(Locale.ROOT);
             shown.clear();
             for (Entry entry : ordered) {
                 if (entry.system && !system.isChecked() && !selected.contains(entry.name)) continue;
@@ -177,13 +177,7 @@ final class AppPicker {
             if (!selected.remove(name)) selected.add(name);
             adapter.notifyDataSetChanged();
         });
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override public void afterTextChanged(Editable s) { filter.run(); }
-        });
+        search.listener(text -> filter.run());
         system.setOnCheckedChangeListener((v, checked) -> filter.run());
         filter.run();
 
