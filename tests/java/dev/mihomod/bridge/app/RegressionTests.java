@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -128,10 +129,13 @@ public final class RegressionTests {
         List<String> names = List.of(base + "{vhk1u}", base, base + "_vhk1u",
                 base + "{custom tag}", "missing{relay}");
         var groups = RelayNames.group(names);
-        check(groups.size() == 1 && groups.get(base).equals(
-                List.of(base + "{vhk1u}", base + "{custom tag}")), "relay grouping/order changed");
-        check(RelayNames.group(List.of(base + "{vhk1u}")).isEmpty(), "hidden base swallowed relay");
-        System.out.println("  relay names: explicit trailing braces only; missing bases stay visible");
+        check(groups.size() == 2
+                && groups.get(base).equals(List.of(base + "{vhk1u}", base + "{custom tag}"))
+                && groups.get("missing").equals(List.of("missing{relay}")),
+                "relay grouping/order changed");
+        check(RelayNames.group(List.of(base + "{vhk1u}")).equals(Map.of(base, List.of(base + "{vhk1u}"))),
+                "base-absent relay not folded");
+        System.out.println("  relay names: explicit trailing braces always fold under base");
     }
 
     private static void latencyResults() {
