@@ -7,6 +7,7 @@
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub Releases"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
   <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 and newer, arm64-v8a"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
   <a href="#license"><img src="https://img.shields.io/badge/Mihomo%20core-GPL--3.0-blue" alt="Mihomo core: GPL-3.0"></a>
 </p>
 <p align="center"><a href="docs/zh/README.md">简体中文</a> · <a href="docs/technical-reference.md">Technical reference</a></p>
@@ -61,4 +62,5 @@ Run the Gradle lint command after generating the APK payload with `./build.sh`. 
 
 ## License
 
-The bundled [Mihomo core is licensed under GPL-3.0](android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt). See the [third-party notices and licenses](android/app/src/main/assets/licenses/) for details and attribution. The repository does not currently declare a separate project-wide license.
+- The bundled [Mihomo core is licensed under GPL-3.0](android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt).
+- All other calibox code in this repository is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses; see the [third-party notices and licenses](android/app/src/main/assets/licenses/).
