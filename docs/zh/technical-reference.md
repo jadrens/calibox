@@ -61,7 +61,7 @@ adb shell pm grant com.calimoe.calibox android.permission.POST_NOTIFICATIONS
 | 连接 | 每秒刷新的活动连接、实时速度、筛选与排序、详情、断开单个或全部 |
 | 日志 | 按级别实时日志、筛选、暂停、清空 |
 
-界面风格参考 [FlClash](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/dashboard) 的仪表盘与 [LibChecker](https://github.com/LibChecker/LibChecker) 的 Material 3 Expressive 设置页，由本项目的原生 Java 视图实现（`Ui.java`）：
+界面风格参考 [FlClash](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/dashboard) 的仪表盘与 [LibChecker](https://github.com/LibChecker/LibChecker) 的 Material 3 Expressive 设置页，由本项目的原生 Kotlin 视图实现（`Ui.kt`）：
 
 - 卡片 28dp 大圆角、柔和阴影；标题前是 40dp 的色调图标块。
 - 概览：运行时状态点向外发出脉冲光环；网速用大号等宽数字配小号单位，以彩色 ↓/↑ 箭头代替文字标注；曲线为平滑贝塞尔线加渐变填充，新采样从右侧滑入，量程变化时平滑缩放；总流量、连接、内存为独立的数字小卡片，点“连接”直接打开仪表盘的连接页。
@@ -73,11 +73,11 @@ Home、Dashboard、Settings 支持左右滑动切换。底部导航指示器的�
 
 界面支持英文和简体中文，默认跟随系统语言，也可在“设置 → 界面 → 语言”的列表里切换（每种语言用它自己的名字显示）。Android 13 及以上使用系统的“应用语言”设置（两处互通），通知和快捷设置磁贴同步切换。文案在 `android/app/src/main/res/values/strings.xml`（英文，默认）和 `values-zh/strings.xml`；新增语言时添加 `values-xx/strings.xml`，并在 `Lang.TAGS` 和 `SettingsPage.buildLanguage` 的名称列表里加上它；系统设置所需的语言列表由构建自动生成。
 
-外观在“设置 → 界面 → 外观”：主题模式可选跟随系统、浅色、深色；默认 calibox 主题取自桌面图标，使用暖橙、墨蓝与浅蓝。Android 12 及以上可选壁纸取色，也可选择八种预设色。预设色由 `Palette.java` 按 Material 3 的做法生成：取种子色的色相，在 CIE L\* 固定色调上生成主色、容器、背景、表面等角色，所以换色不改变对比度（`tests/run.sh` 会检查每种颜色在浅色和深色下的对比度）。`Theme.java` 负责覆盖深浅模式并替换 `app_*` 颜色；页面里取色都要经过 `Ui.color`，直接 `getColor` 不会跟随主题色。状态色（运行、警告、错误）和上下行颜色不随主题色变化。
+外观在“设置 → 界面 → 外观”：主题模式可选跟随系统、浅色、深色；默认 calibox 主题取自桌面图标，使用暖橙、墨蓝与浅蓝。Android 12 及以上可选壁纸取色，也可选择八种预设色。预设色由 `Palette.kt` 按 Material 3 的做法生成：取种子色的色相，在 CIE L\* 固定色调上生成主色、容器、背景、表面等角色，所以换色不改变对比度（`tests/run.sh` 会检查每种颜色在浅色和深色下的对比度）。`Theme.kt` 负责覆盖深浅模式并替换 `app_*` 颜色；页面里取色都要经过 `Ui.color`，直接 `getColor` 不会跟随主题色。状态色（运行、警告、错误）和上下行颜色不随主题色变化。
 
 “设置 → 界面 → 代理显示”可分别开关按 `[标签]` 后缀折叠代理组、折叠中转节点变体，以及是否允许直连落地节点。关闭代理组折叠后，`Video[media]` 等名称会完整显示为独立代理组；关闭中转变体折叠后，变体会显示为独立节点，落地节点仍由直连开关控制。默认保留原有显示行为，开关不会修改配置文件或当前节点选择，已保存的组展开状态也会保留。
 
-节点布局可选自适应（随屏幕宽度显示 2–4 列）、列表（1 列）或网格（2 列）。代理组右侧的闪电按钮可直接测速，长按组名仍然可用。搜索时临时展开匹配的代理组和代理集合，也可手动折叠搜索结果；清除搜索后恢复原先的展开状态，无结果时显示提示。布局选择和显式测速入口参考了 [FlClash 的代理界面](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/proxies)，由本项目的原生 Java 界面实现。
+节点布局可选自适应（随屏幕宽度显示 2–4 列）、列表（1 列）或网格（2 列）。代理组右侧的闪电按钮可直接测速，长按组名仍然可用。搜索时临时展开匹配的代理组和代理集合，也可手动折叠搜索结果；清除搜索后恢复原先的展开状态，无结果时显示提示。布局选择和显式测速入口参考了 [FlClash 的代理界面](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/proxies)，由本项目的原生 Kotlin 界面实现。
 
 “设置 → 内核 → GEO 数据源”用于选择 Mihomo 下载 GeoIP、GeoSite、MMDB 和 ASN 数据的地址：**使用配置中的设置**（不覆盖，默认）、**MetaCubeX（GitHub）**、**MetaCubeX（jsDelivr CDN）**、**Loyalsoldier**（GeoIP/GeoSite 来自 `v2ray-rules-dat`，MMDB 来自 `Loyalsoldier/geoip`，ASN 沿用配置）或**自定义地址**（http/https；留空的项沿用配置中的地址）。选择保存在 `profile-options.json`（`geo-provider`、`geox-url`），由配置编译器写入运行副本的 `geox-url`，两种运行方式都生效（root 模式经由 mihomod 和 `profile-helper`）；原订阅不会被修改。保存后会重启运行中的内核。工作目录中已有的文件会继续使用，直到被刷新，因此之后请在同一卡片点“更新 GEO 数据”。
 

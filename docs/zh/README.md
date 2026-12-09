@@ -51,11 +51,11 @@ bash tests/run.sh
 ./android/gradlew -p android :app:lintDebug --no-daemon
 ```
 
-请先运行 `./build.sh` 生成 APK 所需文件，再运行 Gradle Lint。守护进程配置、配置文件存储与迁移、自定义内核构建等说明见[技术参考](technical-reference.md)。
+宿主机测试需要将 Kotlin 2.2.10 编译器（`kotlinc`）加入 `PATH`。请先运行 `./build.sh` 生成 APK 所需文件，再运行 Gradle Lint。守护进程配置、配置文件存储与迁移、自定义内核构建等说明见[技术参考](technical-reference.md)。
 
 ## 技术栈与致谢
 
-- [`android/`](../../android/)：Java 原生界面与 Android `VpnService`。
+- [`android/`](../../android/)：Kotlin 原生界面与 Android `VpnService`。
 - [`daemon/`](../../daemon/)：C++ 服务守护进程与 VPN 启动器，使用 CMake 和 Android NDK 构建。
 - [`tools/core/`](../../tools/core/)：为内置 [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) 内核提供的 Go 桥接代码。
 - 部分界面设计参考了 [FlClash](https://github.com/chen08209/FlClash) 和 [LibChecker](https://github.com/LibChecker/LibChecker)。页首的猫盒图案来自 calibox 的 [Android 启动器图标](../../android/app/src/main/res/drawable/ic_launcher_foreground.xml)。

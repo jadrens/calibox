@@ -93,7 +93,6 @@ android {
     namespace 'dev.mihomod.bridge'
     compileSdk 35
     buildToolsVersion '36.0.0'
-    enableKotlin false
 
     defaultConfig {
         applicationId 'com.calimoe.calibox'

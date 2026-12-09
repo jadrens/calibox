@@ -1,0 +1,40 @@
+package dev.mihomod.bridge.app
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** App-side preferences; everything about the core itself lives in mihomo.  */
+internal object Prefs {
+    const val API_MANUAL: String = "api_manual"
+    const val API_HOST: String = "api_host"
+    const val API_PORT: String = "api_port"
+    const val API_SECRET: String = "api_secret"
+    const val TEST_URL: String = "latency_test_url"
+    const val TEST_TIMEOUT: String = "latency_test_timeout"
+    const val AUTO_CLOSE: String = "auto_close_old_connections"
+    const val PROXY_SORT: String = "proxy_sort"
+    const val HIDE_DEAD: String = "hide_unavailable_proxies"
+    const val ALLOW_DIRECT_LANDING: String = "allow_connect_landing_directly"
+    const val FOLD_GROUPS: String = "fold_groups_by_suffix"
+    const val FOLD_RELAYS: String = "fold_relay_variants"
+    const val PROXY_LAYOUT: String = "proxy_layout"
+    const val EXPANDED: String = "expanded_groups"
+    const val SUBSCRIPTION: String = "subscription_url"
+    const val SUBSCRIPTION_UPDATED: String = "subscription_updated_at"
+    const val SUBSCRIPTION_HEADERS: String = "subscription_headers"
+    const val SUBSCRIPTION_PROXY_MODE: String = "subscription_proxy_mode"
+    const val SUBSCRIPTION_PROXY: String = "subscription_proxy"
+    const val LOG_LEVEL: String = "log_level"
+    const val CONNECTION_SORT: String = "connection_sort"
+    const val SETTINGS_CATEGORY: String = "settings_category"
+    const val DASHBOARD_TAB: String = "dashboard_tab"
+    const val SECTION_OPEN: String = "section_open_"
+    const val THEME_MODE: String = "theme_mode"
+    const val THEME_ACCENT: String = "theme_accent"
+
+    const val DEFAULT_TEST_URL: String = "https://www.gstatic.com/generate_204"
+
+    fun get(context: Context): SharedPreferences {
+        return context.getSharedPreferences("app", Context.MODE_PRIVATE)
+    }
+}

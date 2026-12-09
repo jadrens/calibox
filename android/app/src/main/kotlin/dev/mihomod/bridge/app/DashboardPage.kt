@@ -1,0 +1,141 @@
+package dev.mihomod.bridge.app
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import dev.mihomod.bridge.R
+import dev.mihomod.bridge.app.Ui.SegmentListener
+import dev.mihomod.bridge.app.Ui.Segmented
+import java.util.*
+import kotlin.math.max
+
+/**
+ * Everything about using the proxy, under one navigation button: node selection, the profile,
+ * live connections and logs. Each part is its own page, shown below a segment bar.
+ */
+internal class DashboardPage(activity: MainActivity) : Page(activity) {
+    val profile: ProfilePage
+    private val children: Array<Page>
+    private var selected: Int
+    private var bar: Segmented? = null
+    private var content: FrameLayout? = null
+
+    init {
+        profile = ProfilePage(activity)
+        children = arrayOf<Page>(
+            ProxiesPage(activity), profile, ConnectionsPage(activity),
+            LogsPage(activity)
+        )
+        val saved = Arrays.asList<String?>(*TABS).indexOf(
+            Prefs.get(activity).getString(Prefs.DASHBOARD_TAB, PROXIES)
+        )
+        selected = max(0, saved)
+    }
+
+    /** The header names the part on screen; the navigation bar says Dashboard.  */
+    override fun title(): String? {
+        return children[selected].title()
+    }
+
+    override fun navTitle(): String? {
+        return activity.getString(R.string.nav_dashboard)
+    }
+
+    override fun icon(): Int {
+        return R.drawable.ic_nav_dashboard
+    }
+
+    override fun build(): View {
+        val a = activity
+        bar = Segmented(a).options(
+            TABS, arrayOf<String?>(
+                a.getString(R.string.nav_proxies), a.getString(R.string.settings_profile),
+                a.getString(R.string.nav_connections), a.getString(R.string.nav_logs)
+            )
+        )
+            .listener(SegmentListener { tab: String? -> this.show(tab) })
+        bar!!.select(TABS[selected])
+        content = FrameLayout(a)
+        val page = Ui.vertical(a)
+        page.addView(bar, Ui.margins(Ui.matchWidth(), a, 16f, 4f, 16f, 8f))
+        page.addView(
+            content, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+        attach(children[selected], 0)
+        children[selected].shown = true
+        return page
+    }
+
+    override fun contains(page: Page?): Boolean {
+        return page === this || page === children[selected]
+    }
+
+    /** Switches to a part by name; builds this page first if needed.  */
+    fun show(tab: String?) {
+        val index = Arrays.asList<String?>(*TABS).indexOf(tab)
+        if (index < 0) return
+        view()
+        bar!!.select(tab)
+        if (index == selected) return
+        val old = children[selected]
+        val active = activity.isActive(this)
+        if (active) old.onHide()
+        old.shown = false
+        val direction = Integer.signum(index - selected)
+        selected = index
+        Prefs.get(activity).edit().putString(Prefs.DASHBOARD_TAB, tab).apply()
+        val page = children[index]
+        attach(page, direction)
+        page.shown = true
+        activity.refreshChrome(this)
+        if (active) page.onShow()
+    }
+
+    private fun attach(page: Page, direction: Int) {
+        content!!.removeAllViews()
+        val view = page.view()
+        if (view.getParent() != null) (view.getParent() as ViewGroup).removeView(view)
+        content!!.addView(
+            view, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        if (direction != 0) page.animateIn(direction)
+    }
+
+    override fun animateIn(direction: Int) {
+        val page = view()
+        page.setAlpha(1f)
+        page.setTranslationX(0f)
+        page.setTranslationY(0f)
+        Ui.enter(checkNotNull(bar), 0)
+        children[selected].animateIn(direction)
+    }
+
+    override fun addActions(actions: LinearLayout) {
+        children[selected].addActions(actions)
+    }
+
+    override fun onShow() {
+        children[selected].onShow()
+    }
+
+    override fun onHide() {
+        children[selected].onHide()
+    }
+
+    override fun onEndpointChanged() {
+        for (page in children) page.onEndpointChanged()
+    }
+
+    companion object {
+        const val PROXIES: String = "proxies"
+        const val PROFILE: String = "profile"
+        const val CONNECTIONS: String = "connections"
+        const val LOGS: String = "logs"
+        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, LOGS)
+    }
+}

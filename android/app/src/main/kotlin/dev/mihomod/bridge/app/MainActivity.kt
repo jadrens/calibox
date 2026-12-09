@@ -1,0 +1,732 @@
+package dev.mihomod.bridge.app
+
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
+import android.animation.ValueAnimator.AnimatorUpdateListener
+import android.app.Activity
+import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.DialogInterface
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.*
+import android.view.View.OnApplyWindowInsetsListener
+import android.view.View.OnLayoutChangeListener
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
+import android.widget.*
+import dev.mihomod.bridge.Lang
+import dev.mihomod.bridge.PanelActivity
+import dev.mihomod.bridge.R
+import dev.mihomod.bridge.VpnCoreService
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import kotlin.concurrent.Volatile
+import kotlin.math.max
+
+/** Native replacement for the web dashboard, plus root deployment of mihomod or VPN mode.  */
+class MainActivity : Activity() {
+    internal fun interface Work<T> {
+        @Throws(Exception::class)
+        fun run(): T
+    }
+
+    internal fun interface Done<T> {
+        fun accept(value: T)
+    }
+
+    val io: ExecutorService = Executors.newCachedThreadPool()
+    val main: Handler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var endpoint: Endpoint? = null
+    private lateinit var pages: Array<Page>
+    private var current = -1
+    private var resumed = false
+    private var destroyed = false
+    private val dialogs: MutableSet<Dialog> = HashSet<Dialog>()
+
+    /** Keeps the header's connection state current on every tab, not just the home page.  */
+    private val statusPoll = Runnable { this.pollStatus() }
+
+    private var titleView: TextView? = null
+    private var subtitleView: TextView? = null
+    private var actions: LinearLayout? = null
+    private var content: PagePager? = null
+    private var header: LinearLayout? = null
+    private var nav: FrameLayout? = null
+    private lateinit var navIcons: Array<ImageView?>
+    private lateinit var navButtons: Array<View?>
+    private var navIndicator: View? = null
+    private val navColors = ArgbEvaluator()
+    internal var settings: SettingsPage? = null
+    internal var dashboard: DashboardPage? = null
+    private var home: HomePage? = null
+    private var night = false
+    private val underNav: MutableList<View> = ArrayList<View>()
+    private var navSpace = 0
+    private var navTravel = 0
+    private var fabSlot: FrameLayout? = null
+    private var navHidden = false
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(Theme.wrap(Lang.wrap(base)))
+    }
+
+    // uiMode is handled here so a system dark-mode switch only rebuilds when the app follows it.
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config!!)
+        if (Theme.mode(this) == Theme.MODE_SYSTEM && night != Theme.night(this)) recreate()
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        night = Theme.night(this)
+        getWindow().getDecorView().setAlpha(1f)
+        endpoint = Endpoint.resolve(this)
+        settings = SettingsPage(this)
+        home = HomePage(this)
+        dashboard = DashboardPage(this)
+        pages = arrayOf<Page>(home!!, dashboard!!, settings!!)
+        setContentView(buildShell())
+        edgeToEdge()
+        select(if (state == null) 0 else state.getInt(STATE_TAB, 0))
+        refreshEndpoint(null)
+        ServiceWidget.refresh(this)
+        if (state == null) handleIntent(getIntent())
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null || ACTION_START_VPN != intent.getAction()) return
+        select(0)
+        if (startVpn()) home!!.onVpnStarting()
+    }
+
+    /**
+     * Starts VPN mode, or asks for the VPN permission and starts it once granted. Returns
+     * whether it started right away.
+     */
+    @Suppress("deprecation")
+    fun startVpn(): Boolean {
+        val consent = VpnService.prepare(this)
+        if (consent == null) {
+            VpnCoreService.start(this)
+            return true
+        }
+        try {
+            startActivityForResult(consent, REQUEST_VPN)
+        } catch (e: ActivityNotFoundException) {
+            toast(getString(R.string.vpn_permission_denied))
+        }
+        return false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (current >= 0) pages[current].onShow()
+        main.removeCallbacks(statusPoll)
+        main.post(statusPoll)
+    }
+
+    override fun onPause() {
+        resumed = false
+        main.removeCallbacks(statusPoll)
+        if (current >= 0) pages[current].onHide()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        content!!.cancelAnimation()
+        // Recreated for a language change, for example: open dialogs would leak the window.
+        for (dialog in ArrayList<Dialog>(dialogs)) dialog.dismiss()
+        dialogs.clear()
+        io.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putInt(STATE_TAB, current)
+    }
+
+    @Suppress("deprecation")
+    override fun onBackPressed() {
+        if (current != 0) select(0)
+        else super.onBackPressed()
+    }
+
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request == REQUEST_PROFILE && result == RESULT_OK && data != null && data.getData() != null) {
+            openDashboard(DashboardPage.Companion.PROFILE)
+            dashboard!!.profile.importProfile(checkNotNull(data.data))
+        }
+        if (request == REQUEST_VPN) {
+            if (result == RESULT_OK) {
+                VpnCoreService.start(this)
+                home!!.onVpnStarting()
+            } else {
+                toast(getString(R.string.vpn_permission_denied))
+            }
+        }
+    }
+
+    /** Rebuilds the activity for a new theme, fading out first so the switch isn't a flash.  */
+    fun restyle() {
+        // Only the content fades: recreate() keeps the window and its decor view, so an alpha
+        // left on the decor would hide the new activity.
+        val root = findViewById<View>(android.R.id.content)
+        root.animate().alpha(0f).setDuration(140).withEndAction(Runnable { this.recreate() }).start()
+    }
+
+    internal fun endpoint(): Endpoint {
+        return endpoint!!
+    }
+
+    internal fun api(): Controller {
+        return endpoint!!.controller()
+    }
+
+    /** Dismissed with the activity; forgotten once it closes by itself.  */
+    fun track(dialog: Dialog, closed: Runnable?) {
+        dialogs.add(dialog)
+        dialog.setOnDismissListener(DialogInterface.OnDismissListener { d: DialogInterface? ->
+            dialogs.remove(dialog)
+            if (closed != null) closed.run()
+        })
+    }
+
+    internal fun isActive(page: Page): Boolean {
+        return resumed && current >= 0 && pages[current].contains(page)
+    }
+
+    fun select(index: Int) {
+        content!!.select(index, current >= 0)
+    }
+
+    /** Commit lifecycle/chrome once settling ends; previews do not start polling.  */
+    private fun activatePage(index: Int) {
+        if (index == current) return
+        if (current >= 0 && resumed) pages[current].onHide()
+        if (current >= 0) pages[current].shown = false
+        current = index
+        val page = pages[index]
+        setHeaderLifted(false)
+        navTravel = 0
+        setNavHidden(false)
+        showFloatingAction(page.floatingAction())
+        refreshChrome(page)
+        for (i in navButtons.indices) navButtons[i]!!.setSelected(i == index)
+        page.shown = true
+        if (resumed) page.onShow()
+    }
+
+    /** The same fractional position renders the page and the floating navigation pill.  */
+    private fun updateNavigation(position: Float) {
+        if (navIndicator == null) return
+        navIndicator!!.setTranslationX(Ui.dp(this, 72f) * position)
+        val inactive = Ui.color(this, R.color.app_on_surface_variant)
+        val active = Ui.color(this, R.color.app_on_primary_container)
+        for (i in navIcons.indices) {
+            val weight = PagerMotion.weight(position, i)
+            val color = navColors.evaluate(weight, inactive, active) as Int
+            navIcons[i]!!.setImageTintList(ColorStateList.valueOf(color))
+            navIcons[i]!!.setScaleX(.94f + .06f * weight)
+            navIcons[i]!!.setScaleY(.94f + .06f * weight)
+        }
+        if (content!!.isMoving) setNavHidden(false)
+    }
+
+    /** Header title and toolbar actions of the page on screen; a page calls it when its part changes.  */
+    internal fun refreshChrome(page: Page) {
+        if (current < 0 || pages[current] !== page) return
+        setTitleAnimated(checkNotNull(page.title()))
+        actions!!.removeAllViews()
+        page.addActions(checkNotNull(actions))
+    }
+
+    /** LibChecker-style text switch: the old title slides up and out, the new one rises in.  */
+    private fun setTitleAnimated(title: String) {
+        if (title.contentEquals(titleView!!.getText())) return
+        if (titleView!!.getText().length == 0) {
+            titleView!!.setText(title)
+            return
+        }
+        val shift = Ui.dp(this, 10f).toFloat()
+        titleView!!.animate().cancel()
+        titleView!!.animate().alpha(0f).translationY(-shift).setDuration(110).withEndAction(Runnable {
+            titleView!!.setText(title)
+            titleView!!.setTranslationY(shift)
+            titleView!!.animate().alpha(1f).translationY(0f).setDuration(220)
+                .setInterpolator(DecelerateInterpolator(2f)).start()
+        }).start()
+    }
+
+    private var headerLifted = false
+
+    /** The header takes the surface colour and a hairline shadow once content scrolls under it.  */
+    internal fun contentScrolled(page: Page, scrolled: Boolean) {
+        if (current >= 0 && pages[current].contains(page)) setHeaderLifted(scrolled)
+    }
+
+    /**
+     * Content moved by dy pixels (positive towards the end). Reading on hides the navigation,
+     * any scroll back brings it straight back, and so does reaching the top.
+     */
+    fun navScrolled(dy: Int, atTop: Boolean) {
+        if (content!!.isMoving) return
+        if (atTop) {
+            navTravel = 0
+            setNavHidden(false)
+            return
+        }
+        // Small jitters in either direction are ignored until they add up.
+        if (dy > 0 != navTravel > 0) navTravel = 0
+        navTravel += dy
+        val threshold = Ui.dp(this, 24f)
+        if (navTravel > threshold) setNavHidden(true)
+        else if (navTravel < -threshold / 3) setNavHidden(false)
+    }
+
+    private fun setNavHidden(hidden: Boolean) {
+        if (hidden == navHidden) return
+        navHidden = hidden
+        val distance =
+            (nav!!.getHeight() + (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin).toFloat()
+        nav!!.animate().cancel()
+        nav!!.animate().translationY(if (hidden) distance else 0f).alpha(if (hidden) 0f else 1f)
+            .setDuration((if (hidden) 200 else 260).toLong())
+            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+            .start()
+        // The floating action stays, dropping into the space the navigation leaves.
+        fabSlot!!.animate().cancel()
+        fabSlot!!.animate().translationY(if (hidden) (nav!!.getHeight() + Ui.dp(this, 12f)).toFloat() else 0f)
+            .setDuration((if (hidden) 200 else 260).toLong())
+            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+            .start()
+    }
+
+    private fun setHeaderLifted(lifted: Boolean) {
+        if (lifted == headerLifted) return
+        headerLifted = lifted
+        val from = Ui.color(this, if (lifted) R.color.app_background else R.color.app_surface)
+        val to = Ui.color(this, if (lifted) R.color.app_surface else R.color.app_background)
+        val fade = ValueAnimator.ofArgb(from, to)
+        fade.setDuration(200)
+        fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? -> header!!.setBackgroundColor(a!!.getAnimatedValue() as Int) })
+        fade.start()
+        header!!.animate().translationZ((if (lifted) Ui.dp(this, 3f) else 0).toFloat()).setDuration(200).start()
+    }
+
+    fun openSettings() {
+        select(2)
+    }
+
+    fun openDashboard(tab: String) {
+        select(1)
+        dashboard!!.show(tab)
+    }
+
+    fun coreChanged() {
+        for (page in pages) page.onEndpointChanged()
+    }
+
+    fun openWebPanel() {
+        startActivity(
+            Intent(this, PanelActivity::class.java)
+                .putExtra(PanelActivity.EXTRA_URL, endpoint!!.webPanelUrl())
+        )
+    }
+
+    /** Re-reads panel.json (or the profile) and tells every page.  */
+    fun refreshEndpoint(after: Runnable?) {
+        async<Endpoint>(Work { Endpoint.resolve(this) }, Done { value: Endpoint ->
+            val changed = value.controller().describe() != api().describe() || value.secret != endpoint!!.secret
+            endpoint = value
+            if (changed) for (page in pages) page.onEndpointChanged()
+            if (after != null) after.run()
+        })
+    }
+
+    fun setSubtitle(value: String?) {
+        subtitleView!!.setCompoundDrawablesRelative(null, null, null, null)
+        subtitleView!!.setText(value)
+    }
+
+    /** The controller state as a small coloured icon before the text.  */
+    fun setControllerSubtitle(connected: Boolean, value: String?) {
+        val icon = getDrawable(
+            if (connected)
+                dev.mihomod.bridge.R.drawable.ic_check_circle
+            else
+                dev.mihomod.bridge.R.drawable.ic_error
+        )!!.mutate()
+        icon.setTint(Ui.color(this, if (connected) R.color.app_good else R.color.app_error))
+        val size = Ui.dp(this, 13f)
+        icon.setBounds(0, 0, size, size)
+        subtitleView!!.setCompoundDrawablesRelative(icon, null, null, null)
+        subtitleView!!.setCompoundDrawablePadding(Ui.dp(this, 5f))
+        subtitleView!!.setText(value)
+    }
+
+    private fun pollStatus() {
+        if (!resumed || destroyed) return
+        refreshEndpoint(Runnable {
+            val api = api()
+            async<String?>(
+                Work {
+                    api.json("/version").optString(
+                        "version",
+                        getString(R.string.home_unknown_version)
+                    )
+                },
+                Done { core: String? ->
+                    setControllerSubtitle(
+                        true,
+                        getString(R.string.home_subtitle_connected, core)
+                    )
+                },
+                Done { e: Exception -> setControllerSubtitle(false, getString(R.string.home_subtitle_disconnected)) })
+        })
+        main.postDelayed(statusPoll, 5000)
+    }
+
+    fun toast(message: String?) {
+        if (!destroyed) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Runs work on the IO pool; errors become a toast unless the activity is gone.  */
+    internal fun <T> async(work: Work<T>, done: Done<T>) {
+        async(work, done, null)
+    }
+
+    internal fun <T> async(work: Work<T>, done: Done<T>?, failed: Done<Exception>?) {
+        if (destroyed) return
+        try {
+            io.execute(Runnable {
+                try {
+                    val value = work.run()
+                    main.post(Runnable {
+                        if (!destroyed && done != null) done.accept(value)
+                    })
+                } catch (e: Exception) {
+                    main.post(Runnable {
+                        if (destroyed) return@Runnable
+                        if (failed != null) failed.accept(e)
+                        else toast(message(e))
+                    })
+                }
+            })
+        } catch (ignored: RejectedExecutionException) {
+        }
+    }
+
+    private fun buildShell(): View {
+        val root = Ui.vertical(this)
+        root.setBackgroundColor(Ui.color(this, R.color.app_background))
+
+        header = Ui.horizontal(this)
+        header!!.setBackgroundColor(Ui.color(this, R.color.app_background))
+        header!!.setPadding(Ui.dp(this, 20f), Ui.dp(this, 8f), Ui.dp(this, 8f), Ui.dp(this, 8f))
+        val titles = Ui.vertical(this)
+        titleView = Ui.text(this, "", 24f, R.color.app_on_surface)
+        titleView!!.setTypeface(Typeface.DEFAULT_BOLD)
+        subtitleView = Ui.single(Ui.text(this, "", 12f, R.color.app_on_surface_variant))
+        titles.addView(titleView)
+        titles.addView(subtitleView)
+        header!!.addView(titles, Ui.weight(1f))
+        actions = Ui.horizontal(this)
+        header!!.addView(actions, Ui.wrap())
+        root.addView(header, Ui.matchWidth())
+
+        // The navigation floats over the content, which scrolls on underneath it.
+        val body = FrameLayout(this)
+        root.addView(
+            body, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+        content = PagePager(this, pages.size, object : PagePager.Listener {
+            override fun createPage(index: Int): View? {
+                return pages[index].view()
+            }
+
+            override fun onProgress(position: Float) {
+                updateNavigation(position)
+            }
+
+            override fun onSelected(index: Int) {
+                activatePage(index)
+            }
+        })
+        body.addView(
+            content, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        nav = FrameLayout(this)
+        nav!!.setBackground(Ui.rounded(Ui.color(this, R.color.app_surface_variant), Ui.dp(this, 32f).toFloat()))
+        Ui.elevate(checkNotNull(nav), 2f)
+        val navPad = Ui.dp(this, 6f)
+        nav!!.setPadding(navPad, navPad, navPad, navPad)
+        nav!!.addOnLayoutChangeListener(OnLayoutChangeListener { v: View?, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int -> updateNavSpace() })
+        navIcons = arrayOfNulls<ImageView>(pages.size)
+        navButtons = arrayOfNulls<View>(pages.size)
+        navIndicator = View(this)
+        navIndicator!!.setBackground(
+            Ui.rounded(
+                Ui.color(this, R.color.app_primary_container),
+                Ui.dp(this, 20f).toFloat()
+            )
+        )
+        val pill = FrameLayout.LayoutParams(Ui.dp(this, 64f), Ui.dp(this, 40f))
+        pill.leftMargin = Ui.dp(this, 4f)
+        pill.topMargin = Ui.dp(this, 4f)
+        nav!!.addView(navIndicator, pill)
+        val navRow = Ui.horizontal(this)
+        for (i in pages.indices) {
+            val index = i
+            val item = Ui.vertical(this)
+            item.setGravity(Gravity.CENTER)
+            val iconBox = FrameLayout(this)
+            val icon = Ui.icon(this, pages[i].icon(), R.color.app_on_surface_variant, 24f)
+            iconBox.addView(
+                icon, FrameLayout.LayoutParams(
+                    Ui.dp(this, 24f), Ui.dp(this, 24f),
+                    Gravity.CENTER
+                )
+            )
+            // Icons only: the names stay as the description and the long-press tooltip.
+            item.addView(iconBox, LinearLayout.LayoutParams(Ui.dp(this, 64f), Ui.dp(this, 40f)))
+            item.setMinimumHeight(Ui.dp(this, 48f))
+            item.setOnClickListener(View.OnClickListener { v: View? -> select(index) })
+            Ui.press(item)
+            item.setContentDescription(pages[i].navTitle())
+            item.setTooltipText(pages[i].navTitle())
+            navIcons[i] = icon
+            navButtons[i] = item
+            navRow.addView(
+                item, LinearLayout.LayoutParams(
+                    Ui.dp(this, 72f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        nav!!.addView(
+            navRow, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        body.addView(
+            nav, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        )
+        fabSlot = FrameLayout(this)
+        fabSlot!!.setClipChildren(false)
+        fabSlot!!.setClipToPadding(false)
+        body.addView(
+            fabSlot, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END
+            )
+        )
+        fabSlot!!.addOnLayoutChangeListener(OnLayoutChangeListener { v: View?, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int -> updateNavSpace() })
+        root.setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener { view: View?, insets: WindowInsets? ->
+            this.applyInsets(
+                view!!,
+                insets!!
+            )
+        })
+        return root
+    }
+
+    @Suppress("deprecation")
+    private fun edgeToEdge() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false)
+            // Set explicitly: a forced light/dark mode may differ from what the system assumed.
+            val light = (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            val controller = getWindow().getInsetsController()
+            if (controller != null) controller.setSystemBarsAppearance(if (night) 0 else light, light)
+        } else {
+            val decor = getWindow().getDecorView()
+            decor.setSystemUiVisibility(
+                (decor.getSystemUiVisibility()
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+            )
+        }
+    }
+
+    @Suppress("deprecation")
+    private fun applyInsets(view: View, insets: WindowInsets): WindowInsets {
+        val left: Int
+        val top: Int
+        val right: Int
+        val bottom: Int
+        var ime = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bars = insets.getInsets(
+                WindowInsets.Type.systemBars()
+                        or WindowInsets.Type.displayCutout()
+            )
+            left = bars.left
+            top = bars.top
+            right = bars.right
+            bottom = bars.bottom
+            ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        } else {
+            left = insets.getSystemWindowInsetLeft()
+            top = insets.getStableInsetTop()
+            right = insets.getSystemWindowInsetRight()
+            bottom = insets.getStableInsetBottom()
+            ime = max(0, insets.getSystemWindowInsetBottom() - bottom)
+        }
+        view.setPadding(left, 0, right, 0)
+        header!!.setPadding(Ui.dp(this, 20f), top + Ui.dp(this, 8f), Ui.dp(this, 8f), Ui.dp(this, 8f))
+        // The keyboard covers the navigation bar, so it replaces that padding instead of adding.
+        val typing = ime > bottom
+        nav!!.setVisibility(if (typing) View.GONE else View.VISIBLE)
+        (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin = bottom + Ui.dp(this, 12f)
+        nav!!.requestLayout()
+        content!!.setPadding(0, 0, 0, if (typing) ime else 0)
+        updateNavSpace()
+        return insets
+    }
+
+    /**
+     * Gives a scrolling view room at the bottom so its last item can scroll clear of the
+     * floating navigation. Its own bottom padding is kept and added to.
+     */
+    fun floatAbove(scroller: ViewGroup) {
+        scroller.setTag(R.id.ui_nav_base, scroller.getPaddingBottom())
+        scroller.setClipToPadding(false)
+        underNav.add(scroller)
+        padUnderNav(scroller)
+        if (scroller is AbsListView) watchList(scroller)
+    }
+
+    /** Lists report positions, not offsets, so the movement is measured on the first visible row.  */
+    private fun watchList(list: AbsListView) {
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            private var lastPosition = -1
+            private var lastTop = 0
+
+            override fun onScrollStateChanged(view: AbsListView?, state: Int) {}
+
+            override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) {
+                val child = view.getChildAt(0)
+                if (child == null) return
+                val top = child.getTop()
+                val atTop = first == 0 && top >= view.getPaddingTop()
+                if (lastPosition >= 0) {
+                    val dy = if (first == lastPosition)
+                        lastTop - top
+                    else
+                        if (first > lastPosition) Ui.dp(this@MainActivity, 48f) else -Ui.dp(this@MainActivity, 48f)
+                    if (dy != 0 || atTop) navScrolled(dy, atTop)
+                }
+                lastPosition = first
+                lastTop = top
+            }
+        })
+    }
+
+    private fun showFloatingAction(action: View?) {
+        if (fabSlot!!.getChildCount() > 0 && fabSlot!!.getChildAt(0) === action) return
+        fabSlot!!.removeAllViews()
+        if (action == null) {
+            updateNavSpace()
+            return
+        }
+        if (action.getParent() != null) (action.getParent() as ViewGroup).removeView(action)
+        fabSlot!!.addView(action)
+        action.setScaleX(0.5f)
+        action.setScaleY(0.5f)
+        action.setAlpha(0f)
+        action.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(320)
+            .setInterpolator(OvershootInterpolator(1.8f)).start()
+    }
+
+    /** The floating action sits above the navigation, at its end.  */
+    private fun placeFloatingAction() {
+        val params = fabSlot!!.getLayoutParams() as FrameLayout.LayoutParams
+        val navBottom = (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin
+        val bottom = if (nav!!.getVisibility() == View.VISIBLE)
+            navBottom + nav!!.getHeight() + Ui.dp(this, 12f)
+        else
+            navBottom
+        if (params.bottomMargin == bottom && params.rightMargin == Ui.dp(this, 16f)) return
+        params.bottomMargin = bottom
+        params.rightMargin = Ui.dp(this, 16f)
+        fabSlot!!.setLayoutParams(params)
+    }
+
+    private fun updateNavSpace() {
+        placeFloatingAction()
+        var space = 0
+        if (nav!!.getVisibility() == View.VISIBLE && nav!!.getHeight() > 0) {
+            space = (nav!!.getHeight() + (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin
+                    + Ui.dp(this, 8f))
+        }
+        if (fabSlot!!.getChildCount() > 0 && fabSlot!!.getHeight() > 0) {
+            space = max(
+                space, (fabSlot!!.getHeight()
+                        + (fabSlot!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin + Ui.dp(this, 8f))
+            )
+        }
+        if (space == navSpace) return
+        navSpace = space
+        for (view in underNav) padUnderNav(view)
+    }
+
+    private fun padUnderNav(view: View) {
+        val base = view.getTag(R.id.ui_nav_base)
+        view.setPadding(
+            view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(),
+            (if (base is Int) base else 0) + navSpace
+        )
+    }
+
+    companion object {
+        /** Opens the app and starts VPN mode, asking for the VPN permission first if needed.  */
+        const val ACTION_START_VPN: String = "com.calimoe.calibox.action.START_VPN"
+        const val REQUEST_PROFILE: Int = 41
+        const val REQUEST_VPN: Int = 42
+        private const val STATE_TAB = "tab"
+
+        /** For the launcher shortcut, which opens the panel without going through this activity.  */
+        fun webPanelUrl(context: Context): String {
+            return Endpoint.resolve(context).webPanelUrl()
+        }
+
+        fun message(e: Exception): String {
+            val text = e.message
+            return if (text.isNullOrEmpty()) e.javaClass.simpleName else text
+        }
+    }
+}
