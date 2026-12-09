@@ -9,7 +9,7 @@ if [[ "$variant" != debug && "$variant" != release ]]; then
     exit 1
 fi
 # Incremental APK packaging can preserve large gaps from an older, larger DEX.
-# Build the distributable from a clean layout to keep this Java-only APK small.
+# Build the distributable from a clean layout to keep the APK small.
 "$android_root/gradlew" -p "$android_root" :app:clean ":app:assemble${variant^}" --no-daemon
 
 apk="$android_root/app/build/outputs/apk/$variant/app-$variant.apk"

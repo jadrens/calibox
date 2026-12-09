@@ -1,0 +1,165 @@
+package dev.mihomod.bridge.app
+
+import android.animation.ValueAnimator
+import android.animation.ValueAnimator.AnimatorUpdateListener
+import android.content.Context
+import android.graphics.*
+import android.view.View
+import android.view.animation.LinearInterpolator
+import dev.mihomod.bridge.R
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Last minute of download/upload rates as two smooth lines over gradient fills. New samples
+ * glide in from the right and the scale eases to its new step instead of jumping.
+ */
+internal class TrafficChart(context: Context) : View(context) {
+    private val down = LongArray(POINTS)
+    private val up = LongArray(POINTS)
+    private var count = 0
+    private val downLine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val upLine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val downFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val upFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val downColor: Int
+    private val upColor: Int
+    private var glide: ValueAnimator? = null
+    private var progress = 1f
+    private var shownScale = 1024f
+    private var gradientHeight = 0
+
+    init {
+        val stroke = Ui.dp(context, 2f).toFloat()
+        downColor = Ui.color(context, R.color.app_download)
+        upColor = Ui.color(context, R.color.app_upload)
+        setup(downLine, downFill, downColor, Ui.dp(context, 2.5f).toFloat())
+        setup(upLine, upFill, upColor, stroke)
+        grid.setColor(Ui.color(context, R.color.app_outline))
+        grid.setStrokeWidth(Ui.dp(context, 1f).toFloat())
+        grid.setPathEffect(DashPathEffect(floatArrayOf(Ui.dp(context, 3f).toFloat(), Ui.dp(context, 4f).toFloat()), 0f))
+        label.setColor(Ui.color(context, R.color.app_on_surface_variant))
+        label.setTextSize(Ui.dp(context, 10f).toFloat())
+    }
+
+    fun add(downRate: Long, upRate: Long) {
+        if (count < POINTS) {
+            down[count] = downRate
+            up[count] = upRate
+            count++
+        } else {
+            System.arraycopy(down, 1, down, 0, POINTS - 1)
+            System.arraycopy(up, 1, up, 0, POINTS - 1)
+            down[POINTS - 1] = downRate
+            up[POINTS - 1] = upRate
+        }
+        if (glide != null) glide!!.cancel()
+        glide = ValueAnimator.ofFloat(0f, 1f)
+        glide!!.setDuration(900)
+        glide!!.setInterpolator(LinearInterpolator())
+        glide!!.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
+            progress = a!!.getAnimatedValue() as Float
+            invalidate()
+        })
+        glide!!.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        if (glide != null) glide!!.cancel()
+        progress = 1f
+        super.onDetachedFromWindow()
+    }
+
+    private fun shade(fill: Paint, color: Int, top: Float, bottom: Float) {
+        fill.setShader(
+            LinearGradient(
+                0f, top, 0f, bottom,
+                (color and 0x00FFFFFF) or 0x55000000, color and 0x00FFFFFF,
+                Shader.TileMode.CLAMP
+            )
+        )
+    }
+
+    fun clear() {
+        count = 0
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val width = getWidth().toFloat()
+        val height = getHeight().toFloat()
+        val top = Ui.dp(getContext(), 14f).toFloat()
+        var max: Long = 1024
+        for (i in 0..<count) max = max(max, max(down[i], up[i]))
+        // Round the scale up to a readable step so the axis label does not jitter every second.
+        var scale: Long = 1024
+        while (scale < max) scale *= 2
+        // Ease toward the target scale so lines rescale smoothly as the peak changes.
+        shownScale += (scale - shownScale) * 0.25f
+        if (abs(shownScale - scale) > scale * 0.01f) postInvalidateOnAnimation()
+        else shownScale = scale.toFloat()
+        if (gradientHeight != height.toInt()) {
+            gradientHeight = height.toInt()
+            shade(downFill, downColor, top, height)
+            shade(upFill, upColor, top, height)
+        }
+        canvas.drawLine(0f, top, width, top, grid)
+        canvas.drawLine(0f, (top + height) / 2, width, (top + height) / 2, grid)
+        canvas.drawLine(0f, height - 1, width, height - 1, grid)
+        canvas.drawText(Ui.rate(scale), 0f, top - Ui.dp(getContext(), 4f), label)
+        if (count < 2) return
+        canvas.save()
+        canvas.clipRect(0f, 0f, width, height)
+        draw(canvas, up, shownScale, width, height, top, upLine, upFill)
+        draw(canvas, down, shownScale, width, height, top, downLine, downFill)
+        canvas.restore()
+    }
+
+    private fun draw(
+        canvas: Canvas, values: LongArray, scale: Float, width: Float, height: Float,
+        top: Float, line: Paint, fill: Paint
+    ) {
+        val step: Float = width / (POINTS - 2)
+        // The newest point sits one step past the edge and slides in as the glide runs.
+        val offset: Float = (POINTS - count) * step + (1f - progress) * step
+        val span = height - top - line.getStrokeWidth()
+        path.reset()
+        var px = 0f
+        var py = 0f
+        for (i in 0..<count) {
+            val x = offset + (i - 1) * step
+            val y = height - line.getStrokeWidth() / 2 - span * min(1f, values[i] / scale)
+            if (i == 0) {
+                path.moveTo(x, y)
+            } else {
+                // Monotone-ish smoothing: control points halfway along x keep peaks honest.
+                val mid = (px + x) / 2
+                path.cubicTo(mid, py, mid, y, x, y)
+            }
+            px = x
+            py = y
+        }
+        canvas.drawPath(path, line)
+        path.lineTo(px, height)
+        path.lineTo(offset - step, height)
+        path.close()
+        canvas.drawPath(path, fill)
+    }
+
+    companion object {
+        private const val POINTS = 60
+        private fun setup(line: Paint, fill: Paint, color: Int, stroke: Float) {
+            line.setColor(color)
+            line.setStyle(Paint.Style.STROKE)
+            line.setStrokeWidth(stroke)
+            line.setStrokeJoin(Paint.Join.ROUND)
+            line.setStrokeCap(Paint.Cap.ROUND)
+            fill.setColor((color and 0x00FFFFFF) or 0x26000000)
+            fill.setStyle(Paint.Style.FILL)
+        }
+    }
+}

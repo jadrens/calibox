@@ -51,11 +51,11 @@ bash tests/run.sh
 ./android/gradlew -p android :app:lintDebug --no-daemon
 ```
 
-Run the Gradle lint command after generating the APK payload with `./build.sh`. For daemon configuration, profile storage and migration, and custom core builds, see the [technical reference](docs/technical-reference.md).
+For the host tests, put the Kotlin 2.2.10 compiler (`kotlinc`) on your `PATH`. Run the Gradle lint command after generating the APK payload with `./build.sh`. For daemon configuration, profile storage and migration, and custom core builds, see the [technical reference](docs/technical-reference.md).
 
 ## Technology and credits
 
-- [`android/`](android/): native Java UI and Android `VpnService`.
+- [`android/`](android/): native Kotlin UI and Android `VpnService`.
 - [`daemon/`](daemon/): C++ service supervisor and VPN launcher, built with CMake and the Android NDK.
 - [`tools/core/`](tools/core/): Go bridge for the bundled [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) core.
 - [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker) inspired parts of the interface. The cat-in-a-box artwork above comes from calibox's [Android launcher icon](android/app/src/main/res/drawable/ic_launcher_foreground.xml).

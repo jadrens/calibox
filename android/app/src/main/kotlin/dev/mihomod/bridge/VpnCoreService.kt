@@ -1,0 +1,658 @@
+package dev.mihomod.bridge
+
+import android.app.Notification
+import android.app.Notification.BigTextStyle
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager.NameNotFoundException
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.net.VpnService
+import android.os.*
+import java.lang.Process
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import dev.mihomod.bridge.app.MainActivity
+import dev.mihomod.bridge.app.ServiceWidget
+import java.io.FileDescriptor
+import java.io.IOException
+import java.util.*
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.function.BooleanSupplier
+import kotlin.concurrent.Volatile
+
+/**
+ * VPN mode: runs the bundled kernel as a child process with a TUN from VpnService, standing in
+ * for mihomod on devices without root. BridgeService shares its notification id and receives
+ * refreshed controller metadata on each kernel launch.
+ *
+ * The app stays inside the VPN so system-stack TCP replies reach the TUN. The core passes
+ * only outbound sockets to SocketProtector before connecting them to the real network.
+ */
+class VpnCoreService : VpnService() {
+    private val lock = Any()
+    private val main = Handler(Looper.getMainLooper())
+    private var aliveSocket: LocalSocket? = null
+    private var tun: ParcelFileDescriptor? = null
+    private var kernel: Process? = null
+    private var kernelPid = 0
+    private var supervisor: Thread? = null
+    private var protector: SocketProtector? = null
+    private var restartRequested = false
+    private var startAfterStop = false
+
+    @Volatile
+    private var stopping = false
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(Lang.wrap(base))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Always-on VPN starts the service with the VpnService action and no ACTION_START.
+        val action = if (intent == null) null else intent.getAction()
+        if (ACTION_RESTART == action) {
+            synchronized(lock) {
+                if (supervisor == null) {
+                    stopSelf(startId)
+                } else if (!stopping && !restartRequested) {
+                    // Also while starting or between kernels: the supervisor picks it up.
+                    restartRequested = true
+                    VpnCore.clearReady(this)
+                    if (kernel != null) Companion.terminate(kernel!!, kernelPid)
+                }
+            }
+            return START_NOT_STICKY
+        }
+        if (ACTION_STOP == action) {
+            requestStop()
+            return START_NOT_STICKY
+        }
+        synchronized(lock) {
+            if (supervisor != null) {
+                if (stopping) startAfterStop = true
+                return START_NOT_STICKY
+            }
+        }
+        begin()
+        return START_NOT_STICKY
+    }
+
+    private fun begin() {
+        synchronized(lock) {
+            startForeground(BridgeService.NOTIFICATION_ID, startingNotification())
+            getSystemService<NotificationManager?>(NotificationManager::class.java)!!
+                .cancel(BridgeService.NOTIFICATION_ID + 1)
+            stopping = false
+            instance = this
+            supervisor = Thread(Runnable { this.supervise() }, "mihomo-vpn-core")
+            startBridge()
+            supervisor!!.start()
+        }
+    }
+
+    override fun onRevoke() {
+        // Another VPN took over or the user disconnected this one in the system settings.
+        main.post(Runnable { this.requestStop() })
+    }
+
+    override fun onDestroy() {
+        shutdown(false)
+        super.onDestroy()
+    }
+
+    /**
+     * The status notification. Started here, while the start is still user initiated, because
+     * Android 12+ refuses foreground services started later from the background. Its panel.json
+     * is refreshed by launch() before the core starts answering requests.
+     */
+    private fun startBridge() {
+        try {
+            startForegroundService(Intent(this, BridgeService::class.java))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "status notification unavailable", e)
+        }
+    }
+
+    private fun startingNotification(): Notification? {
+        BridgeService.createChannel(this)
+        val open = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, BridgeService.CHANNEL)
+            .setSmallIcon(R.drawable.ic_mihomo_status)
+            .setContentTitle(getString(R.string.app_name) + " · " + getString(R.string.vpn_notif_starting))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+    }
+
+    /**
+     * Owns the kernel for the life of the service. The kernel is started from this thread on
+     * purpose: the launcher's parent-death signal fires when the thread that forked it ends,
+     * so the kernel can never outlive the service that holds its TUN.
+     */
+    private fun supervise() {
+        val crashes: MutableList<Long?> = ArrayList<Long?>()
+        var error: String? = null
+        try {
+            synchronized(lock) {
+                if (!activeWorker()) return
+                VpnCore.clearReady(this)
+                VpnCore.setLastError(this, null)
+            }
+            bindAliveSocket()
+            ServiceWidget.refresh(this)
+            if (!activeWorker()) return
+            prepare()
+            while (activeWorker()) {
+                // Settings changed: per-app routing lives in the VPN itself, not the kernel.
+                if (takeRestart()) {
+                    crashes.clear()
+                    establishTun()
+                }
+                if (!activeWorker()) break
+                val started = SystemClock.elapsedRealtime()
+                val process: Process
+                val answered: Boolean
+                try {
+                    val controller = VpnCore.writeLaunchConfig(this)
+                    process = launch(controller)
+                    answered = waitForApi(process, controller)
+                } catch (e: IOException) {
+                    // A restart that killed the kernel mid-launch is not a failure.
+                    if (restartPending()) continue
+                    throw e
+                }
+                synchronized(lock) {
+                    if (answered && activeWorker() && !restartRequested && process.isAlive()) VpnCore.markReady(this)
+                }
+                val code = process.waitFor()
+                if (!activeWorker()) break
+                if (restartPending()) continue
+                synchronized(lock) {
+                    VpnCore.clearReady(this)
+                    kernel = null
+                    kernelPid = 0
+                }
+                Log.w(TAG, "kernel exited with " + code)
+                val now = SystemClock.elapsedRealtime()
+                crashes.add(now)
+                crashes.removeIf { time: Long? -> now - time!! > CRASH_WINDOW_MS }
+                // A kernel that never answered will not do better on the next try.
+                if (crashes.size >= CRASH_LIMIT || now - started < 2000 && !answered) throw IOException(
+                    getString(
+                        R.string.vpn_kernel_exited,
+                        VpnCore.tail(readLog(), 4)
+                    )
+                )
+                // Same TUN, new kernel: apps keep their VPN while the kernel comes back.
+                Thread.sleep(1000)
+            }
+        } catch (ignored: InterruptedException) {
+        } catch (e: Exception) {
+            if (activeWorker()) {
+                Log.e(TAG, "VPN mode failed", e)
+                error = if (e.message == null) e.toString() else e.message
+            }
+        } finally {
+            val remaining: Process?
+            val pid: Int
+            synchronized(lock) {
+                remaining = if (supervisor === Thread.currentThread()) kernel else null
+                pid = kernelPid
+            }
+            if (remaining != null && remaining.isAlive()) {
+                if (!stopping) terminate(remaining, pid)
+                try {
+                    remaining.waitFor()
+                } catch (e: InterruptedException) {
+                    forceKill(remaining, pid)
+                }
+            }
+            val finished = Thread.currentThread()
+            val failure = error
+            main.post(Runnable { finish(finished, failure) })
+        }
+    }
+
+    private fun finish(worker: Thread?, failure: String?) {
+        if (supervisor !== worker) return
+        if (!stopping && failure != null) fail(failure)
+        val startAgain = startAfterStop
+        shutdown(startAgain)
+        if (startAgain) begin()
+    }
+
+    private fun requestStop() {
+        synchronized(lock) {
+            startAfterStop = false
+            if (stopping) return
+            if (supervisor != null) {
+                stopping = true
+                VpnCore.clearReady(this)
+                if (kernel != null) Companion.terminate(kernel!!, kernelPid)
+                else supervisor!!.interrupt()
+                return
+            }
+        }
+        shutdown(false)
+    }
+
+    private fun restartPending(): Boolean {
+        synchronized(lock) { return restartRequested }
+    }
+
+    /** Clears a requested restart, after the kernel it stopped has exited.  */
+    @Throws(InterruptedException::class)
+    private fun takeRestart(): Boolean {
+        val old: Process?
+        synchronized(lock) {
+            if (!restartRequested) return false
+            restartRequested = false
+            old = kernel
+        }
+        // terminate() force-kills it within 3 seconds; the next one needs its ports.
+        if (old != null) old.waitFor()
+        synchronized(lock) {
+            if (kernel === old) {
+                kernel = null
+                kernelPid = 0
+            }
+        }
+        return true
+    }
+
+    private fun activeWorker(): Boolean {
+        synchronized(lock) { return !stopping && supervisor === Thread.currentThread() }
+    }
+
+    @Throws(IOException::class)
+    private fun prepare() {
+        if (!VpnCore.kernel(this).isFile() || !VpnCore.launcher(this)
+                .isFile()
+        ) throw IOException(getString(R.string.vpn_no_kernel))
+        if (!VpnCore.profile(this).isFile()) throw IOException(getString(R.string.vpn_no_profile))
+        if (!VpnCore.hasBridge(this)) throw IOException(getString(R.string.vpn_bridge_required))
+        VpnCore.installGeoData(this)
+        synchronized(lock) {
+            if (!activeWorker()) return
+            protector = SocketProtector(this)
+        }
+        establishTun()
+    }
+
+    /** Builds the VPN, replacing (and closing) any earlier TUN of this service.  */
+    @Throws(IOException::class)
+    private fun establishTun() {
+        val builder: Builder = Builder()
+            .setSession(getString(R.string.app_name))
+            .setMtu(VpnCore.MTU)
+            .addAddress(VpnCore.TUN_ADDRESS4, 30)
+            .addRoute("0.0.0.0", 0)
+            .addAddress(VpnCore.TUN_ADDRESS6, 126)
+            .addRoute("::", 0)
+            .addDnsServer(VpnCore.TUN_DNS)
+            .setConfigureIntent(
+                PendingIntent.getActivity(
+                    this, 4,
+                    Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        applyAppFilter(builder)
+        // A revoke or stop meanwhile: do not take the VPN back from whoever has it now.
+        val previous: ParcelFileDescriptor?
+        synchronized(lock) {
+            if (!activeWorker()) return
+            val established = builder.establish()
+                ?: throw IOException(getString(R.string.vpn_permission_denied))
+            previous = tun
+            tun = established
+        }
+        closeQuietly(previous)
+    }
+
+    /**
+     * Per-app routing through VpnService, since without root the kernel cannot map packages
+     * to uids. This app always stays inside: system/mixed TCP replies must come back to the TUN.
+     * Uninstalled packages are skipped; Android rejects them.
+     */
+    private fun applyAppFilter(builder: Builder) {
+        val options = VpnCore.options(this)
+        val mode = VpnCore.appMode(options)
+        if (mode == VpnCore.APPS_ALL) return
+        val self = getPackageName()
+        val allow = mode == VpnCore.APPS_ALLOW
+        var added = false
+        for (name in VpnCore.apps(options)) {
+            if (name == self) continue
+            try {
+                if (allow) builder.addAllowedApplication(checkNotNull(name))
+                else builder.addDisallowedApplication(checkNotNull(name))
+                added = true
+            } catch (e: NameNotFoundException) {
+                Log.i(TAG, "per-app routing skips missing package " + name)
+            }
+        }
+        if (allow && added) {
+            try {
+                builder.addAllowedApplication(self!!)
+            } catch (e: NameNotFoundException) {
+                throw IllegalStateException("VPN package disappeared", e)
+            }
+        } else if (allow) {
+            Log.w(TAG, "per-app allow list has no installed apps; routing every app")
+        }
+    }
+
+    /** A UI status probe holds the name for an instant at most, so a few retries get it.  */
+    @Throws(IOException::class, InterruptedException::class)
+    private fun bindAliveSocket() {
+        for (attempt in 0..19) {
+            val socket = LocalSocket(LocalSocket.SOCKET_DGRAM)
+            try {
+                socket.bind(
+                    LocalSocketAddress(
+                        VpnCore.ALIVE_SOCKET,
+                        LocalSocketAddress.Namespace.ABSTRACT
+                    )
+                )
+                synchronized(lock) {
+                    if (activeWorker()) {
+                        aliveSocket = socket
+                        return
+                    }
+                }
+            } catch (ignored: IOException) {
+            }
+            socket.close()
+            if (!activeWorker()) return
+            Thread.sleep(50)
+        }
+        throw IOException("VPN service status socket busy")
+    }
+
+    /** Starts the launcher, which execs the kernel once it has the TUN on fd 3.  */
+    @Throws(IOException::class, InterruptedException::class)
+    private fun launch(controller: VpnCore.ControllerInfo): Process {
+        if (!activeWorker()) throw InterruptedException()
+        VpnCore.writePanel(this, controller)
+        // The bridge is already a foreground service; update it after every core restart.
+        main.post(Runnable {
+            if (!stopping && BridgeService.isServiceRunning) startBridge()
+        })
+        val socket = "com.calimoe.calibox.vpn-exec." + UUID.randomUUID()
+        val command: MutableList<String?> = ArrayList<String?>()
+        command.add(VpnCore.launcher(this).getAbsolutePath())
+        command.add(socket)
+        command.add(VpnCore.kernel(this).getAbsolutePath())
+        command.add("-d")
+        command.add(VpnCore.workDir(this).getAbsolutePath())
+        command.add("-f")
+        command.add(VpnCore.launchConfig(this).getAbsolutePath())
+        if (controller.address == null) {
+            command.add("-ext-ctl")
+            command.add(VpnCore.DEFAULT_CONTROLLER)
+        }
+        val log = VpnCore.log(this)
+        val builder = ProcessBuilder(command).directory(VpnCore.workDir(this))
+            .redirectErrorStream(true).redirectOutput(log)
+        synchronized(lock) {
+            if (!activeWorker() || protector == null) throw InterruptedException()
+            builder.environment().put("MIHOMOD_PROTECT_SOCKET", protector!!.name)
+        }
+        val process = builder.start()
+        synchronized(lock) {
+            if (!activeWorker()) {
+                process.destroyForcibly()
+                process.waitFor()
+                throw InterruptedException()
+            }
+            kernel = process
+            // Requested while the runtime was being prepared: it may predate the change.
+            if (restartRequested) terminate(process, 0)
+        }
+        handOverTun(process, socket)
+        return process
+    }
+
+    @Throws(IOException::class, InterruptedException::class)
+    private fun handOverTun(process: Process, name: String) {
+        val descriptor: ParcelFileDescriptor
+        synchronized(lock) {
+            if (tun == null) throw IOException(getString(R.string.vpn_permission_denied))
+            descriptor = ParcelFileDescriptor.dup(tun!!.getFileDescriptor())
+        }
+        descriptor.use { copy ->
+            val deadline = SystemClock.elapsedRealtime() + 5000
+            while (true) {
+                try {
+                    LocalSocket().use { socket ->
+                        socket.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
+                        val peer = socket.getPeerCredentials()
+                        if (peer.getUid() != android.os.Process.myUid() || peer.getPid() <= 0) throw IOException("Invalid VPN launcher peer")
+                        synchronized(lock) {
+                            if (!activeWorker()) throw InterruptedException()
+                            // The launcher execs the kernel without changing PID.
+                            kernelPid = peer.getPid()
+                        }
+                        socket.setFileDescriptorsForSend(arrayOf<FileDescriptor?>(copy.getFileDescriptor()))
+                        socket.getOutputStream().write(1)
+                        return
+                    }
+                } catch (e: IOException) {
+                    // The launcher has not bound its socket yet.
+                    if (!process.isAlive() || SystemClock.elapsedRealtime() > deadline || !activeWorker()) throw IOException(
+                        getString(
+                            R.string.vpn_kernel_exited,
+                            VpnCore.tail(readLog(), 4)
+                        ), e
+                    )
+                    Thread.sleep(50)
+                }
+            }
+        }
+    }
+
+    /** The controller may open before the core starts its TUN listener.  */
+    @Throws(IOException::class, InterruptedException::class)
+    private fun waitForApi(process: java.lang.Process, controller: VpnCore.ControllerInfo): Boolean {
+        try {
+            return CoreReadiness.await(
+                process, BooleanSupplier {
+                    val response = MihomoApi.request(
+                        controller.port,
+                        controller.secret, "/configs", "GET", ""
+                    )
+                    if (response.code != 200 || response.json == null) return@BooleanSupplier false
+                    val activeTun = response.json.optJSONObject("tun")
+                    activeTun != null && activeTun.optBoolean("enable")
+                            && activeTun.optInt("file-descriptor") == VpnCore.TUN_FD
+                },
+                BooleanSupplier { activeWorker() && !restartPending() }, CORE_READY_TIMEOUT_MS
+            )
+        } catch (e: TimeoutException) {
+            val details = VpnCore.tail(readLog(), 4)
+            val message: String? = getString(R.string.vpn_api_timeout)
+            throw IOException(if (details.isEmpty()) message else message + "\n" + details, e)
+        }
+    }
+
+    private fun readLog(): String {
+        try {
+            return VpnCore.read(VpnCore.log(this), 4 * 1024 * 1024)
+        } catch (e: IOException) {
+            return ""
+        }
+    }
+
+    private fun fail(message: String) {
+        VpnCore.setLastError(this, message)
+        BridgeService.createChannel(this)
+        val open = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        getSystemService<NotificationManager?>(NotificationManager::class.java)!!.notify(
+            BridgeService.NOTIFICATION_ID + 1,
+            Notification.Builder(this, BridgeService.CHANNEL)
+                .setSmallIcon(R.drawable.ic_mihomo_status)
+                .setContentTitle(getString(R.string.vpn_failed))
+                .setContentText(message)
+                .setStyle(BigTextStyle().bigText(message))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    /** Finishes on the main thread, after the child exits or Android destroys the service.  */
+    private fun shutdown(keepService: Boolean) {
+        val process: java.lang.Process?
+        val pid: Int
+        val descriptor: ParcelFileDescriptor?
+        val alive: LocalSocket?
+        val worker: Thread?
+        val protection: SocketProtector?
+        synchronized(lock) {
+            if (stopping && supervisor == null && tun == null && kernel == null) return
+            stopping = true
+            VpnCore.clearReady(this)
+            process = kernel
+            pid = kernelPid
+            descriptor = tun
+            alive = aliveSocket
+            worker = supervisor
+            protection = protector
+            kernel = null
+            kernelPid = 0
+            tun = null
+            aliveSocket = null
+            supervisor = null
+            protector = null
+            restartRequested = false
+            startAfterStop = false
+            if (instance == this) instance = null
+        }
+        if (!keepService && worker != null) {
+            stopService(Intent(this, BridgeService::class.java))
+            TunTileService.publishUnavailable()
+        }
+        if (protection != null) {
+            try {
+                protection.close()
+            } catch (ignored: IOException) {
+            }
+        }
+        if (process != null) {
+            // SIGTERM lets the kernel save its cache; the supervisor sees it exit and returns.
+            // Not waited for here, since this may be the main thread.
+            terminate(process, pid)
+        } else if (worker != null && worker !== Thread.currentThread()) {
+            // Still setting up or between restarts: nothing to wait for.
+            worker.interrupt()
+        }
+        closeQuietly(descriptor)
+        if (alive != null) {
+            try {
+                alive.close()
+            } catch (ignored: IOException) {
+            }
+        }
+        ServiceWidget.refresh(this)
+        if (!keepService) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    companion object {
+        private const val TAG = "MihomoVpn"
+        const val ACTION_START: String = "com.calimoe.calibox.VPN_START"
+        const val ACTION_STOP: String = "com.calimoe.calibox.VPN_STOP"
+        private const val ACTION_RESTART = "com.calimoe.calibox.VPN_RESTART"
+
+        /** Kernel crashes allowed within [.CRASH_WINDOW_MS] before VPN mode gives up.  */
+        private const val CRASH_LIMIT = 5
+        private const val CRASH_WINDOW_MS: Long = 60000
+
+        // GEO rules load before the controller opens. Full profiles can take over 20 seconds
+        // on older phones, and a missing database may need a download (90 seconds in mihomo).
+        private const val CORE_READY_TIMEOUT_MS: Long = 120000
+
+        @Volatile
+        private var instance: VpnCoreService? = null
+
+        fun start(context: Context) {
+            context.startForegroundService(
+                Intent(context, VpnCoreService::class.java).setAction(ACTION_START)
+            )
+        }
+
+        fun stop(context: Context) {
+            val service: VpnCoreService? = instance
+            if (service != null) {
+                service.main.post(Runnable { service.requestStop() })
+                return
+            }
+            context.startService(Intent(context, VpnCoreService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun restart(context: Context) {
+            context.startService(Intent(context, VpnCoreService::class.java).setAction(ACTION_RESTART))
+        }
+
+        val isActive: Boolean
+            /** In the :bridge process, whether VPN mode currently owns the core.  */
+            get() {
+                val service: VpnCoreService? = instance
+                return service != null && !service.stopping
+            }
+
+        private fun closeQuietly(descriptor: ParcelFileDescriptor?) {
+            if (descriptor == null) return
+            try {
+                descriptor.close()
+            } catch (ignored: IOException) {
+            }
+        }
+
+        private fun terminate(process: java.lang.Process, pid: Int) {
+            if (!process.isAlive()) return
+            process.destroy()
+            Thread(Runnable {
+                try {
+                    if (process.waitFor(3, TimeUnit.SECONDS)) return@Runnable
+                } catch (ignored: InterruptedException) {
+                }
+                forceKill(process, pid)
+            }, "mihomo-vpn-kill").start()
+        }
+
+        private fun forceKill(process: java.lang.Process, pid: Int) {
+            if (!process.isAlive()) return
+            if (pid == 0) {
+                process.destroyForcibly()
+                return
+            }
+            // Android's UNIXProcess can implement destroyForcibly() as another SIGTERM.
+            try {
+                Os.kill(pid, OsConstants.SIGKILL)
+            } catch (e: ErrnoException) {
+                if (e.errno != OsConstants.ESRCH) Log.w(TAG, "Unable to kill VPN core", e)
+            }
+        }
+    }
+}
