@@ -7,6 +7,7 @@
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub 发布页"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android 构建"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 及以上，arm64-v8a"></a>
+  <a href="#许可证"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox：MIT"></a>
   <a href="#许可证"><img src="https://img.shields.io/badge/Mihomo%20core-GPL--3.0-blue" alt="Mihomo 内核：GPL-3.0"></a>
 </p>
 <p align="center"><a href="../../README.md">English</a> · <a href="technical-reference.md">技术参考</a></p>
@@ -61,4 +62,5 @@ bash tests/run.sh
 
 ## 许可证
 
-内置 [Mihomo 内核采用 GPL-3.0 许可证](../../android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt)。其余第三方组件的授权与署名见[第三方声明与许可证](../../android/app/src/main/assets/licenses/)。本仓库目前未单独声明适用于整个项目的许可证。
+- 内置 [Mihomo 内核采用 GPL-3.0 许可证](../../android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt)。
+- 本仓库其余 calibox 自有代码均采用 [MIT 许可证](../../LICENSE)。第三方组件保留各自的许可证，详见[第三方声明与许可证](../../android/app/src/main/assets/licenses/)。
