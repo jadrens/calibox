@@ -28,6 +28,8 @@ jobs:
           go-version: '1.27.3'
           cache: false
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install pinned Android toolchain
         run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
       - name: Host regression tests
