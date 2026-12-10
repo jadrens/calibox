@@ -455,10 +455,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 )
                 bindController(api, endpoint)
                 coreError!!.setVisibility(View.GONE)
-                activity.setControllerSubtitle(
-                    true,
-                    activity.getString(R.string.home_subtitle_connected, core)
-                )
+                activity.showCore(version, config)
                 Ui.setEnabled(checkNotNull(tunSwitch), true)
                 Ui.setEnabled(checkNotNull(modes), true)
             }, Done { e: Exception ->
@@ -554,6 +551,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         if (busy) return
         busy = true
         statusText!!.setText(R.string.status_starting)
+        statusDetail!!.setText("")
         canStart = false
         bindFab()
         waitForState(reached(true, 0), false, 0)
@@ -584,16 +582,18 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             setupButton!!.setText(R.string.home_go_install)
             setupButton!!.setVisibility(View.VISIBLE)
         } else if (status.daemonRunning) {
-            color = if (status.mihomoRunning) R.color.app_good else R.color.app_warn
+            color = if (!status.mihomoRunning) R.color.app_warn
+            else if (tunOn) R.color.app_good else R.color.app_on_surface_variant
             statusText!!.setText(
-                if (status.mihomoRunning)
-                    R.string.status_running
-                else
+                if (!status.mihomoRunning)
                     R.string.status_kernel_down
+                else if (tunOn)
+                    R.string.status_tun_on
+                else
+                    R.string.status_tun_off
             )
-            // The version is in the subtitle and the core card, so it isn't repeated here.
             detail = if (status.mihomoRunning)
-                "mihomo PID " + status.mihomoPid
+                activity.getString(R.string.status_core_pid, status.mihomoPid)
             else
                 activity.getString(R.string.status_waiting_kernel)
         } else {
@@ -632,14 +632,15 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             statusText!!.setText(R.string.status_not_installed)
             detail = activity.getString(R.string.vpn_no_kernel)
         } else if (status.daemonRunning) {
-            color = if (status.mihomoRunning) R.color.app_good else R.color.app_warn
+            color = if (!status.mihomoRunning) R.color.app_warn
+            else if (status.vpnTun) R.color.app_good else R.color.app_on_surface_variant
             statusText!!.setText(
                 if (!status.mihomoRunning)
                     R.string.status_starting
                 else if (status.vpnTun)
                     R.string.status_vpn_running
                 else
-                    R.string.status_core_running
+                    R.string.status_vpn_off
             )
             detail = if (!status.mihomoRunning) ""
             else activity.getString(if (status.vpnTun) R.string.status_vpn_detail else R.string.status_vpn_off_detail)
@@ -786,6 +787,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             else
                 if (action == 1) R.string.status_stopping else R.string.status_restarting
         )
+        statusDetail!!.setText("")
         canStart = false
         canStop = false
         canRestart = false

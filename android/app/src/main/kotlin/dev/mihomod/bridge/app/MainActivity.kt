@@ -1,5 +1,6 @@
 package dev.mihomod.bridge.app
 
+import org.json.JSONObject
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.animation.ValueAnimator.AnimatorUpdateListener
@@ -27,6 +28,7 @@ import android.widget.*
 import dev.mihomod.bridge.Lang
 import dev.mihomod.bridge.PanelActivity
 import dev.mihomod.bridge.R
+import dev.mihomod.bridge.VpnCore
 import dev.mihomod.bridge.VpnCoreService
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -447,14 +449,29 @@ class MainActivity : Activity() {
     }
 
     /** The controller state as a small coloured icon before the text.  */
-    fun setControllerSubtitle(connected: Boolean, value: String?) {
+    /** Subtitle for a reachable core: its version, and whether traffic goes through it (VPN or TUN).  */
+    fun showCore(version: JSONObject, config: JSONObject) {
+        val core = getString(
+            R.string.home_subtitle_connected,
+            version.optString("version", getString(R.string.home_unknown_version))
+        )
+        val tun = config.optJSONObject("tun")?.optBoolean("enable") == true
+        if (tun) setControllerSubtitle(true, core)
+        else setControllerSubtitle(
+            true,
+            getString(R.string.home_subtitle_off, core, if (VpnCore.vpnMode(this)) "VPN" else "TUN"),
+            R.color.app_on_surface_variant
+        )
+    }
+
+    fun setControllerSubtitle(connected: Boolean, value: String?, tint: Int = 0) {
         val icon = getDrawable(
             if (connected)
                 dev.mihomod.bridge.R.drawable.ic_check_circle
             else
                 dev.mihomod.bridge.R.drawable.ic_error
         )!!.mutate()
-        icon.setTint(Ui.color(this, if (connected) R.color.app_good else R.color.app_error))
+        icon.setTint(Ui.color(this, if (tint != 0) tint else if (connected) R.color.app_good else R.color.app_error))
         val size = Ui.dp(this, 13f)
         icon.setBounds(0, 0, size, size)
         subtitleView!!.setCompoundDrawablesRelative(icon, null, null, null)
@@ -466,19 +483,9 @@ class MainActivity : Activity() {
         if (!resumed || destroyed) return
         refreshEndpoint(Runnable {
             val api = api()
-            async<String?>(
-                Work {
-                    api.json("/version").optString(
-                        "version",
-                        getString(R.string.home_unknown_version)
-                    )
-                },
-                Done { core: String? ->
-                    setControllerSubtitle(
-                        true,
-                        getString(R.string.home_subtitle_connected, core)
-                    )
-                },
+            async<Array<JSONObject>?>(
+                Work { arrayOf<JSONObject>(api.json("/version"), api.json("/configs")) },
+                Done { values: Array<JSONObject>? -> showCore(values!![0], values[1]) },
                 Done { e: Exception -> setControllerSubtitle(false, getString(R.string.home_subtitle_disconnected)) })
         })
         main.postDelayed(statusPoll, 5000)
