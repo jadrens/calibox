@@ -14,7 +14,7 @@ import java.util.*
 import kotlin.concurrent.Volatile
 
 /** Protects only outbound core sockets; same-UID SCM_RIGHTS peers, one acknowledged FD per call.  */
-internal class SocketProtector(private val service: VpnService) : Closeable {
+internal class SocketProtector(private val service: VpnService, private val vpnUp: () -> Boolean) : Closeable {
     val name: String = "com.calimoe.calibox.protect." + UUID.randomUUID()
     private val server: LocalServerSocket
 
@@ -45,8 +45,9 @@ internal class SocketProtector(private val service: VpnService) : Closeable {
                     if (descriptors != null) {
                         try {
                             if (request == 1 && descriptors.size == 1) {
-                                ParcelFileDescriptor.dup(descriptors[0]).use { duplicate ->
-                                    protectedSocket = service.protect(duplicate.getFd())
+                                // Without the VPN there is nothing to bypass, and protecting fails the socket.
+                                protectedSocket = !vpnUp() || ParcelFileDescriptor.dup(descriptors[0]).use { duplicate ->
+                                    service.protect(duplicate.getFd())
                                 }
                             }
                         } finally {

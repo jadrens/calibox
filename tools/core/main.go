@@ -46,4 +46,9 @@ func init() {
 	if socket := os.Getenv("MIHOMOD_PROTECT_SOCKET"); socket != "" {
 		dialer.DefaultSocketHook = mihomodbridge.SocketHook(socket)
 	}
+	if socket := os.Getenv("MIHOMOD_TUN_SOCKET"); socket != "" {
+		if err := mihomodbridge.ServeTun(socket); err != nil {
+			fmt.Fprintln(os.Stderr, "TUN handover unavailable:", err)
+		}
+	}
 }
