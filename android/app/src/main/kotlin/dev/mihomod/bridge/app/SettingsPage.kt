@@ -421,6 +421,12 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         Ui.setEnabled(checkNotNull(installButton), !value)
     }
 
+    /** Runs the root install from outside this page, building it first if needed.  */
+    fun installNow() {
+        view()
+        install()
+    }
+
     private fun install() {
         if (deploying) return
         setDeploying(true)
@@ -1227,7 +1233,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         )
 
         /** Every bundled file is on the device, and the replaceable ones match the bundled copy.  */
-        private fun isCurrent(status: Deployer.Status, payload: MutableList<PayloadFile>): Boolean {
+        fun isCurrent(status: Deployer.Status, payload: MutableList<PayloadFile>): Boolean {
             if (payload.isEmpty()) return false
             for (file in payload) {
                 val installed = status.installed.getOrDefault(file.target, "")

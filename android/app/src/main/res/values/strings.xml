@@ -181,6 +181,10 @@
     <string name="deploy_no_payload">This APK has no bundled payload, so the kernel and daemon can\'t be installed</string>
     <string name="deploy_current">Deployed, matches the bundled version%s</string>
     <string name="deploy_needed">Needs installing or updating</string>
+    <string name="core_update_title">Kernel update available</string>
+    <string name="core_update_message">This app update ships a newer kernel or daemon than the one installed for root mode. Update it now?</string>
+    <string name="core_update_now">Update now</string>
+    <string name="core_update_later">Later</string>
     <string name="deploy_file_missing">not installed</string>
     <string name="deploy_file_same">installed (matches the bundled version)</string>
     <string name="deploy_file_different">installed (differs from the bundled version)</string>
