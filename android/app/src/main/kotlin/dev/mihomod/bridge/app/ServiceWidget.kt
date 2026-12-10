@@ -64,7 +64,7 @@ class ServiceWidget : AppWidgetProvider() {
         internal fun state(context: Context, vpn: Boolean?): State {
             if (vpn == null) return State.SETUP
             if (vpn) {
-                if (VpnCore.running()) return if (VpnCore.ready(context)) State.ON else State.STARTING
+                if (VpnCore.tunActive(context)) return if (VpnCore.ready(context)) State.ON else State.STARTING
                 return if (VpnCore.profile(context).isFile() && VpnCore.kernel(context).isFile())
                     State.OFF
                 else

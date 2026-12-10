@@ -390,15 +390,17 @@ class BridgeService : Service() {
     private fun toggleTun(): Boolean {
         synchronized(toggleLock) {
             if (!running) return false
-            // In VPN mode the TUN is the VPN itself, and the kernel cannot reopen it once
-            // closed, so turning TUN off stops VPN mode; turning it on is starting it again.
+            // In VPN mode the TUN is the VPN itself: switching it restarts the core with or without it.
             if (VpnCoreService.isActive) {
+                val on = !VpnCoreService.tunActive
+                // Switching the VPN on needs its permission, which only the app can ask for.
+                if (on && android.net.VpnService.prepare(this) != null) return false
                 synchronized(stateLock) {
                     stateRevision++
-                    phase = R.string.notif_disabling
+                    phase = if (on) R.string.notif_enabling else R.string.notif_disabling
                     updateNotification()
                 }
-                VpnCoreService.stop(this)
+                VpnCoreService.start(this, on)
                 return true
             }
 
