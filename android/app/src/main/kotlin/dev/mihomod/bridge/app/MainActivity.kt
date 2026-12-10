@@ -105,9 +105,27 @@ class MainActivity : Activity() {
         refreshEndpoint(null)
         ServiceWidget.refresh(this)
         if (state == null) handleIntent(getIntent())
+        if (state == null) autoStart()
         if (state == null) checkRootCore()
         if (state == null) dashboard!!.profile.run { view(); autoUpdate() }
         if (state == null) onboard()
+    }
+
+    /** Opening the app starts the core: VPN mode without the VPN, root mode as its daemon.  */
+    private fun autoStart() {
+        async<Boolean>(Work {
+            val status = Deployer.currentStatus(this)
+            if (status.vpn) {
+                status.kernelBundled && status.profile && !status.daemonRunning
+            } else {
+                if (status.root && status.daemonInstalled() && status.kernelInstalled()
+                    && status.profile && !status.daemonRunning
+                ) Deployer.start()
+                false
+            }
+        }, Done { startCore: Boolean ->
+            if (startCore) VpnCoreService.start(this, false)
+        }, Done { e: Exception -> toast(message(e)) })
     }
 
     /** VPN mode runs the kernel from the APK; root mode keeps its own copy, which an app update leaves behind.  */

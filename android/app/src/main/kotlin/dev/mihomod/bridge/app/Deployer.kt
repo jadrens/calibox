@@ -167,6 +167,7 @@ internal object Deployer {
         status.profile = VpnCore.profile(context).isFile()
         status.daemonRunning = VpnCore.running()
         status.mihomoRunning = status.daemonRunning && VpnCore.ready(context)
+        status.vpnTun = VpnCore.tunActive(context)
         if (!status.daemonRunning) status.vpnError = VpnCore.lastError(context)
         var version = bundledVersion
         if (version == null && status.kernelBundled) {
@@ -497,6 +498,9 @@ internal object Deployer {
 
         /** VPN mode: why it last stopped on its own, "" otherwise.  */
         var vpnError: String = ""
+
+        /** VPN mode: the running core has the VPN on (otherwise it is a plain proxy).  */
+        var vpnTun: Boolean = false
         var root: Boolean = false
         var directory: Boolean = false
         var enabled: Boolean = false

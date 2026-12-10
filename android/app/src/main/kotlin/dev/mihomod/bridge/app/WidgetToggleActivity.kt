@@ -67,8 +67,8 @@ class WidgetToggleActivity : Activity() {
     private fun toggleVpn() {
         if (isFinishing() || isDestroyed()) return
         try {
-            if (VpnCore.running()) {
-                VpnCoreService.stop(this)
+            if (VpnCore.tunActive(this)) {
+                VpnCoreService.start(this, false)
                 complete(false, true)
                 return
             }
@@ -96,7 +96,7 @@ class WidgetToggleActivity : Activity() {
 
     private fun startVpn() {
         try {
-            if (!VpnCore.running()) VpnCoreService.start(this)
+            VpnCoreService.start(this, true)
             complete(true, true)
         } catch (e: RuntimeException) {
             failed(MainActivity.message(e))

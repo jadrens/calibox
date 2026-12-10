@@ -95,6 +95,21 @@ object VpnCore {
         if (readyFile(context).createNewFile()) ServiceWidget.refresh(context)
     }
 
+    private fun tunFile(context: Context): File {
+        return File(dir(context), "vpn-on")
+    }
+
+    /** The core is running with the VPN (its TUN) switched on.  */
+    fun tunActive(context: Context): Boolean {
+        return running() && tunFile(context).isFile()
+    }
+
+    fun markTun(context: Context, on: Boolean) {
+        val file = tunFile(context)
+        val changed = if (on) file.createNewFile() else file.delete()
+        if (changed) ServiceWidget.refresh(context)
+    }
+
     fun clearReady(context: Context) {
         if (readyFile(context).delete()) ServiceWidget.refresh(context)
     }
@@ -496,9 +511,9 @@ object VpnCore {
     }
 
     @Throws(IOException::class)
-    fun writeLaunchConfig(context: Context): ControllerInfo {
+    fun writeLaunchConfig(context: Context, tun: kotlin.Boolean): ControllerInfo {
         val output = launchConfig(context)
-        prepareProfile(context, profile(context), output, true)
+        prepareProfile(context, profile(context), output, true, tun = tun)
         return controller(read(output, 32 * 1024 * 1024))
     }
 
@@ -556,7 +571,7 @@ object VpnCore {
 
     private fun prepareProfile(
         context: Context, input: File, output: File, vpn: kotlin.Boolean,
-        override: File? = overrideFile(context)
+        override: File? = overrideFile(context), tun: kotlin.Boolean = true
     ) {
         val staged = AtomicFiles.stage(output)
         val env: MutableMap<String?, String?> = HashMap<String?, String?>()
@@ -567,6 +582,7 @@ object VpnCore {
         env.put("MIHOMOD_PREPARE_STACK", vpnStack(context))
         env.put("MIHOMOD_PREPARE_DNS_HIJACK", if (vpnDnsHijack(context)) "1" else "0")
         env.put("MIHOMOD_PREPARE_IPV6", if (vpnIpv6(context)) "1" else "0")
+        env.put("MIHOMOD_PREPARE_TUN", if (tun) "1" else "0")
         if (override != null && override.length() > 0) env.put("MIHOMOD_PREPARE_OVERRIDE", override.getAbsolutePath())
         val geox = geoX(context)
         if (geox.length() > 0) env.put("MIHOMOD_PREPARE_GEOX", geox.toString())

@@ -496,4 +496,10 @@
     <string name="profile_stage_done">配置已更新</string>
     <string name="profile_stage_failed">更新失败</string>
     <string name="profile_bytes_of">%1$s / %2$s</string>
+    <string name="status_core_running">内核运行中</string>
+    <string name="status_vpn_off_detail">VPN 未开启，点 ▶ 让流量走 VPN</string>
+    <string name="home_vpn_start">开启 VPN</string>
+    <string name="home_vpn_stop">关闭 VPN</string>
+    <string name="home_tun_start">开启 TUN</string>
+    <string name="home_tun_stop">关闭 TUN</string>
 </resources>

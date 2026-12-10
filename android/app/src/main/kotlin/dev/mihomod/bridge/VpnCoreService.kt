@@ -46,6 +46,9 @@ class VpnCoreService : VpnService() {
     private var restartRequested = false
     private var startAfterStop = false
 
+    /** Whether the VPN is wanted; off, the core runs without a TUN as a plain proxy.  */
+    private var tunWanted = true
+
     @Volatile
     private var stopping = false
 
@@ -73,14 +76,34 @@ class VpnCoreService : VpnService() {
             requestStop()
             return START_NOT_STICKY
         }
-        synchronized(lock) {
-            if (supervisor != null) {
-                if (stopping) startAfterStop = true
-                return START_NOT_STICKY
-            }
-        }
+        // Always-on VPN starts the service without the extra: it wants the VPN.
+        val wanted = intent == null || intent.getBooleanExtra(EXTRA_TUN, true)
+        if (requestTun(wanted)) return START_NOT_STICKY
         begin()
         return START_NOT_STICKY
+    }
+
+    /** Switches a running service's VPN on or off; false when the service has to begin first.  */
+    private fun requestTun(wanted: Boolean): Boolean {
+        synchronized(lock) {
+            if (supervisor == null) {
+                tunWanted = wanted
+                return false
+            }
+            if (stopping) {
+                startAfterStop = true
+                tunWanted = wanted
+            } else if (tunWanted != wanted) {
+                // The kernel only takes its TUN at launch, so switching restarts it.
+                tunWanted = wanted
+                if (!restartRequested) {
+                    restartRequested = true
+                    VpnCore.clearReady(this)
+                    if (kernel != null) Companion.terminate(kernel!!, kernelPid)
+                }
+            }
+            return true
+        }
     }
 
     private fun begin() {
@@ -97,8 +120,8 @@ class VpnCoreService : VpnService() {
     }
 
     override fun onRevoke() {
-        // Another VPN took over or the user disconnected this one in the system settings.
-        main.post(Runnable { this.requestStop() })
+        // Another VPN took over or the user disconnected this one: the core keeps running.
+        main.post(Runnable { requestTun(false) })
     }
 
     override fun onDestroy() {
@@ -158,16 +181,17 @@ class VpnCoreService : VpnService() {
                 // Settings changed: per-app routing lives in the VPN itself, not the kernel.
                 if (takeRestart()) {
                     crashes.clear()
-                    establishTun()
+                    applyTun()
                 }
                 if (!activeWorker()) break
                 val started = SystemClock.elapsedRealtime()
                 val process: Process
                 val answered: Boolean
                 try {
-                    val controller = VpnCore.writeLaunchConfig(this)
-                    process = launch(controller)
-                    answered = waitForApi(process, controller)
+                    val withTun = synchronized(lock) { tun != null }
+                    val controller = VpnCore.writeLaunchConfig(this, withTun)
+                    process = launch(controller, withTun)
+                    answered = waitForApi(process, controller, withTun)
                 } catch (e: IOException) {
                     // A restart that killed the kernel mid-launch is not a failure.
                     if (restartPending()) continue
@@ -288,7 +312,23 @@ class VpnCoreService : VpnService() {
             if (!activeWorker()) return
             protector = SocketProtector(this)
         }
-        establishTun()
+        applyTun()
+    }
+
+    /** Opens the VPN when it is wanted and closes it when not.  */
+    @Throws(IOException::class)
+    private fun applyTun() {
+        if (synchronized(lock) { tunWanted }) {
+            establishTun()
+        } else {
+            val previous: ParcelFileDescriptor?
+            synchronized(lock) {
+                previous = tun
+                tun = null
+            }
+            closeQuietly(previous)
+        }
+        VpnCore.markTun(this, synchronized(lock) { tun != null })
     }
 
     /** Builds the VPN, replacing (and closing) any earlier TUN of this service.  */
@@ -397,7 +437,7 @@ class VpnCoreService : VpnService() {
 
     /** Starts the launcher, which execs the kernel once it has the TUN on fd 3.  */
     @Throws(IOException::class, InterruptedException::class)
-    private fun launch(controller: VpnCore.ControllerInfo): Process {
+    private fun launch(controller: VpnCore.ControllerInfo, withTun: Boolean): Process {
         if (!activeWorker()) throw InterruptedException()
         VpnCore.writePanel(this, controller)
         // The bridge is already a foreground service; update it after every core restart.
@@ -422,7 +462,8 @@ class VpnCoreService : VpnService() {
             .redirectErrorStream(true).redirectOutput(log)
         synchronized(lock) {
             if (!activeWorker() || protector == null) throw InterruptedException()
-            builder.environment().put("MIHOMOD_PROTECT_SOCKET", protector!!.name)
+            // Without the VPN the core's sockets need no protection from it.
+            if (withTun) builder.environment().put("MIHOMOD_PROTECT_SOCKET", protector!!.name)
         }
         val process = builder.start()
         synchronized(lock) {
@@ -435,16 +476,21 @@ class VpnCoreService : VpnService() {
             // Requested while the runtime was being prepared: it may predate the change.
             if (restartRequested) terminate(process, 0)
         }
-        handOverTun(process, socket)
+        handOverTun(process, socket, withTun)
         return process
     }
 
     @Throws(IOException::class, InterruptedException::class)
-    private fun handOverTun(process: Process, name: String) {
+    private fun handOverTun(process: Process, name: String, withTun: Boolean) {
         val descriptor: ParcelFileDescriptor
         synchronized(lock) {
-            if (tun == null) throw IOException(getString(R.string.vpn_permission_denied))
-            descriptor = ParcelFileDescriptor.dup(tun!!.getFileDescriptor())
+            // The launcher always passes fd 3 on; without the VPN the core leaves it unused.
+            descriptor = if (!withTun) {
+                ParcelFileDescriptor.open(java.io.File("/dev/null"), ParcelFileDescriptor.MODE_READ_ONLY)
+            } else {
+                if (tun == null) throw IOException(getString(R.string.vpn_permission_denied))
+                ParcelFileDescriptor.dup(tun!!.getFileDescriptor())
+            }
         }
         descriptor.use { copy ->
             val deadline = SystemClock.elapsedRealtime() + 5000
@@ -479,7 +525,7 @@ class VpnCoreService : VpnService() {
 
     /** The controller may open before the core starts its TUN listener.  */
     @Throws(IOException::class, InterruptedException::class)
-    private fun waitForApi(process: java.lang.Process, controller: VpnCore.ControllerInfo): Boolean {
+    private fun waitForApi(process: java.lang.Process, controller: VpnCore.ControllerInfo, withTun: Boolean): Boolean {
         try {
             return CoreReadiness.await(
                 process, BooleanSupplier {
@@ -488,6 +534,7 @@ class VpnCoreService : VpnService() {
                         controller.secret, "/configs", "GET", ""
                     )
                     if (response.code != 200 || response.json == null) return@BooleanSupplier false
+                    if (!withTun) return@BooleanSupplier true
                     val activeTun = response.json.optJSONObject("tun")
                     activeTun != null && activeTun.optBoolean("enable")
                             && activeTun.optInt("file-descriptor") == VpnCore.TUN_FD
@@ -542,6 +589,7 @@ class VpnCoreService : VpnService() {
             if (stopping && supervisor == null && tun == null && kernel == null) return
             stopping = true
             VpnCore.clearReady(this)
+            VpnCore.markTun(this, false)
             process = kernel
             pid = kernelPid
             descriptor = tun
@@ -595,6 +643,7 @@ class VpnCoreService : VpnService() {
         const val ACTION_START: String = "com.calimoe.calibox.VPN_START"
         const val ACTION_STOP: String = "com.calimoe.calibox.VPN_STOP"
         private const val ACTION_RESTART = "com.calimoe.calibox.VPN_RESTART"
+        private const val EXTRA_TUN = "tun"
 
         /** Kernel crashes allowed within [.CRASH_WINDOW_MS] before VPN mode gives up.  */
         private const val CRASH_LIMIT = 5
@@ -607,10 +656,12 @@ class VpnCoreService : VpnService() {
         @Volatile
         private var instance: VpnCoreService? = null
 
-        fun start(context: Context) {
-            context.startForegroundService(
-                Intent(context, VpnCoreService::class.java).setAction(ACTION_START)
-            )
+        /** Starts the core, with the VPN on or off; a running core just switches its VPN.  */
+        fun start(context: Context, tun: Boolean = true) {
+            val intent = Intent(context, VpnCoreService::class.java).setAction(ACTION_START).putExtra(EXTRA_TUN, tun)
+            // A running service would not call startForeground() again for a foreground start.
+            if (VpnCore.running()) context.startService(intent)
+            else context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
@@ -631,6 +682,13 @@ class VpnCoreService : VpnService() {
             get() {
                 val service: VpnCoreService? = instance
                 return service != null && !service.stopping
+            }
+
+        val tunActive: Boolean
+            /** In the :bridge process, whether the running core has the VPN on.  */
+            get() {
+                val service: VpnCoreService? = instance
+                return service != null && !service.stopping && service.tun != null
             }
 
         private fun closeQuietly(descriptor: ParcelFileDescriptor?) {

@@ -45,7 +45,7 @@ class TunTileService : TileService() {
     override fun onClick() {
         super.onClick()
         if (VpnCore.vpnMode(this)) {
-            if (VpnCoreService.isActive) VpnCoreService.stop(this)
+            if (VpnCoreService.tunActive) VpnCoreService.start(this, false)
             else startVpn()
             return
         }

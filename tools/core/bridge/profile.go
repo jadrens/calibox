@@ -103,6 +103,8 @@ var (
 	VPNDNSHijackAll = true
 	// VPNIPv6 gives the TUN an IPv6 address; the app routes IPv6 into the VPN only when on.
 	VPNIPv6 = true
+	// VPNTun turns the TUN on; off, the core runs as a plain proxy until the VPN is switched on.
+	VPNTun = true
 )
 
 // Override is a per-profile YAML mapping laid over the profile: mappings merge key by key,
@@ -267,7 +269,7 @@ func PrepareGeoX(profile []byte, vpn, defaults bool, stack string, geox map[stri
 		delete(config, "routing-mark")
 		config["find-process-mode"] = "off"
 		config["tun"] = map[string]any{
-			"enable": true, "stack": stack, "file-descriptor": 3, "mtu": 9000,
+			"enable": VPNTun, "stack": stack, "file-descriptor": 3, "mtu": 9000,
 			"inet4-address": []string{"172.19.0.1/30"}, "inet6-address": []string{"fdfe:dcba:9876::1/126"},
 			"auto-route": false, "auto-redirect": false, "auto-detect-interface": false,
 			"dns-hijack": []string{"any:53", "tcp://any:53"},

@@ -86,6 +86,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         return R.drawable.ic_nav_home
     }
 
+    private var coreButtons: LinearLayout? = null
+    private var coreStart: TextView? = null
+    private var coreStop: TextView? = null
+    private var coreRestart: TextView? = null
+
+    /** Root mode: TUN as the running core last reported it.  */
+    private var tunOn = false
+
     override fun build(): View {
         val a = activity
         val column = Ui.vertical(a)
@@ -144,6 +152,16 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         })
         setupButton!!.setVisibility(View.GONE)
         service.addView(setupButton, Ui.margins(Ui.matchWidth(), a, 0f, 16f, 0f, 0f))
+        // Root mode: the round button switches TUN, these run the daemon itself.
+        coreStart = Ui.button(a, a.getString(R.string.home_start), false)
+        coreStop = Ui.button(a, a.getString(R.string.home_stop), false)
+        coreRestart = Ui.button(a, a.getString(R.string.home_restart), false)
+        coreStart!!.setOnClickListener { serviceAction(0) }
+        coreStop!!.setOnClickListener { serviceAction(1) }
+        coreRestart!!.setOnClickListener { serviceAction(2) }
+        coreButtons = Ui.buttonRow(a, coreStart, coreStop, coreRestart)
+        coreButtons!!.setVisibility(View.GONE)
+        service.addView(coreButtons, Ui.margins(Ui.matchWidth(), a, 0f, 16f, 0f, 0f))
         column.addView(service, Ui.cardParams(a))
 
         val trafficCard = Ui.card(a)
@@ -477,6 +495,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         binding = true
         val tun = config.optJSONObject("tun")
         tunSwitch!!.setChecked(tun != null && tun.optBoolean("enable"))
+        tunOn = tun != null && tun.optBoolean("enable")
+        if (lastStatus != null && !lastStatus!!.vpn) bindStatus(lastStatus!!)
         val modeList = config.optJSONArray("mode-list")
         if (modeList != null && modeList.length() > 0) {
             val values = arrayOfNulls<String>(modeList.length())
@@ -490,6 +510,9 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     private fun setTun(enabled: Boolean) {
         val api = activity.api()
         Ui.setEnabled(checkNotNull(tunSwitch), false)
+        canStart = false
+        canStop = false
+        bindFab()
         activity.async<Controller.Result?>(Work {
             api.send(
                 "PATCH", "/configs",
@@ -533,13 +556,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         statusText!!.setText(R.string.status_starting)
         canStart = false
         bindFab()
-        waitForState(true, false, 0)
+        waitForState(reached(true, 0), false, 0)
     }
 
     private fun bindStatus(status: Deployer.Status) {
         lastStatus = status
-        // In VPN mode the TUN is the VPN: Start and Stop already switch it.
-        tunSwitch!!.setVisibility(if (status.vpn) View.GONE else View.VISIBLE)
+        // The round button switches the TUN: the VPN without root, the core's TUN with it.
+        tunSwitch!!.setVisibility(View.GONE)
+        coreButtons!!.setVisibility(if (status.vpn) View.GONE else View.VISIBLE)
         if (status.vpn) {
             bindVpnStatus(status)
             return
@@ -589,8 +613,12 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         statusDot!!.set(Ui.color(activity, color), color == R.color.app_good)
         statusDetail!!.setText(detail)
         val installed = status.root && status.daemonInstalled() && status.kernelInstalled()
-        canStart = !busy && installed && !status.daemonRunning && status.profile
-        canStop = !busy && installed && status.daemonRunning
+        coreButtons!!.setVisibility(if (installed) View.VISIBLE else View.GONE)
+        Ui.setEnabled(checkNotNull(coreStart), !busy && installed && !status.daemonRunning && status.profile)
+        Ui.setEnabled(checkNotNull(coreStop), !busy && installed && status.daemonRunning)
+        Ui.setEnabled(checkNotNull(coreRestart), !busy && installed && status.daemonRunning)
+        canStart = !busy && status.mihomoRunning && !tunOn
+        canStop = !busy && status.mihomoRunning && tunOn
         canRestart = !busy && installed && status.daemonRunning
         bindFab()
     }
@@ -606,12 +634,15 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         } else if (status.daemonRunning) {
             color = if (status.mihomoRunning) R.color.app_good else R.color.app_warn
             statusText!!.setText(
-                if (status.mihomoRunning)
+                if (!status.mihomoRunning)
+                    R.string.status_starting
+                else if (status.vpnTun)
                     R.string.status_vpn_running
                 else
-                    R.string.status_starting
+                    R.string.status_core_running
             )
-            detail = if (status.mihomoRunning) activity.getString(R.string.status_vpn_detail) else ""
+            detail = if (!status.mihomoRunning) ""
+            else activity.getString(if (status.vpnTun) R.string.status_vpn_detail else R.string.status_vpn_off_detail)
         } else if (!status.vpnError.isEmpty()) {
             color = R.color.app_error
             statusText!!.setText(R.string.vpn_failed)
@@ -633,8 +664,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         statusDot!!.set(Ui.color(activity, color), color == R.color.app_good)
         statusDetail!!.setText(detail)
         val ready = status.kernelBundled && status.profile
-        canStart = !busy && ready && !status.daemonRunning
-        canStop = !busy && status.daemonRunning
+        canStart = !busy && ready && !status.vpnTun
+        canStop = !busy && status.vpnTun
         canRestart = !busy && ready && status.daemonRunning
         bindFab()
     }
@@ -659,7 +690,9 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         fab!!.setFocusable(true)
         Ui.press(checkNotNull(fab))
         fab!!.setOnClickListener(View.OnClickListener { v: View? ->
-            if (canStop) serviceAction(1)
+            if (lastStatus != null && !lastStatus!!.vpn) {
+                if (canStop) setTun(false) else if (canStart) setTun(true)
+            } else if (canStop) serviceAction(1)
             else if (canStart) serviceAction(0)
         })
         // Long press restarts; returning true gives the usual haptic tick.
@@ -722,12 +755,13 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             R.drawable.ic_stop
         else
             if (state == FAB_START || lastFabIcon == 0) R.drawable.ic_play else lastFabIcon
+        val root = lastStatus != null && !lastStatus!!.vpn
         fab!!.setContentDescription(
             a.getString(
                 if (icon == R.drawable.ic_stop)
-                    R.string.home_stop
+                    if (root) R.string.home_tun_stop else R.string.home_vpn_stop
                 else
-                    R.string.home_start
+                    if (root) R.string.home_tun_start else R.string.home_vpn_start
             )
         )
         if (icon == lastFabIcon) return
@@ -759,7 +793,9 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         val vpn = lastStatus != null && lastStatus!!.vpn
         activity.async<kotlin.Boolean?>(Work {
             if (vpn) {
-                if (action != 0) stopVpnAndWait()
+                // Stopping only switches the VPN off; the core keeps running as a proxy.
+                if (action == 1) VpnCoreService.start(activity, false)
+                else if (action == 2) VpnCoreService.restart(activity)
             } else if (action == 0) {
                 Deployer.start()
             } else if (action == 1) {
@@ -771,12 +807,12 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         }, Done { ok: kotlin.Boolean? ->
             // Starting VPN mode may first need the permission dialog, which comes back to
             // MainActivity and then onVpnStarting().
-            if (vpn && action != 1 && !activity.startVpn()) {
+            if (vpn && action == 0 && !activity.startVpn()) {
                 busy = false
                 refreshStatus()
                 return@Done
             }
-            waitForState(if (action == 1) false else true, !vpn && action == 2, 0)
+            waitForState(reached(vpn, action), !vpn && action == 2, 0)
         }, Done { e: Exception ->
             busy = false
             activity.toast(MainActivity.message(e))
@@ -784,29 +820,28 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         })
     }
 
-    /** Stops VPN mode and waits up to five seconds for its kernel to go away.  */
-    @Throws(IOException::class, InterruptedException::class)
-    private fun stopVpnAndWait() {
-        VpnCoreService.stop(activity)
-        for (i in 0..49) {
-            if (!VpnCore.running()) return
-            Thread.sleep(100)
+    /** When `action` (0 start, 1 stop, 2 restart) has taken effect.  */
+    private fun reached(vpn: kotlin.Boolean, action: Int): (Deployer.Status) -> kotlin.Boolean {
+        if (vpn) return when (action) {
+            0 -> { s -> s.vpnTun && s.mihomoRunning }
+            1 -> { s -> !s.vpnTun && (!s.daemonRunning || s.mihomoRunning) }
+            else -> { s -> s.mihomoRunning }
         }
-        if (VpnCore.running()) throw IOException(activity.getString(R.string.status_wait_timeout))
+        val running = action != 1
+        return { s -> s.daemonRunning == running && (!running || s.mihomoRunning) }
     }
 
     /**
      * Polls until the daemon reaches the wanted state. A restart first has to see it go down,
      * which stop.sh takes about five seconds to do.
      */
-    private fun waitForState(running: kotlin.Boolean, throughStop: kotlin.Boolean, attempt: Int) {
+    private fun waitForState(target: (Deployer.Status) -> kotlin.Boolean, throughStop: kotlin.Boolean, attempt: Int) {
         activity.main.postDelayed(Runnable {
             activity.async<Deployer.Status?>(
                 Work { Deployer.currentStatus(activity) },
                 Done { status: Deployer.Status? ->
                     val stillDown = throughStop && status!!.daemonRunning && attempt < 8
-                    val reached =
-                        !stillDown && status!!.daemonRunning == running && (!running || status.vpn || status.mihomoRunning)
+                    val reached = !stillDown && target(status!!)
                     // VPN mode records why it stopped; no point waiting out the timeout then.
                     val failed = status.vpn && !status.daemonRunning && !status.vpnError.isEmpty() && attempt >= 1
                     if (failed) {
@@ -821,7 +856,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                         if (!reached) activity.toast(activity.getString(R.string.status_wait_timeout))
                         return@Done
                     }
-                    waitForState(running, stillDown, attempt + 1)
+                    waitForState(target, stillDown, attempt + 1)
                 })
         }, 1000)
     }
