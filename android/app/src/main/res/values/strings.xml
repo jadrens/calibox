@@ -510,9 +510,14 @@
     <string name="profile_stage_failed">Update failed</string>
     <string name="profile_bytes_of">%1$s / %2$s</string>
     <string name="status_core_running">Core running</string>
-    <string name="status_vpn_off_detail">VPN is off; tap ▶ to send traffic through it</string>
+    <string name="status_vpn_off_detail">Core still running; tap ▶ to turn the VPN on</string>
     <string name="home_vpn_start">Turn VPN on</string>
     <string name="home_vpn_stop">Turn VPN off</string>
     <string name="home_tun_start">Turn TUN on</string>
     <string name="home_tun_stop">Turn TUN off</string>
+    <string name="status_tun_on">TUN on</string>
+    <string name="status_tun_off">TUN off</string>
+    <string name="status_vpn_off">VPN off</string>
+    <string name="status_core_pid">Core running · PID %d</string>
+    <string name="home_subtitle_off">%1$s · %2$s off</string>
 </resources>
