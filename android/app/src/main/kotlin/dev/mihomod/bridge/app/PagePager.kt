@@ -18,6 +18,11 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
         fun createPage(index: Int): View?
         fun onProgress(position: Float)
         fun onSelected(index: Int)
+
+        /** While true, horizontal swipes move between parts of the current page instead of pages.  */
+        fun swipesInside(): Boolean
+
+        fun swipeInside(direction: Int)
     }
 
     private val slots: Array<FrameLayout>
@@ -33,6 +38,8 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
     private var dragging = false
     private var flingCalled = false
     private var laidOut = false
+    private var innerSwipe = false
+    private val innerDistance = (40 * context.resources.displayMetrics.density).toInt()
 
     init {
         slop = ViewConfiguration.get(context).getScaledTouchSlop()
@@ -171,6 +178,7 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
                 downY = event.getY()
                 vertical = false
                 dragging = false
+                innerSwipe = false
                 val intercepted = super.onInterceptTouchEvent(event)
                 return interrupted || intercepted
             }
@@ -187,6 +195,10 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
                         downX + getScrollX(), downY + getScrollY()
                     )
                 ) return false
+                if (listener.swipesInside()) {
+                    innerSwipe = true
+                    return true
+                }
                 dragging = super.onInterceptTouchEvent(event)
                 return dragging
             }
@@ -214,7 +226,35 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
                 || view.canScrollHorizontally(direction)
     }
 
+    private fun startsInnerSwipe(event: MotionEvent): Boolean {
+        if (dragging || vertical || event.actionMasked != MotionEvent.ACTION_MOVE) return false
+        val dx = abs(event.x - downX)
+        val dy = abs(event.y - downY)
+        if (dx <= slop || dx <= dy * 1.25f || !listener.swipesInside()) return false
+        innerSwipe = true
+        return true
+    }
+
+    /** Pages stay put; a long enough swipe moves between parts of the current page.  */
+    private fun trackInnerSwipe(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_UP -> {
+                innerSwipe = false
+                val dx = event.x - downX
+                if (abs(dx) >= innerDistance) listener.swipeInside(if (dx < 0) 1 else -1)
+                if (abs(position - selected) > .001f) select(selected, true)
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                innerSwipe = false
+                if (abs(position - selected) > .001f) select(selected, true)
+            }
+        }
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (innerSwipe || startsInnerSwipe(event)) return trackInnerSwipe(event)
         if (event.getActionMasked() == MotionEvent.ACTION_UP) flingCalled = false
         val handled = super.onTouchEvent(event)
         if (event.getActionMasked() == MotionEvent.ACTION_MOVE) dragging = true

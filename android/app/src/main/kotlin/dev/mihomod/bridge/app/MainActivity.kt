@@ -476,6 +476,14 @@ class MainActivity : Activity() {
             override fun onSelected(index: Int) {
                 activatePage(index)
             }
+
+            override fun swipesInside(): Boolean {
+                return navHidden && current >= 0 && pages[current].hasInnerLevels()
+            }
+
+            override fun swipeInside(direction: Int) {
+                if (current >= 0) pages[current].swipeInside(direction)
+            }
         })
         body.addView(
             content, FrameLayout.LayoutParams(

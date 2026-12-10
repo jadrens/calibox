@@ -26,6 +26,12 @@ internal abstract class Page(val activity: MainActivity) {
 
     abstract fun icon(): Int
 
+    /** Whether horizontal swipes can move between parts inside this page.  */
+    open fun hasInnerLevels(): Boolean = false
+
+    /** Moves one part forward (1) or back (-1); stays put at either end.  */
+    open fun swipeInside(direction: Int) {}
+
     abstract fun build(): View
 
     fun view(): View = view ?: build().also { view = it }

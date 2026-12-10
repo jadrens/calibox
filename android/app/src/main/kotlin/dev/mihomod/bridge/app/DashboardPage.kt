@@ -46,6 +46,13 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         return R.drawable.ic_nav_dashboard
     }
 
+    override fun hasInnerLevels(): Boolean = true
+
+    override fun swipeInside(direction: Int) {
+        val next = selected + direction
+        if (next in TABS.indices) show(TABS[next])
+    }
+
     override fun build(): View {
         val a = activity
         bar = Segmented(a).options(
