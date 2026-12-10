@@ -16,6 +16,7 @@ kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/app/Palette.kt" \
     "$sources/app/Profiles.kt" \
     "$sources/app/PagerMotion.kt" \
+    "$sources/app/QueryFilter.kt" \
     "$project_root/tests/kotlin/dev/mihomod/bridge/app/RegressionTests.kt"
 java -cp "$test_build/regression.jar" dev.mihomod.bridge.app.RegressionTests
 python3 -m unittest discover -s "$project_root/tests" -p 'test_*.py'
