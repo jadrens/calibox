@@ -2,4 +2,5 @@
 <resources>
     <item name="ui_height_animator" type="id" />
     <item name="ui_nav_base" type="id" />
+    <item name="segment_icon" type="id" />
 </resources>
