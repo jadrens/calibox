@@ -73,7 +73,8 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
     private var empty: TextView? = null
     private var sorts: Segmented? = null
     private var pauseButton: ImageView? = null
-    private var filter = ""
+    private var filter = QueryFilter.parse("")
+    private var search: SearchBar? = null
     private var paused = false
     private var polling = false
     private var lastPoll: Long = 0
@@ -90,9 +91,10 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         val column = Ui.vertical(activity)
         val search = SearchBar(activity, activity.getString(R.string.conn_filter))
             .listener(QueryListener { text: String ->
-                filter = text!!.trim { it <= ' ' }.lowercase()
+                filter = QueryFilter.parse(text)
                 apply()
             })
+        this.search = search
         column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16f, 6f, 16f, 8f))
         sorts = Segmented(activity).options(
             arrayOf<String>("time", "download", "upload", "speed"),
@@ -263,11 +265,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
     private fun apply() {
         visibleEntries.clear()
         for (conn in all) {
-            if (!filter.isEmpty()) {
-                val haystack = ((conn.host + " " + conn.process + " " + conn.rule + " "
-                        + conn.chain + " " + conn.source)).lowercase()
-                if (!haystack.contains(filter)) continue
-            }
+            if (!filter.isEmpty() && !filter.matches(fields(conn))) continue
             visibleEntries.add(conn)
         }
         val sort = if (sorts == null) "time" else sorts!!.selected()
@@ -282,6 +280,41 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             empty!!.setText(if (all.isEmpty()) R.string.conn_none else R.string.conn_no_match)
         }
         adapter.notifyDataSetChanged()
+    }
+
+    private fun fields(conn: Conn): Map<String, String?> {
+        val chains = conn.raw?.optJSONArray("chains")
+        val hops = if (chains == null) conn.chain else (0 until chains.length()).joinToString(" ") { chains.optString(it) }
+        return mapOf(
+            "host" to conn.host, "process" to conn.process, "app" to conn.process,
+            "rule" to conn.rule, "chain" to hops, "proxy" to hops, "node" to hops,
+            "source" to conn.source, "src" to conn.source,
+            "net" to conn.network, "network" to conn.network, "type" to conn.type
+        )
+    }
+
+    /** Adds a term to the search text, which filters right away.  */
+    private fun addTerm(term: String) {
+        val input = search?.input ?: return
+        val text = input.getText().toString().trim()
+        input.setText(if (text.isEmpty()) term else "$text $term")
+        input.setSelection(input.length())
+    }
+
+    private fun filterBy(conn: Conn) {
+        val host = conn.host.orEmpty().substringBeforeLast(':').ifEmpty { conn.host.orEmpty() }
+        val options = ArrayList<Pair<String, String>>()
+        if (host.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_host, host) to QueryFilter.term("host", host))
+        if (!conn.process.isNullOrEmpty()) options.add(activity.getString(R.string.conn_filter_app, conn.process) to QueryFilter.term("app", conn.process!!))
+        val rule = conn.raw?.optString("rule").orEmpty()
+        if (rule.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_rule, conn.rule) to QueryFilter.term("rule", conn.rule!!))
+        if (!conn.chain.isNullOrEmpty()) options.add(activity.getString(R.string.conn_filter_node, conn.chain) to QueryFilter.term("node", conn.chain!!))
+        if (host.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_not_host, host) to "-" + QueryFilter.term("host", host))
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.conn_filter_title)
+            .setItems(options.map { it.first }.toTypedArray()) { d: DialogInterface?, which: Int -> addTerm(options[which].second) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun close(id: String?) {
@@ -350,6 +383,8 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             .setTitle(conn.host)
             .setView(scroll)
             .setNegativeButton(R.string.conn_dismiss, null)
+            .setNeutralButton(R.string.conn_filter_title,
+                DialogInterface.OnClickListener { d: DialogInterface?, w: Int -> filterBy(conn) })
             .setPositiveButton(
                 R.string.conn_close_one,
                 DialogInterface.OnClickListener { d: DialogInterface?, w: Int -> close(conn.id) })
