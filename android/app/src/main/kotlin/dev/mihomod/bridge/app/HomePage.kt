@@ -547,14 +547,17 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     }
 
     /** VPN mode was just started (possibly after the permission dialog); follow it up.  */
-    fun onVpnStarting() {
+    fun onVpnStarting() = onCoreStarting(true)
+
+    /** The core was started outside this page, e.g. when the app opens; follow it until it is up.  */
+    fun onCoreStarting(vpn: kotlin.Boolean) {
         if (busy) return
         busy = true
         statusText!!.setText(R.string.status_starting)
         statusDetail!!.setText("")
         canStart = false
         bindFab()
-        waitForState(reached(true, 0), false, 0)
+        waitForState(reached(vpn, 0), false, 0)
     }
 
     private fun bindStatus(status: Deployer.Status) {

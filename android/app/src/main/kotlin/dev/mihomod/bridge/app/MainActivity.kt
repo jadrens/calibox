@@ -115,18 +115,20 @@ class MainActivity : Activity() {
 
     /** Opening the app starts the core: VPN mode without the VPN, root mode as its daemon.  */
     fun autoStart() {
-        async<Boolean>(Work {
+        // null: nothing to start; true: start the VPN core; false: the root daemon was started.
+        async<Boolean?>(Work {
             val status = Deployer.currentStatus(this)
             if (status.vpn) {
-                status.kernelBundled && status.profile && !status.daemonRunning
-            } else {
-                if (status.root && status.daemonInstalled() && status.kernelInstalled()
-                    && status.profile && !status.daemonRunning
-                ) Deployer.start()
+                if (status.kernelBundled && status.profile && !status.daemonRunning) true else null
+            } else if (status.root && status.daemonInstalled() && status.kernelInstalled()
+                && status.profile && !status.daemonRunning
+            ) {
+                Deployer.start()
                 false
-            }
-        }, Done { startCore: Boolean ->
-            if (startCore) VpnCoreService.start(this, false)
+            } else null
+        }, Done { started: Boolean? ->
+            if (started == true) VpnCoreService.start(this, false)
+            if (started != null) home!!.onCoreStarting(started)
         }, Done { e: Exception -> toast(message(e)) })
     }
 
