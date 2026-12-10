@@ -49,6 +49,7 @@
     <string name="home_start">启动</string>
     <string name="home_stop">停止</string>
     <string name="home_restart">重启</string>
+    <string name="home_core_controls">Mihomo 内核：启动、停止、重启</string>
     <string name="home_go_install">前往安装</string>
     <string name="home_download">下载</string>
     <string name="home_upload">上传</string>

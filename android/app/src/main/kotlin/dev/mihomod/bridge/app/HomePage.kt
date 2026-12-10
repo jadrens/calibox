@@ -159,9 +159,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         coreStart!!.setOnClickListener { serviceAction(0) }
         coreStop!!.setOnClickListener { serviceAction(1) }
         coreRestart!!.setOnClickListener { serviceAction(2) }
-        coreButtons = Ui.buttonRow(a, coreStart, coreStop, coreRestart)
+        // Folded by default: the round button (TUN) is all most people need.
+        val section = Ui.vertical(a)
+        section.addView(Ui.text(a, a.getString(R.string.home_core_controls), 14f, R.color.app_on_surface_variant))
+        section.addView(Ui.buttonRow(a, coreStart, coreStop, coreRestart), Ui.matchWidth())
+        coreButtons = Ui.collapsible(a, section, "home-core", false)
+        coreButtons!!.setPadding(0, 0, 0, 0)
         coreButtons!!.setVisibility(View.GONE)
-        service.addView(coreButtons, Ui.margins(Ui.matchWidth(), a, 0f, 16f, 0f, 0f))
+        service.addView(coreButtons, Ui.margins(Ui.matchWidth(), a, 0f, 12f, 0f, 0f))
         column.addView(service, Ui.cardParams(a))
 
         val trafficCard = Ui.card(a)
