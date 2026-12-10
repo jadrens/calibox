@@ -104,6 +104,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         val service = Ui.vertical(a)
         service.addView(Ui.collapsible(a, buildDeploy() as LinearLayout, "deploy", true), Ui.cardParams(a))
         service.addView(Ui.collapsible(a, buildApps() as LinearLayout, "apps", true), Ui.cardParams(a))
+        service.addView(Ui.collapsible(a, buildBackup() as LinearLayout, "backup", false), Ui.cardParams(a))
         val core = Ui.vertical(a)
         core.addView(Ui.collapsible(a, buildCore() as LinearLayout, "core", true), Ui.cardParams(a))
         core.addView(Ui.collapsible(a, buildGeo() as LinearLayout, "geo", false), Ui.cardParams(a))
@@ -519,6 +520,124 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         appsCard!!.setVisibility(if (vpn) View.VISIBLE else View.GONE)
         bindApps()
         return appsCard!!
+    }
+
+    // ----- Backup ---------------------------------------------------------------------------
+    private var backupBusy = false
+
+    private fun buildBackup(): View {
+        val a = activity
+        val card = Ui.card(a)
+        card.addView(Ui.cardTitle(a, R.drawable.ic_upload, a.getString(R.string.backup_title)))
+        val hint = Ui.text(a, a.getString(R.string.backup_hint), 12f, R.color.app_on_surface_variant)
+        hint.setPadding(0, 0, 0, Ui.dp(a, 6f))
+        card.addView(hint)
+        val export = Ui.button(a, a.getString(R.string.backup_export), false)
+        export.setOnClickListener {
+            if (backupBusy) return@setOnClickListener
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/zip")
+                .putExtra(android.content.Intent.EXTRA_TITLE, "calibox-backup-$stamp.zip")
+            a.startActivityForResult(intent, MainActivity.REQUEST_BACKUP_EXPORT)
+        }
+        val restore = Ui.button(a, a.getString(R.string.backup_import), false)
+        restore.setOnClickListener {
+            if (backupBusy) return@setOnClickListener
+            val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+            a.startActivityForResult(intent, MainActivity.REQUEST_BACKUP_IMPORT)
+        }
+        card.addView(Ui.buttonRow(a, export, restore), Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
+
+        card.addView(Ui.label(a, a.getString(R.string.backup_webdav)))
+        val prefs = Prefs.get(a)
+        val url = Ui.input(a, "https://dav.example.com/calibox/", false)
+        url.setText(prefs.getString(Backup.WEBDAV_URL, ""))
+        val user = Ui.input(a, a.getString(R.string.backup_webdav_user), false)
+        user.setInputType(android.text.InputType.TYPE_CLASS_TEXT)
+        user.setText(prefs.getString(Backup.WEBDAV_USER, ""))
+        val password = Ui.input(a, a.getString(R.string.backup_webdav_password), false)
+        password.setInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        password.setText(prefs.getString(Backup.WEBDAV_PASSWORD, ""))
+        for (input in arrayOf(url, user, password))
+            card.addView(input, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        val saveDav = Runnable {
+            prefs.edit().putString(Backup.WEBDAV_URL, url.getText().toString().trim())
+                .putString(Backup.WEBDAV_USER, user.getText().toString())
+                .putString(Backup.WEBDAV_PASSWORD, password.getText().toString()).apply()
+        }
+        val upload = Ui.button(a, a.getString(R.string.backup_upload), false)
+        upload.setOnClickListener {
+            if (backupBusy) return@setOnClickListener
+            saveDav.run()
+            backupWork(Work { Backup.dav(a).upload(Backup.export(a)); null }) {
+                a.toast(a.getString(R.string.backup_uploaded))
+            }
+        }
+        val download = Ui.button(a, a.getString(R.string.backup_download), false)
+        download.setOnClickListener {
+            if (backupBusy) return@setOnClickListener
+            saveDav.run()
+            backupWork(Work { Backup.read(Backup.dav(a).download()) }) { confirmRestore(it as Backup.Contents) }
+        }
+        card.addView(Ui.buttonRow(a, upload, download), Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        val davHint = Ui.text(
+            a, a.getString(R.string.backup_webdav_hint, Backup.WEBDAV_FILE), 12f, R.color.app_on_surface_variant
+        )
+        davHint.setPadding(0, Ui.dp(a, 6f), 0, 0)
+        card.addView(davHint)
+        return card
+    }
+
+    private fun backupWork(work: Work<Any?>, done: (Any?) -> Unit) {
+        backupBusy = true
+        activity.async<Any?>(work, Done { result: Any? ->
+            backupBusy = false
+            done(result)
+        }, Done { e: Exception ->
+            backupBusy = false
+            activity.toast(activity.getString(R.string.backup_failed, MainActivity.message(e)))
+        })
+    }
+
+    fun backupExported(uri: android.net.Uri) {
+        val a = activity
+        backupWork(Work {
+            val data = Backup.export(a)
+            (a.getContentResolver().openOutputStream(uri, "wt") ?: throw IOException("cannot write $uri")).use { it.write(data) }
+            null
+        }) { a.toast(a.getString(R.string.backup_saved)) }
+    }
+
+    fun backupPicked(uri: android.net.Uri) {
+        val a = activity
+        backupWork(Work {
+            (a.getContentResolver().openInputStream(uri) ?: throw IOException("cannot read $uri")).use { Backup.read(it) }
+        }) { confirmRestore(it as Backup.Contents) }
+    }
+
+    private fun confirmRestore(contents: Backup.Contents) {
+        val a = activity
+        val created = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(contents.created))
+        val dialog = AlertDialog.Builder(a).setTitle(R.string.backup_restore_title)
+            .setMessage(a.getString(R.string.backup_restore_confirm, created, contents.profiles))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.backup_restore) { _, _ ->
+                backupWork(Work {
+                    val toVpn = VpnCore.vpnMode(a)
+                    Backup.restore(a, contents, toVpn)
+                    if (Deployer.currentStatus(a).daemonRunning) {
+                        if (toVpn) VpnCoreService.restart(a) else Deployer.restart()
+                    }
+                    null
+                }) {
+                    a.toast(a.getString(R.string.backup_restored))
+                    a.restyle()
+                }
+            }.create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     /** Each choice rewrites the runtime profile and reconnects a running VPN.  */
