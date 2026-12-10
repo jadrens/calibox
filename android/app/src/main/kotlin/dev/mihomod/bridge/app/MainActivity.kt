@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private val underNav: MutableList<View> = ArrayList<View>()
     private var navSpace = 0
     private var navTravel = 0
+    private var holdNavHidden = false
     private var fabSlot: FrameLayout? = null
     private var navHidden = false
 
@@ -254,6 +255,7 @@ class MainActivity : Activity() {
         val page = pages[index]
         setHeaderLifted(false)
         navTravel = 0
+        holdNavHidden = false
         setNavHidden(false)
         showFloatingAction(page.floatingAction())
         refreshChrome(page)
@@ -316,6 +318,10 @@ class MainActivity : Activity() {
      */
     fun navScrolled(dy: Int, atTop: Boolean) {
         if (content!!.isMoving) return
+        if (holdNavHidden) {
+            if (atTop) return
+            holdNavHidden = false
+        }
         if (atTop) {
             navTravel = 0
             setNavHidden(false)
@@ -505,7 +511,14 @@ class MainActivity : Activity() {
             }
 
             override fun swipeInside(direction: Int) {
-                if (current >= 0) pages[current].swipeInside(direction)
+                if (current < 0) return
+                // The new part opens at its top; that must not bring the navigation back.
+                holdNavHidden = true
+                // Swiping past the last part brings the navigation back, so the next swipe changes pages.
+                if (!pages[current].swipeInside(direction)) {
+                    holdNavHidden = false
+                    setNavHidden(false)
+                }
             }
         })
         body.addView(

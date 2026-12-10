@@ -155,6 +155,16 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         for (category in categories) if (category.getVisibility() == View.VISIBLE) Ui.stagger(category)
     }
 
+    override fun hasInnerLevels(): Boolean = true
+
+    override fun swipeInside(direction: Int): Boolean {
+        val current = categories.indexOfFirst { it.getVisibility() == View.VISIBLE }
+        val next = current + direction
+        if (current < 0 || next !in CATEGORIES.indices) return false
+        showCategory(CATEGORIES[next])
+        return true
+    }
+
     private fun showCategory(category: String?) {
         categoryBar!!.select(category)
         var before = -1

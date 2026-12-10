@@ -222,8 +222,9 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
                 ) return true
             }
         }
+        // Single-line labels report horizontal scroll range but never scroll by touch.
         return view is EditText || view is SeekBar
-                || view.canScrollHorizontally(direction)
+                || (view !is TextView && view.canScrollHorizontally(direction))
     }
 
     private fun startsInnerSwipe(event: MotionEvent): Boolean {
