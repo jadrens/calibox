@@ -7,6 +7,7 @@ sources="$project_root/android/app/src/main/kotlin/dev/mihomod/bridge"
 kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/AtomicFiles.kt" \
     "$sources/CoreReadiness.kt" \
+    "$sources/Routes.kt" \
     "$sources/app/PendingLogs.kt" \
     "$sources/app/SelectionQueue.kt" \
     "$sources/app/LatencyResults.kt" \

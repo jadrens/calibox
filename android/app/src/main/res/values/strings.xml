@@ -332,6 +332,13 @@
     <string name="profiles_interval_hours">%d h</string>
     <string name="profiles_interval_days">%d d</string>
     <string name="profiles_auto">every %s</string>
+    <string name="vpn_network">VPN network</string>
+    <string name="vpn_bypass_private">Bypass private networks</string>
+    <string name="vpn_bypass_private_hint">LAN, link-local and multicast addresses stay off the VPN, so printers, NAS and casting keep working.</string>
+    <string name="vpn_dns_hijack">DNS hijacking</string>
+    <string name="vpn_dns_hijack_hint">Mihomo answers DNS sent to any server. Off, only the VPN\'s resolver is answered and other DNS traffic follows the rules.</string>
+    <string name="vpn_ipv6">IPv6 through VPN</string>
+    <string name="vpn_ipv6_hint">Off, the VPN carries no IPv6, so apps fall back to IPv4.</string>
     <string name="profiles_scan">Scan QR code</string>
     <string name="profiles_scan_prompt">Point the camera at a subscription QR code</string>
     <string name="profiles_scan_unsupported">The code holds no http(s) subscription link</string>

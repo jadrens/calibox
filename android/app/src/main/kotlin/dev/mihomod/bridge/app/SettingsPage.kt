@@ -512,9 +512,35 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         val hint = Ui.text(a, a.getString(R.string.apps_hint), 12f, R.color.app_on_surface_variant)
         hint.setPadding(0, Ui.dp(a, 6f), 0, 0)
         appsCard!!.addView(hint)
+        appsCard!!.addView(Ui.label(a, a.getString(R.string.vpn_network)))
+        networkSwitch(R.string.vpn_bypass_private, R.string.vpn_bypass_private_hint, "vpn-bypass-private", VpnCore.vpnBypassPrivate(a))
+        networkSwitch(R.string.vpn_dns_hijack, R.string.vpn_dns_hijack_hint, "vpn-dns-hijack", VpnCore.vpnDnsHijack(a))
+        networkSwitch(R.string.vpn_ipv6, R.string.vpn_ipv6_hint, "vpn-ipv6", VpnCore.vpnIpv6(a))
         appsCard!!.setVisibility(if (vpn) View.VISIBLE else View.GONE)
         bindApps()
         return appsCard!!
+    }
+
+    /** Each choice rewrites the runtime profile and reconnects a running VPN.  */
+    private fun networkSwitch(label: Int, hint: Int, key: String, checked: Boolean) {
+        val a = activity
+        val view = Ui.switchRow(a, a.getString(label))
+        view.setChecked(checked)
+        view.setOnCheckedChangeListener { _: CompoundButton?, on: Boolean ->
+            if (ProfileOptions.busy()) {
+                view.setChecked(!on)
+                return@setOnCheckedChangeListener
+            }
+            Ui.setEnabled(view, false)
+            ProfileOptions.change(a, key, on, Runnable {
+                Ui.setEnabled(view, true)
+                val stored = VpnCore.options(a).optBoolean(key, checked)
+                if (view.isChecked() != stored) view.setChecked(stored)
+            })
+        }
+        appsCard!!.addView(view, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
+        val note = Ui.text(a, a.getString(hint), 12f, R.color.app_on_surface_variant)
+        appsCard!!.addView(note)
     }
 
     private fun bindApps() {

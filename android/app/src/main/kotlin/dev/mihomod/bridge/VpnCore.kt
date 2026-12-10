@@ -148,6 +148,15 @@ object VpnCore {
         return if (value == "system" || value == "mixed") value else "gvisor"
     }
 
+    /** VPN routes leave private, link-local and multicast addresses on the local network.  */
+    fun vpnBypassPrivate(context: Context): Boolean = options(context).optBoolean("vpn-bypass-private", false)
+
+    /** Mihomo answers DNS sent to any server, not only the VPN's own resolver.  */
+    fun vpnDnsHijack(context: Context): Boolean = options(context).optBoolean("vpn-dns-hijack", true)
+
+    /** IPv6 is routed into the VPN; off, the VPN has no IPv6 and apps use IPv4.  */
+    fun vpnIpv6(context: Context): Boolean = options(context).optBoolean("vpn-ipv6", true)
+
     /** Where GEO data is downloaded from: a preset name, "custom", or "profile" for no override.  */
     fun geoProvider(context: Context): String {
         return options(context).optString("geo-provider", "profile")
@@ -501,6 +510,8 @@ object VpnCore {
         env.put("MIHOMOD_PREPARE_MODE", if (vpn) "vpn" else "root")
         env.put("MIHOMOD_PREPARE_DEFAULTS", if (compatibilityDefaults(context)) "1" else "0")
         env.put("MIHOMOD_PREPARE_STACK", vpnStack(context))
+        env.put("MIHOMOD_PREPARE_DNS_HIJACK", if (vpnDnsHijack(context)) "1" else "0")
+        env.put("MIHOMOD_PREPARE_IPV6", if (vpnIpv6(context)) "1" else "0")
         val geox = geoX(context)
         if (geox.length() > 0) env.put("MIHOMOD_PREPARE_GEOX", geox.toString())
         try {

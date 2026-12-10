@@ -307,3 +307,22 @@ func TestGeoXOverride(t *testing.T) {
 		t.Fatal("profile geox-url changed without an override")
 	}
 }
+
+func TestVpnNetworkOptions(t *testing.T) {
+	profile := []byte("dns: {enable: true, nameserver: [1.1.1.1]}\nproxies: [{name: p, type: socks5, server: 127.0.0.1, port: 1080}]\n")
+	defer func() { VPNDNSHijackAll, VPNIPv6 = true, true }()
+	VPNDNSHijackAll, VPNIPv6 = false, false
+	data, err := PrepareGeoX(profile, true, true, "mixed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, VPNResolver) || strings.Contains(text, "any:53") || strings.Contains(text, "inet6-address") {
+		t.Fatalf("options not applied:\n%s", text)
+	}
+	VPNDNSHijackAll, VPNIPv6 = true, true
+	data, err = PrepareGeoX(profile, true, true, "mixed", nil)
+	if err != nil || !strings.Contains(string(data), "any:53") || !strings.Contains(string(data), "inet6-address") {
+		t.Fatalf("defaults changed: %v\n%s", err, data)
+	}
+}
