@@ -326,3 +326,28 @@ func TestVpnNetworkOptions(t *testing.T) {
 		t.Fatalf("defaults changed: %v\n%s", err, data)
 	}
 }
+
+func TestOverride(t *testing.T) {
+	profile := []byte("mode: rule\ndns: {enable: true, nameserver: [1.1.1.1], ipv6: true}\n" +
+		"proxies: [{name: p, type: socks5, server: 127.0.0.1, port: 1080}]\nrules:\n  - MATCH,p\n")
+	defer func() { Override = nil }()
+	Override = []byte("mode: global\ndns: {ipv6: false}\nprepend-rules:\n  - DOMAIN,a.com,DIRECT\n")
+	data, err := PrepareGeoX(profile, true, true, "mixed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	dns := config["dns"].(map[string]any)
+	rules := config["rules"].([]any)
+	if config["mode"] != "global" || dns["ipv6"] != false || dns["nameserver"] == nil ||
+		len(rules) != 2 || rules[0] != "DOMAIN,a.com,DIRECT" || rules[1] != "MATCH,p" {
+		t.Fatalf("override not applied:\n%s", data)
+	}
+	Override = []byte("append-rules: nope\n")
+	if _, err := PrepareGeoX(profile, true, true, "mixed", nil); err == nil {
+		t.Fatal("bad override accepted")
+	}
+}

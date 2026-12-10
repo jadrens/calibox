@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.View.OnLongClickListener
 import android.widget.*
+import dev.mihomod.bridge.AtomicFiles
 import dev.mihomod.bridge.R
 import dev.mihomod.bridge.VpnCore
 import dev.mihomod.bridge.VpnCoreService
@@ -288,7 +289,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         runInstall(
             activity.getString(R.string.profiles_switching, entry.name),
             R.string.profile_stage_reading, Installer { vpn: Boolean, progress: Progress? ->
-                VpnCore.useStoredProfile(activity, store, vpn)
+                VpnCore.useStoredProfile(activity, store, ProfileStore.overrideFile(activity, id), vpn)
                 ""
             }, true, Runnable {
             profiles.active = id
@@ -593,6 +594,15 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         val intervalHint = Ui.text(a, a.getString(R.string.profiles_interval_hint), 12f, R.color.app_on_surface_variant)
         intervalHint.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 8f))
         form.addView(intervalHint)
+        var editor: AlertDialog? = null
+        if (entry != null) {
+            val override = Ui.button(a, a.getString(R.string.profiles_override), false)
+            override.setOnClickListener {
+                editor?.dismiss()
+                editOverride(entry)
+            }
+            form.addView(override, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 8f))
+        }
 
         val scroll = ScrollView(a)
         scroll.addView(form)
@@ -604,6 +614,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             .setPositiveButton(if (adding) R.string.profiles_add_download else R.string.profiles_save, null)
         if (!adding) builder.setNeutralButton(R.string.profiles_delete, null)
         val dialog = builder.create()
+        editor = dialog
         dialog.setOnShowListener(OnShowListener { d: DialogInterface? ->
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(View.OnClickListener { v: View? ->
                 val result = Profiles.Entry()
@@ -630,6 +641,72 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         })
         activity.track(dialog, null)
         dialog.show()
+    }
+
+    /** YAML laid over one profile when it runs; empty removes it. Checked with the kernel before it is kept.  */
+    private fun editOverride(entry: Profiles.Entry) {
+        if (busy) return
+        val a = activity
+        val file = ProfileStore.overrideFile(a, entry.id)
+        a.async<String>(Work { if (file.isFile()) file.readText() else "" }, Done { current: String ->
+            val form = Ui.vertical(a)
+            val pad = Ui.dp(a, 22f)
+            form.setPadding(pad, Ui.dp(a, 8f), pad, 0)
+            val hint = Ui.text(a, a.getString(R.string.profiles_override_hint), 12f, R.color.app_on_surface_variant)
+            hint.setPadding(0, 0, 0, Ui.dp(a, 8f))
+            form.addView(hint)
+            val text = Ui.input(a, "dns:\n  enhanced-mode: redir-host\nprepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT", false)
+            text.setSingleLine(false)
+            text.setInputType(
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            )
+            text.setMinLines(8)
+            text.setGravity(Gravity.TOP or Gravity.START)
+            text.setTypeface(Typeface.MONOSPACE)
+            text.setText(current)
+            form.addView(text, Ui.matchWidth())
+            val scroll = ScrollView(a)
+            scroll.addView(form)
+            val dialog = AlertDialog.Builder(a)
+                .setTitle(a.getString(R.string.profiles_override_title, entry.name))
+                .setView(scroll)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.profiles_save) { _, _ -> saveOverride(entry, text.getText().toString()) }
+                .create()
+            activity.track(dialog, null)
+            dialog.show()
+        })
+    }
+
+    private fun saveOverride(entry: Profiles.Entry, text: String) {
+        if (busy) return
+        val a = activity
+        val file = ProfileStore.overrideFile(a, entry.id)
+        val active = entry.id == profiles.active
+        busy = true
+        a.async<Boolean>(Work {
+            val vpn = VpnCore.vpnMode(a)
+            val staged = AtomicFiles.stage(file)
+            try {
+                if (text.isBlank()) staged.delete() else staged.writeText(text.trimEnd() + "\n")
+                VpnCore.testProfile(a, ProfileStore.file(a, entry.id), if (staged.isFile()) staged else null, vpn)
+                if (staged.isFile()) AtomicFiles.replace(staged, file) else file.delete()
+            } finally {
+                staged.delete()
+            }
+            if (!active) return@Work false
+            VpnCore.useOverride(a, file, vpn)
+            if (!Deployer.currentStatus(a).daemonRunning) return@Work false
+            if (vpn) VpnCoreService.restart(a) else Deployer.restart()
+            true
+        }, Done { restarting: Boolean ->
+            busy = false
+            a.toast(a.getString(if (restarting) R.string.profile_options_restarting else R.string.profiles_override_saved))
+            if (restarting) a.refreshEndpoint(Runnable { a.coreChanged() })
+        }, Done { error: Exception ->
+            busy = false
+            a.toast(a.getString(R.string.core_change_failed, MainActivity.message(error)))
+        })
     }
 
     /** What is wrong with the editor's values, or null.  */

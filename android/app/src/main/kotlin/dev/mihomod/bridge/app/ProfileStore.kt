@@ -28,6 +28,11 @@ internal object ProfileStore {
         return File(dir(context), id + ".yaml")
     }
 
+    /** The YAML laid over a profile when it runs; absent when it has none.  */
+    fun overrideFile(context: Context, id: String?): File {
+        return File(dir(context), id + ".override.yaml")
+    }
+
     private fun index(context: Context): File {
         return File(dir(context), "profiles.json")
     }
@@ -83,6 +88,7 @@ internal object ProfileStore {
         val file = file(context, id)
         file.delete()
         File(file.getPath() + ".bak").delete()
+        overrideFile(context, id).delete()
     }
 
     @Throws(IOException::class)

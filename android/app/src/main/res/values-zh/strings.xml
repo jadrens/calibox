@@ -332,6 +332,10 @@
     <string name="vpn_dns_hijack_hint">发往任何服务器的 DNS 都由 Mihomo 应答。关闭后只应答 VPN 自带的 DNS，其他 DNS 流量按规则走。</string>
     <string name="vpn_ipv6">IPv6 走 VPN</string>
     <string name="vpn_ipv6_hint">关闭后 VPN 不承载 IPv6，应用会改用 IPv4 连接。</string>
+    <string name="profiles_override">配置覆写</string>
+    <string name="profiles_override_title">覆写 · %s</string>
+    <string name="profiles_override_hint">每次运行这份配置时叠加的 YAML，订阅更新后仍然生效。映射逐项合并，其他值直接替换；prepend-rules 和 append-rules 把规则加在原有规则之前或之后。留空即删除覆写。</string>
+    <string name="profiles_override_saved">覆写已保存</string>
     <string name="profiles_scan">扫码导入</string>
     <string name="profiles_scan_prompt">将摄像头对准订阅二维码</string>
     <string name="profiles_scan_unsupported">二维码里没有 http(s) 订阅链接</string>
