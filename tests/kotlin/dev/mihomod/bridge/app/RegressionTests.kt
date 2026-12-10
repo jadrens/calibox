@@ -316,6 +316,15 @@ object RegressionTests {
         check("" == Profiles.nameForUrl("not a url"), "no name from junk")
         check("work" == Profiles.nameForFile("primary:Download/work.YAML"), "name from file")
         check("a.b" == Profiles.nameForFile("a.b.yml"), "only the yaml extension goes")
+        val due = Profiles()
+        val stale = due.add("a", "https://a/sub").apply { interval = 6; updated = 0 }
+        val fresh = due.add("b", "https://b/sub").apply { interval = 6; updated = 10 * 3_600_000L }
+        val off = due.add("c", "https://c/sub").apply { interval = 0 }
+        val local = due.add("d", "").apply { interval = 6 }
+        due.active = fresh.id
+        check(due.due(12 * 3_600_000L) == listOf(stale), "only stale subscriptions with an interval are due")
+        check(due.due(17 * 3_600_000L) == listOf(fresh, stale), "the profile in use updates first")
+        check(off.id != local.id, "distinct")
     }
 
     @Throws(Exception::class)

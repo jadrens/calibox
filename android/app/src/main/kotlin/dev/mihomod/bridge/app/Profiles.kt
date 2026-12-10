@@ -22,6 +22,9 @@ internal class Profiles {
         /** When the content last changed, in ms; 0 if it never has.  */
         var updated: Long = 0
 
+        /** Hours between automatic updates of a subscription; 0 turns them off.  */
+        var interval: Int = 0
+
         fun remote(): Boolean {
             return !url.isEmpty()
         }
@@ -39,6 +42,12 @@ internal class Profiles {
 
     fun active(): Entry? {
         return get(active)
+    }
+
+    /** Subscriptions whose automatic update interval has passed, the one in use first.  */
+    fun due(now: Long): List<Entry> {
+        return list.filter { it.remote() && it.interval > 0 && now - it.updated >= it.interval * 3_600_000L }
+            .sortedBy { if (it.id == active) 0 else 1 }
     }
 
     /** A new entry with a fresh id and a name that no other profile has.  */

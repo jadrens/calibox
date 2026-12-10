@@ -304,6 +304,12 @@
     <string name="profiles_default_name">Default</string>
     <string name="profiles_index_broken">The profile list is unreadable</string>
     <string name="profiles_stored">Checked and saved; the profile in use is unchanged</string>
+    <string name="profiles_interval_label">Update automatically</string>
+    <string name="profiles_interval_hint">Checked when the app opens and when this page is shown. A failed update keeps the current file.</string>
+    <string name="profiles_interval_off">Off</string>
+    <string name="profiles_interval_hours">%d h</string>
+    <string name="profiles_interval_days">%d d</string>
+    <string name="profiles_auto">every %s</string>
     <string name="profiles_url_needed">Enter an http(s) subscription URL</string>
 
     <!-- Settings: appearance -->
