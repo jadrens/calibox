@@ -98,6 +98,20 @@ internal class Profiles {
     }
 
     companion object {
+        /** The subscription URL in a scanned code: a plain http(s) link or clash://install-config?url=…  */
+        fun urlFromScan(text: String): String? {
+            val value = text.trim()
+            if (value.startsWith("http://", true) || value.startsWith("https://", true)) return value
+            val match = Regex("^(clash|clashmeta|mihomo|flclash)://install-config\\?(.*)$", RegexOption.IGNORE_CASE).find(value)
+                ?: return null
+            for (part in match.groupValues[2].split('&')) {
+                if (!part.startsWith("url=")) continue
+                val url = java.net.URLDecoder.decode(part.substring(4), "UTF-8")
+                return if (url.startsWith("http://", true) || url.startsWith("https://", true)) url else null
+            }
+            return null
+        }
+
         /** The host of a subscription URL without "www.", as a default name; "" if there is none.  */
         fun nameForUrl(url: String): String {
             try {

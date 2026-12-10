@@ -325,6 +325,11 @@
     <string name="profiles_interval_hours">%d 小时</string>
     <string name="profiles_interval_days">%d 天</string>
     <string name="profiles_auto">每 %s</string>
+    <string name="profiles_scan">扫码导入</string>
+    <string name="profiles_scan_prompt">将摄像头对准订阅二维码</string>
+    <string name="profiles_scan_unsupported">二维码里没有 http(s) 订阅链接</string>
+    <string name="onboard_title">欢迎使用 calibox</string>
+    <string name="onboard_message">calibox 默认以 VPN 方式运行 Mihomo，不需要 Root。先添加一个配置：扫码、粘贴订阅链接或导入文件。以后可以在设置里改用 Root 模式。</string>
     <string name="profiles_url_needed">请填写 http(s) 订阅链接</string>
 
     <!-- Settings: appearance -->

@@ -332,6 +332,11 @@
     <string name="profiles_interval_hours">%d h</string>
     <string name="profiles_interval_days">%d d</string>
     <string name="profiles_auto">every %s</string>
+    <string name="profiles_scan">Scan QR code</string>
+    <string name="profiles_scan_prompt">Point the camera at a subscription QR code</string>
+    <string name="profiles_scan_unsupported">The code holds no http(s) subscription link</string>
+    <string name="onboard_title">Welcome to calibox</string>
+    <string name="onboard_message">calibox runs Mihomo as a VPN without root. Add a profile to start: scan a QR code, paste a subscription link or import a file. Root mode can be turned on later in Settings.</string>
     <string name="profiles_url_needed">Enter an http(s) subscription URL</string>
 
     <!-- Settings: appearance -->

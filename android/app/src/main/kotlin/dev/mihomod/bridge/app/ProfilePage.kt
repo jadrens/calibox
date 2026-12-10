@@ -386,6 +386,61 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         )
     }
 
+    override fun addActions(bar: LinearLayout) {
+        val scan = Ui.iconButton(activity, R.drawable.ic_qr_scan, activity.getString(R.string.profiles_scan))
+        scan.setOnClickListener { scanQr() }
+        bar.addView(scan)
+    }
+
+    /** The ways to add a profile, offered from the home screen and on first launch.  */
+    fun chooseSource(title: String?, message: String?) {
+        val a = activity
+        val items = arrayOf(
+            a.getString(R.string.profiles_scan), a.getString(R.string.profiles_add_url), a.getString(R.string.profiles_import)
+        )
+        val builder = AlertDialog.Builder(a).setTitle(title ?: a.getString(R.string.status_import_profile))
+        if (message != null) {
+            // A message and a list can't share one dialog, so the choices become buttons.
+            builder.setMessage(message)
+                .setPositiveButton(items[1]) { _, _ -> edit(null, null) }
+                .setNeutralButton(items[0]) { _, _ -> scanQr() }
+                .setNegativeButton(items[2]) { _, _ -> pickProfile() }
+        } else {
+            builder.setItems(items) { _, which ->
+                when (which) {
+                    0 -> scanQr()
+                    1 -> edit(null, null)
+                    else -> pickProfile()
+                }
+            }.setNegativeButton(R.string.cancel, null)
+        }
+        builder.show()
+    }
+
+    fun scanQr() {
+        if (busy) return
+        com.google.zxing.integration.android.IntentIntegrator(activity)
+            .setDesiredBarcodeFormats(com.google.zxing.integration.android.IntentIntegrator.QR_CODE)
+            .setPrompt(activity.getString(R.string.profiles_scan_prompt))
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .initiateScan()
+    }
+
+    /** A scanned subscription opens the add dialog filled in, so it is checked before saving.  */
+    fun scanned(text: String) {
+        val url = Profiles.urlFromScan(text)
+        if (url == null) {
+            activity.toast(activity.getString(R.string.profiles_scan_unsupported))
+            return
+        }
+        val draft = Profiles.Entry()
+        draft.id = ""
+        draft.name = ""
+        draft.url = url
+        edit(null, draft)
+    }
+
     @Suppress("deprecation")
     private fun pickProfile() {
         val intent: Intent? = Intent(Intent.ACTION_OPEN_DOCUMENT)
