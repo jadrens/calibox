@@ -1,9 +1,9 @@
 {
   "mihomo": {
-    "version": "v1.19.34",
-    "source": "https://github.com/MetaCubeX/mihomo/tree/0455d0d28c4526937380505153e65a843d8612e8",
-    "source_archive": "https://api.github.com/repos/MetaCubeX/mihomo/tarball/0455d0d28c4526937380505153e65a843d8612e8",
+    "version": "v1.19.34-jadrens",
+    "source": "https://github.com/jadrens/mihomo/tree/c6ede6edaeac769457c873bfe543f6c896227f78",
+    "source_archive": "https://api.github.com/repos/jadrens/mihomo/tarball/c6ede6edaeac769457c873bfe543f6c896227f78",
     "license": "GPL-3.0",
-    "source_sha256": "a6a5542bbe4e53d3ded82cf21f8dd31185cb3c2da1dbb223f07c05b97a1bf905"
+    "source_sha256": "95c13c3ce7891963df011e98fc1e805774bee02cc383ae3c7392aee9a19f67d0"
   }
 }
