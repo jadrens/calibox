@@ -28,6 +28,9 @@ func init() {
 		mihomodbridge.VPNDNSHijackAll = os.Getenv("MIHOMOD_PREPARE_DNS_HIJACK") != "0"
 		mihomodbridge.VPNIPv6 = os.Getenv("MIHOMOD_PREPARE_IPV6") != "0"
 		geox, err := mihomodbridge.ParseGeoX(os.Getenv("MIHOMOD_PREPARE_GEOX"))
+		if path := os.Getenv("MIHOMOD_PREPARE_OVERRIDE"); err == nil && path != "" {
+			mihomodbridge.Override, err = os.ReadFile(path)
+		}
 		if err == nil {
 			err = mihomodbridge.PrepareFile(input, os.Getenv("MIHOMOD_PREPARE_OUTPUT"),
 				os.Getenv("MIHOMOD_PREPARE_MODE") == "vpn",

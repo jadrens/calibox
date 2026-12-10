@@ -105,6 +105,59 @@ var (
 	VPNIPv6 = true
 )
 
+// Override is a per-profile YAML mapping laid over the profile: mappings merge key by key,
+// other values replace, and prepend-rules / append-rules extend the rule list.
+var Override []byte
+
+func applyOverride(config map[string]any, data []byte) error {
+	var layer map[string]any
+	if err := yaml.Unmarshal(data, &layer); err != nil {
+		return err
+	}
+	rules := func(key string) ([]any, error) {
+		value, exists := layer[key]
+		delete(layer, key)
+		if !exists || value == nil {
+			return nil, nil
+		}
+		list, ok := value.([]any)
+		if !ok {
+			return nil, fmt.Errorf("%s must be a list", key)
+		}
+		return list, nil
+	}
+	prepend, err := rules("prepend-rules")
+	if err != nil {
+		return err
+	}
+	appended, err := rules("append-rules")
+	if err != nil {
+		return err
+	}
+	mergeLayer(config, layer)
+	if len(prepend)+len(appended) > 0 {
+		existing, ok := config["rules"].([]any)
+		if config["rules"] != nil && !ok {
+			return fmt.Errorf("rules must be a list")
+		}
+		combined := append(append([]any{}, prepend...), existing...)
+		config["rules"] = append(combined, appended...)
+	}
+	return nil
+}
+
+func mergeLayer(target, layer map[string]any) {
+	for key, value := range layer {
+		if child, ok := value.(map[string]any); ok {
+			if existing, ok := target[key].(map[string]any); ok {
+				mergeLayer(existing, child)
+				continue
+			}
+		}
+		target[key] = value
+	}
+}
+
 // VPNResolver is the DNS server the VpnService hands to Android.
 const VPNResolver = "172.19.0.2:53"
 
@@ -132,6 +185,11 @@ func PrepareGeoX(profile []byte, vpn, defaults bool, stack string, geox map[stri
 	}
 	if err := document.Decode(&config); err != nil {
 		return nil, err
+	}
+	if len(Override) > 0 {
+		if err := applyOverride(config, Override); err != nil {
+			return nil, fmt.Errorf("override: %w", err)
+		}
 	}
 	if defaults {
 		if !portInUse(config, 7890) {

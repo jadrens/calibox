@@ -450,7 +450,7 @@ object VpnCore {
      */
     @Synchronized
     @Throws(IOException::class)
-    fun useStoredProfile(context: Context, store: File, vpn: kotlin.Boolean) {
+    fun useStoredProfile(context: Context, store: File, override: File?, vpn: kotlin.Boolean) {
         val dir = dir(context)
         if (!dir.isDirectory() && !dir.mkdirs()) throw IOException(Lang.text(R.string.err_stage_dir))
         installGeoData(context)
@@ -458,9 +458,10 @@ object VpnCore {
         val current = profile(context)
         val shared = AtomicFiles.stage(current)
         try {
-            prepareProfile(context, store, test, vpn)
+            prepareProfile(context, store, test, vpn, override)
             copyFile(store, shared)
             AtomicFiles.replaceWithBackup(shared, current)
+            shareOverride(context, override)
             writeRuntime(context, vpn)
             ServiceWidget.refresh(context)
         } finally {
@@ -502,7 +503,61 @@ object VpnCore {
     }
 
     @Throws(IOException::class)
-    private fun prepareProfile(context: Context, input: File, output: File, vpn: kotlin.Boolean) {
+    /** The override the profile in use runs with; absent when it has none.  */
+    fun overrideFile(context: Context): File {
+        return File(storage(context), "profile-override.yaml")
+    }
+
+    /** Checks `store` with `override` laid over it, exactly as it would run.  */
+    @Synchronized
+    @Throws(IOException::class)
+    fun testProfile(context: Context, store: File, override: File?, vpn: kotlin.Boolean) {
+        val dir = dir(context)
+        if (!dir.isDirectory() && !dir.mkdirs()) throw IOException(Lang.text(R.string.err_stage_dir))
+        installGeoData(context)
+        val test = AtomicFiles.stage(File(dir, "config.test.yaml"))
+        try {
+            prepareProfile(context, store, test, vpn, override)
+            try {
+                exec(
+                    context, 120, kernel(context).getAbsolutePath(), "-t",
+                    "-d", workDir(context).getAbsolutePath(), "-f", test.getAbsolutePath()
+                )
+            } catch (e: ExecException) {
+                throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 8)), e)
+            }
+        } finally {
+            test.delete()
+        }
+    }
+
+    /** Makes `override` (null or missing: none) the one in use and regenerates the runtime copy.  */
+    @Synchronized
+    @Throws(IOException::class)
+    fun useOverride(context: Context, override: File?, vpn: kotlin.Boolean) {
+        shareOverride(context, override)
+        writeRuntime(context, vpn)
+    }
+
+    private fun shareOverride(context: Context, override: File?) {
+        val shared = overrideFile(context)
+        if (override == null || !override.isFile()) {
+            shared.delete()
+            return
+        }
+        val staged = AtomicFiles.stage(shared)
+        try {
+            copyFile(override, staged)
+            AtomicFiles.replace(staged, shared)
+        } finally {
+            staged.delete()
+        }
+    }
+
+    private fun prepareProfile(
+        context: Context, input: File, output: File, vpn: kotlin.Boolean,
+        override: File? = overrideFile(context)
+    ) {
         val staged = AtomicFiles.stage(output)
         val env: MutableMap<String?, String?> = HashMap<String?, String?>()
         env.put("MIHOMOD_PREPARE_INPUT", input.getAbsolutePath())
@@ -512,6 +567,7 @@ object VpnCore {
         env.put("MIHOMOD_PREPARE_STACK", vpnStack(context))
         env.put("MIHOMOD_PREPARE_DNS_HIJACK", if (vpnDnsHijack(context)) "1" else "0")
         env.put("MIHOMOD_PREPARE_IPV6", if (vpnIpv6(context)) "1" else "0")
+        if (override != null && override.length() > 0) env.put("MIHOMOD_PREPARE_OVERRIDE", override.getAbsolutePath())
         val geox = geoX(context)
         if (geox.length() > 0) env.put("MIHOMOD_PREPARE_GEOX", geox.toString())
         try {
