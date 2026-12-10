@@ -83,6 +83,8 @@
     <string name="vpn_api_timeout">VPN 内核在 120 秒内未报告 TUN 已启用</string>
     <string name="proxies_search">搜索节点或组（空格分隔多个词）</string>
     <string name="proxies_sort">排序</string>
+    <string name="proxies_locate">定位当前节点</string>
+    <string name="proxies_locate_none">没有正在使用节点的代理组</string>
     <string name="proxies_hide_dead">隐藏不可用节点</string>
     <string name="proxies_hidden">已隐藏不可用节点</string>
     <string name="proxies_show_all">显示全部节点</string>

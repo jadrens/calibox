@@ -102,6 +102,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     private var columns = 2
     private var loading = false
     private var pullToRefresh: PullToRefresh? = null
+    private var list: ListView? = null
+    private var located = -1
     private var sortButton: ImageView? = null
     private var hideButton: ImageView? = null
     private var menu: PopupWindow? = null
@@ -132,6 +134,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         list.setPadding(pad, 0, pad, pad)
         activity.floatAbove(list)
         list.setAdapter(adapter)
+        this.list = list
         pullToRefresh = PullToRefresh(list)
         column.addView(
             pullToRefresh, LinearLayout.LayoutParams(
@@ -272,6 +275,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             activity.getString(R.string.refresh)
         )
         refresh.setOnClickListener(View.OnClickListener { v: View? -> refreshProxies() })
+        val locate = Ui.iconButton(activity, R.drawable.ic_my_location, activity.getString(R.string.proxies_locate))
+        locate.setOnClickListener(View.OnClickListener { v: View? -> locate() })
+        bar.addView(locate)
         bar.addView(sortButton)
         bar.addView(hideButton)
         bar.addView(refresh)
@@ -331,6 +337,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
 
     override fun onShow() {
         // Display preferences can change while this page's views are kept alive.
+        located = -1
         rebuild()
         load()
     }
@@ -687,6 +694,49 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         if (allowDirectLanding() || !isLanding(name)) return false
         val group = if (groupName == null) null else proxies.get(groupName)
         return group == null || name != group.now
+    }
+
+    /** Rows showing the node a group currently uses, in list order.  */
+    private fun currentRows(): List<Int> {
+        return rows.indices.filter { i ->
+            val row = rows[i]
+            val now = proxies[row.group]?.now
+            row.kind == NODES_ROW && !now.isNullOrEmpty()
+                    && row.nodes!!.any { it == now || it == RelayNames.base(now) }
+        }
+    }
+
+    /**
+     * Scrolls to the node in use. Each tap moves on to the next open group below; when no open
+     * group shows one, the first selectable group (and its drawer) is opened.
+     */
+    private fun locate() {
+        var found = currentRows()
+        if (found.isEmpty()) {
+            val group = groups.firstOrNull { val p = proxies[it]; p != null && SELECTABLE.contains(p.type) && p.now.isNotEmpty() }
+            if (group != null) {
+                val keys = mutableListOf<String>(group)
+                val matcher = DRAWER.matcher(group)
+                if (Prefs.get(activity).getBoolean(Prefs.FOLD_GROUPS, true) && matcher.matches()
+                    && matcher.group(2).isNotBlank()
+                ) keys.add("drawer:" + matcher.group(2).trim())
+                if (segments().isNotEmpty()) searchCollapsed.removeAll(keys.toSet())
+                else {
+                    expanded.addAll(keys)
+                    Prefs.get(activity).edit().putStringSet(Prefs.EXPANDED, HashSet<String?>(expanded)).apply()
+                }
+                rebuild()
+                found = currentRows()
+            }
+        }
+        val view = list
+        if (found.isEmpty() || view == null) {
+            activity.toast(activity.getString(R.string.proxies_locate_none))
+            return
+        }
+        val target = found.firstOrNull { it > located } ?: found[0]
+        located = target
+        view.post { view.smoothScrollToPositionFromTop(target, Ui.dp(activity, 48f), 250) }
     }
 
     private fun toggle(key: String?) {
