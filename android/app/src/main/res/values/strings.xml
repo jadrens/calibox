@@ -85,6 +85,8 @@
     <string name="vpn_api_timeout">The VPN core did not report an active TUN within 120 seconds</string>
     <string name="proxies_search">Search nodes or groups (separate words with spaces)</string>
     <string name="proxies_sort">Sort</string>
+    <string name="proxies_locate">Locate current node</string>
+    <string name="proxies_locate_none">No group has a node in use</string>
     <string name="proxies_hide_dead">Hide unavailable nodes</string>
     <string name="proxies_hidden">Unavailable nodes hidden</string>
     <string name="proxies_show_all">Showing all nodes</string>
