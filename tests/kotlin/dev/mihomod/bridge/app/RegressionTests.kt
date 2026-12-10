@@ -342,7 +342,7 @@ object RegressionTests {
         check(bypass.size == 8 && "11.0.0.0/8" in bypass && "0.0.0.0/5" in bypass && "128.0.0.0/1" in bypass, "ipv4 complement")
         val v6 = dev.mihomod.bridge.Routes.complement(dev.mihomod.bridge.Routes.LOCAL6, true).map { it.toString() }
         check(dev.mihomod.bridge.Routes.network("172.19.0.1", 30).toString() == "172.19.0.0/30", "route network")
-        check("::/1" in v6 && v6.none { it.startsWith("fc") || it.startsWith("fe8") }, "ipv6 complement")
+        check(v6.any { it.endsWith("/1") && java.net.InetAddress.getByName(it.substringBefore('/')) == java.net.InetAddress.getByName("::") } && v6.none { it.startsWith("fc") || it.startsWith("fe8") }, "ipv6 complement")
         check(Profiles.urlFromScan(" https://a/sub ") == "https://a/sub", "plain link scanned")
         check(Profiles.urlFromScan("clash://install-config?url=https%3A%2F%2Fa%2Fs%3Ft%3D1&name=x") == "https://a/s?t=1", "clash install link")
         check(Profiles.urlFromScan("vmess://abc") == null && Profiles.urlFromScan("clash://install-config?url=file%3A%2F%2Fx") == null, "unsupported codes")
