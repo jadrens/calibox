@@ -165,8 +165,8 @@
     <string name="logs_clear">清空</string>
     <string name="logs_stream_failed">无法连接日志流，3 秒后重试</string>
     <string name="logs_no_match">没有匹配的日志</string>
-    <string name="logs_load_file">读取日志文件</string>
-    <string name="logs_file_loaded">已显示日志文件最后 %1$d 行，点播放恢复实时日志</string>
+    <string name="logs_load_file">历史日志</string>
+    <string name="logs_file_loaded">已显示 %1$d 条历史日志，点播放恢复实时日志</string>
     <string name="logs_file_empty">日志文件为空：内核只按自身的日志级别（“设置 → 内核”）写入</string>
     <string name="logs_file_failed">读取日志文件失败：%1$s</string>
 

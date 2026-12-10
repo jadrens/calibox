@@ -73,6 +73,31 @@ object VpnCore {
         return File(dir(context), "mihomo.log")
     }
 
+    /** mihomo.log and its rotated copies, oldest first.  */
+    fun logFiles(context: Context): List<File> {
+        val log = log(context)
+        return (LOG_BACKUPS downTo 1).map { File(log.path + "." + it) } + log
+    }
+
+    /**
+     * Keeps mihomo.log under 2 MiB with five older copies, like the root daemon. The kernel
+     * appends, so after the copy the truncate makes its next write land at the start.
+     */
+    fun rotateLog(context: Context) {
+        val log = log(context)
+        if (log.length() <= LOG_LIMIT) return
+        val files = logFiles(context)
+        try {
+            for (i in 0 until files.size - 2) files[i + 1].renameTo(files[i])
+            log.copyTo(files[files.size - 2], true)
+        } catch (ignored: IOException) {
+        }
+        java.io.RandomAccessFile(log, "rw").use { it.setLength(0) }
+    }
+
+    private const val LOG_LIMIT = 2L * 1024 * 1024
+    private const val LOG_BACKUPS = 5
+
     fun runtime(context: Context): File {
         return File(dir(context), "config.yaml")
     }

@@ -289,7 +289,16 @@ class VpnCoreService : VpnService() {
                 synchronized(lock) {
                     if (answered && activeWorker() && !restartRequested && process.isAlive()) VpnCore.markReady(this)
                 }
-                val code = process.waitFor()
+                var exited = false
+                while (!exited) {
+                    exited = process.waitFor(1, TimeUnit.MINUTES)
+                    try {
+                        VpnCore.rotateLog(this)
+                    } catch (e: IOException) {
+                        Log.w(TAG, "rotating the log failed", e)
+                    }
+                }
+                val code = process.exitValue()
                 if (!activeWorker()) break
                 if (restartPending()) continue
                 synchronized(lock) {
@@ -546,9 +555,11 @@ class VpnCoreService : VpnService() {
             command.add("-ext-ctl")
             command.add(VpnCore.DEFAULT_CONTROLLER)
         }
+        // Appended, not replaced, so the log history survives restarts.
+        VpnCore.rotateLog(this)
         val log = VpnCore.log(this)
         val builder = ProcessBuilder(command).directory(VpnCore.workDir(this))
-            .redirectErrorStream(true).redirectOutput(log)
+            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
         synchronized(lock) {
             if (!activeWorker() || protector == null) throw InterruptedException()
             // Protected from the start: the VPN can be switched on while the core runs.
