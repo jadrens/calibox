@@ -115,7 +115,13 @@
     </plurals>
 
     <!-- Connections -->
-    <string name="conn_filter">按主机、进程、规则或节点筛选</string>
+    <string name="conn_filter">筛选：关键词、host: app: rule: node: net:、-排除</string>
+    <string name="conn_filter_title">筛选</string>
+    <string name="conn_filter_host">只看主机 %s</string>
+    <string name="conn_filter_app">只看应用 %s</string>
+    <string name="conn_filter_rule">只看规则 %s</string>
+    <string name="conn_filter_node">只看节点 %s</string>
+    <string name="conn_filter_not_host">隐藏主机 %s</string>
     <string name="conn_sort_newest">最新</string>
     <string name="conn_sort_download">下载量</string>
     <string name="conn_sort_upload">上传量</string>
@@ -139,7 +145,7 @@
     </plurals>
 
     <!-- Logs -->
-    <string name="logs_filter">筛选日志</string>
+    <string name="logs_filter">筛选日志：关键词、level:、-排除</string>
     <string name="logs_waiting">等待日志…</string>
     <string name="logs_pause">暂停</string>
     <string name="logs_clear">清空</string>

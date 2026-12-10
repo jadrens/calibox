@@ -119,7 +119,13 @@
     </plurals>
 
     <!-- Connections -->
-    <string name="conn_filter">Filter by host, process, rule or node</string>
+    <string name="conn_filter">Filter: words, host: app: rule: node: net:, -exclude</string>
+    <string name="conn_filter_title">Filter</string>
+    <string name="conn_filter_host">Only host %s</string>
+    <string name="conn_filter_app">Only app %s</string>
+    <string name="conn_filter_rule">Only rule %s</string>
+    <string name="conn_filter_node">Only node %s</string>
+    <string name="conn_filter_not_host">Hide host %s</string>
     <string name="conn_sort_newest">Newest</string>
     <string name="conn_sort_download">Download</string>
     <string name="conn_sort_upload">Upload</string>
@@ -145,7 +151,7 @@
     </plurals>
 
     <!-- Logs -->
-    <string name="logs_filter">Filter logs</string>
+    <string name="logs_filter">Filter logs: words, level:, -exclude</string>
     <string name="logs_waiting">Waiting for logs…</string>
     <string name="logs_pause">Pause</string>
     <string name="logs_clear">Clear</string>

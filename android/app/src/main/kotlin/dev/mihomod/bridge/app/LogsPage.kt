@@ -48,7 +48,7 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
     private var stream: Closeable? = null
     private var streamKey: String? = null
     private var paused = false
-    private var filter = ""
+    private var filter = QueryFilter.parse("")
     private var empty: TextView? = null
     private var pauseButton: ImageView? = null
 
@@ -77,7 +77,7 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
         column.addView(levels, Ui.margins(Ui.matchWidth(), activity, 16f, 4f, 16f, 8f))
         val search = SearchBar(activity, activity.getString(R.string.logs_filter))
             .listener(QueryListener { text: String ->
-                filter = text!!.trim { it <= ' ' }.lowercase()
+                filter = QueryFilter.parse(text)
                 apply()
             })
         column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16f, 0f, 16f, 8f))
@@ -238,9 +238,8 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
     private fun apply() {
         visibleEntries.clear()
         for (entry in entries) {
-            if (filter.isEmpty() || entry.payload.lowercase().contains(filter)
-                || entry.level.contains(filter)
-            ) visibleEntries.add(entry)
+            if (filter.isEmpty() || filter.matches(mapOf("level" to entry.level, "msg" to entry.payload)))
+                visibleEntries.add(entry)
         }
         if (empty != null) {
             empty!!.setVisibility(if (visibleEntries.isEmpty()) View.VISIBLE else View.GONE)

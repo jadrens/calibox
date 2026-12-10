@@ -35,6 +35,7 @@ object RegressionTests {
         profileDownloadOptions()
         accentPalettes()
         profileList()
+        queryFilter()
         paging()
         println("Regression tests passed")
     }
@@ -289,6 +290,17 @@ object RegressionTests {
             total += weights[i] * c
         }
         return total
+    }
+
+    private fun queryFilter() {
+        val conn = mapOf<String, String?>("host" to "api.github.com:443", "app" to "Chrome", "node" to "TW HK", "net" to "TCP")
+        check(QueryFilter.parse("").matches(conn), "empty matches all")
+        check(QueryFilter.parse("github host:api app:chrome").matches(conn), "terms combine")
+        check(!QueryFilter.parse("github app:firefox").matches(conn), "every term must match")
+        check(!QueryFilter.parse("-host:github").matches(conn), "exclusion")
+        check(QueryFilter.parse("node:\"tw hk\" -net:udp").matches(conn), "quoted value")
+        check(QueryFilter.parse("443").matches(conn) && !QueryFilter.parse("http:x").matches(conn), "unknown field is plain text")
+        check(QueryFilter.term("node", "TW HK") == "node:\"TW HK\"", "term quotes spaces")
     }
 
     private fun profileList() {
