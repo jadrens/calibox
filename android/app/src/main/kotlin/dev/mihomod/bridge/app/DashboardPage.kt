@@ -48,9 +48,11 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
 
     override fun hasInnerLevels(): Boolean = true
 
-    override fun swipeInside(direction: Int) {
+    override fun swipeInside(direction: Int): Boolean {
         val next = selected + direction
-        if (next in TABS.indices) show(TABS[next])
+        if (next !in TABS.indices) return false
+        show(TABS[next])
+        return true
     }
 
     override fun build(): View {
