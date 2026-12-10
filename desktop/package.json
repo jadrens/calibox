@@ -1,7 +1,8 @@
 {
   "name": "calibox",
   "version": "0.1.0",
-  "description": "Cross-platform Tauri desktop client for Mihomo (port of mihomo-android)",
+  "description": "Cross-platform Tauri desktop client for Mihomo (desktop port of the calibox Android app)",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",

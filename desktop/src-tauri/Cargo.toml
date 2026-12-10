@@ -3,6 +3,8 @@ name = "calibox"
 version = "0.1.0"
 description = "Cross-platform Tauri desktop client for Mihomo"
 authors = ["calimoe"]
+license = "MIT"
+repository = "https://github.com/jadrens/calibox"
 edition = "2021"
 
 [lib]

@@ -2,11 +2,13 @@
   <img src="../assets/calibox-icon.svg" width="112" height="112" alt="calibox 启动器图标">
 </p>
 <h1 align="center">calibox</h1>
-<p align="center"><strong>支持免 Root 与 Root 模式的 Android 原生 Mihomo 客户端。</strong></p>
+<p align="center"><strong>支持 Android（免 Root 与 Root 模式）和 Windows 的 Mihomo 客户端。</strong></p>
 <p align="center">
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub 发布页"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android 构建"></a>
+  <a href="https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml/badge.svg?branch=main" alt="Windows 构建"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 及以上，arm64-v8a"></a>
+  <a href="#windows-桌面客户端"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
   <a href="#许可证"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox：MIT"></a>
   <a href="#许可证"><img src="https://img.shields.io/badge/Mihomo%20core-GPL--3.0-blue" alt="Mihomo 内核：GPL-3.0"></a>
 </p>
@@ -53,14 +55,31 @@ bash tests/run.sh
 
 宿主机测试需要将 Kotlin 2.2.10 编译器（`kotlinc`）加入 `PATH`。请先运行 `./build.sh` 生成 APK 所需文件，再运行 Gradle Lint。守护进程配置、配置文件存储与迁移、自定义内核构建等说明见[技术参考](technical-reference.md)。
 
+## Windows 桌面客户端
+
+[`desktop/`](../../desktop/) 是 calibox 桌面客户端，使用 Tauri 2、Rust、React 和 TypeScript 构建。它以 sidecar 方式运行同一个 Mihomo 内核，并提供系统托盘、系统代理与 TUN 开关、配置管理、连接、日志和 WebDAV 备份。
+
+- **下载：**在 [Windows 构建记录](https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml) 中选择一次成功的构建，下载 `calibox-windows-x64` 产物，里面有 MSI 和 NSIS 安装包。TUN 模式需要管理员权限。
+- **构建：**安装 Bun 1.4+、Rust stable 和 Python 3，然后运行：
+
+```sh
+cd desktop
+bun install
+bash scripts/build-sidecar.sh x86_64-pc-windows-msvc
+bun run tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json --bundles msi,nsis
+```
+
+`build-sidecar.sh` 会下载固定版本的 Mihomo 发布文件并校验 SHA-256；如需用 Go 从源码编译内核，请把 `FORKED_MIHOMO` 设为 Mihomo 源码目录。开发命令见 [`desktop/README.md`](../../desktop/README.md)。
+
 ## 技术栈与致谢
 
 - [`android/`](../../android/)：Kotlin 原生界面与 Android `VpnService`。
 - [`daemon/`](../../daemon/)：C++ 服务守护进程与 VPN 启动器，使用 CMake 和 Android NDK 构建。
+- [`desktop/`](../../desktop/)：Tauri 2 桌面客户端（Rust 后端，React 与 TypeScript 界面）。
 - [`tools/core/`](../../tools/core/)：为内置 [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) 内核提供的 Go 桥接代码。
 - 部分界面设计参考了 [FlClash](https://github.com/chen08209/FlClash) 和 [LibChecker](https://github.com/LibChecker/LibChecker)。页首的猫盒图案来自 calibox 的 [Android 启动器图标](../../android/app/src/main/res/drawable/ic_launcher_foreground.xml)。
 
 ## 许可证
 
 - 内置 [Mihomo 内核采用 GPL-3.0 许可证](../../android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt)。
-- 本仓库其余 calibox 自有代码均采用 [MIT 许可证](../../LICENSE)。第三方组件保留各自的许可证，详见[第三方声明与许可证](../../android/app/src/main/assets/licenses/)。
+- 本仓库其余 calibox 自有代码（包括 Android App 和桌面客户端）均采用 [MIT 许可证](../../LICENSE)。第三方组件保留各自的许可证，详见[第三方声明与许可证](../../android/app/src/main/assets/licenses/)。

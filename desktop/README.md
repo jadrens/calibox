@@ -1,6 +1,6 @@
 # Calibox (Desktop)
 
-Cross-platform desktop client (**Calibox**, directory `mihomo-desktop/`) for [Mihomo](https://github.com/MetaCubeX/mihomo) built with **Tauri v2**, **Rust**, **React 19**, and **TypeScript**, combining a **Material 3** desktop interface inspired by **FlClash** with core conventions from `mihomo-android` on **Linux**, **Windows**, and **macOS**.
+Cross-platform desktop client (**Calibox**, directory `desktop/` of [jadrens/calibox](https://github.com/jadrens/calibox)) for [Mihomo](https://github.com/MetaCubeX/mihomo) built with **Tauri v2**, **Rust**, **React 19**, and **TypeScript**, combining a **Material 3** desktop interface inspired by **FlClash** with core conventions from the calibox Android app on **Linux**, **Windows**, and **macOS**.
 
 ## Features & Parity
 
@@ -16,7 +16,8 @@ Cross-platform desktop client (**Calibox**, directory `mihomo-desktop/`) for [Mi
 
 - **Bun** `1.4+`
 - **Rust** & **Cargo** (stable)
-- **Go** `1.24+` (optional, for building the `../forked/mihomo` sidecar)
+- **Python** `3` (downloads the pinned Mihomo sidecar)
+- **Go** `1.24+` (optional, only when building the sidecar from source via `FORKED_MIHOMO`)
 - **Linux system libraries** (Debian/Ubuntu):
   `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, `libssl-dev`
 
@@ -45,7 +46,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Sidecar & Release Builds
 
-To build the patched `../forked/mihomo` binary (or copy system `mihomo` on Linux) into `src-tauri/binaries/mihomo-<target-triple>`:
+`scripts/build-sidecar.sh` places the Mihomo core at `src-tauri/binaries/mihomo-<target-triple>`. By default it downloads the pinned release and checks its SHA-256; set `FORKED_MIHOMO=/path/to/mihomo` to build it from Go source instead.
 
 ```sh
 ./scripts/build-sidecar.sh
@@ -58,9 +59,10 @@ bun run tauri build --config src-tauri/tauri.sidecar.conf.json
 - **Windows**: Requires Administrator privileges (UAC) to create the TUN adapter.
 - **macOS**: Prompts via `osascript` administrator authorization to configure root ownership/`setuid` for `utun` creation.
 
-### GitHub Actions Release Matrix
+### GitHub Actions
 
-`.github/workflows/release.yml` builds native bundles on tag pushes (`v*`) or manual dispatch across:
-- `ubuntu-22.04` (`x86_64-unknown-linux-gnu`)
-- `windows-latest` (`x86_64-pc-windows-msvc`)
-- `macos-latest` (`aarch64-apple-darwin` & `x86_64-apple-darwin`)
+[`.github/workflows/desktop-windows.yml`](../.github/workflows/desktop-windows.yml) at the repository root type-checks and tests the frontend, then builds the Windows x64 MSI and NSIS installers and uploads them as the `calibox-windows-x64` artifact.
+
+## License
+
+MIT, like the rest of calibox. The bundled Mihomo core is GPL-3.0; its license ships with the installer. See the [repository README](../README.md#license).

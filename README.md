@@ -2,11 +2,13 @@
   <img src="docs/assets/calibox-icon.svg" width="112" height="112" alt="calibox launcher icon">
 </p>
 <h1 align="center">calibox</h1>
-<p align="center"><strong>A native Mihomo client for Android, with or without root.</strong></p>
+<p align="center"><strong>A Mihomo client for Android (with or without root) and Windows.</strong></p>
 <p align="center">
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub Releases"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
+  <a href="https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml/badge.svg?branch=main" alt="Windows build"></a>
   <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 and newer, arm64-v8a"></a>
+  <a href="#windows-desktop-client"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
   <a href="#license"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
   <a href="#license"><img src="https://img.shields.io/badge/Mihomo%20core-GPL--3.0-blue" alt="Mihomo core: GPL-3.0"></a>
 </p>
@@ -53,14 +55,31 @@ bash tests/run.sh
 
 For the host tests, put the Kotlin 2.2.10 compiler (`kotlinc`) on your `PATH`. Run the Gradle lint command after generating the APK payload with `./build.sh`. For daemon configuration, profile storage and migration, and custom core builds, see the [technical reference](docs/technical-reference.md).
 
+## Windows desktop client
+
+[`desktop/`](desktop/) holds the calibox desktop client, built with Tauri 2, Rust, React and TypeScript. It runs the same Mihomo core as a sidecar and adds a system tray, system proxy and TUN switches, profiles, connections, logs and WebDAV backup.
+
+- **Download:** open a successful [Windows workflow run](https://github.com/jadrens/calibox/actions/workflows/desktop-windows.yml) and download the `calibox-windows-x64` artifact, which contains the MSI and NSIS installers. TUN mode needs Administrator rights.
+- **Build:** install Bun 1.4+, Rust stable and Python 3, then run:
+
+```sh
+cd desktop
+bun install
+bash scripts/build-sidecar.sh x86_64-pc-windows-msvc
+bun run tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json --bundles msi,nsis
+```
+
+`build-sidecar.sh` downloads the pinned Mihomo release and checks its SHA-256. Set `FORKED_MIHOMO` to a Mihomo source directory to build the core with Go instead. See [`desktop/README.md`](desktop/README.md) for development commands.
+
 ## Technology and credits
 
 - [`android/`](android/): native Kotlin UI and Android `VpnService`.
 - [`daemon/`](daemon/): C++ service supervisor and VPN launcher, built with CMake and the Android NDK.
+- [`desktop/`](desktop/): Tauri 2 desktop client (Rust backend, React and TypeScript UI).
 - [`tools/core/`](tools/core/): Go bridge for the bundled [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) core.
 - [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker) inspired parts of the interface. The cat-in-a-box artwork above comes from calibox's [Android launcher icon](android/app/src/main/res/drawable/ic_launcher_foreground.xml).
 
 ## License
 
 - The bundled [Mihomo core is licensed under GPL-3.0](android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt).
-- All other calibox code in this repository is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses; see the [third-party notices and licenses](android/app/src/main/assets/licenses/).
+- All other calibox code in this repository, including the Android app and the desktop client, is licensed under the [MIT License](LICENSE). Third-party components retain their own licenses; see the [third-party notices and licenses](android/app/src/main/assets/licenses/).

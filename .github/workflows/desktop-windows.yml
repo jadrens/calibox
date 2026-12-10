@@ -1,0 +1,57 @@
+name: Desktop Windows
+
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+      - 'android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+      - 'android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+      - name: Check frontend
+        run: |
+          bun run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test
+      - name: Prepare Mihomo sidecar
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash scripts/build-sidecar.sh x86_64-pc-windows-msvc
+      - name: Build Windows installers
+        run: bun run tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.sidecar.conf.json --bundles msi,nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibox-windows-x64
+          if-no-files-found: error
+          path: |
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+            desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe

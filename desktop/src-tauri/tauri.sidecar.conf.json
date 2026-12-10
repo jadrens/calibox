@@ -2,6 +2,9 @@
   "bundle": {
     "externalBin": [
       "binaries/mihomo"
-    ]
+    ],
+    "resources": {
+      "../../android/app/src/main/assets/licenses/mihomo-GPL-3.0.txt": "licenses/mihomo-GPL-3.0.txt"
+    }
   }
 }
