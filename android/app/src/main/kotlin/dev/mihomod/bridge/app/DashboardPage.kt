@@ -25,7 +25,7 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         profile = ProfilePage(activity)
         children = arrayOf<Page>(
             ProxiesPage(activity), profile, ConnectionsPage(activity),
-            LogsPage(activity)
+            LogsPage(activity), RulesPage(activity)
         )
         val saved = Arrays.asList<String?>(*TABS).indexOf(
             Prefs.get(activity).getString(Prefs.DASHBOARD_TAB, PROXIES)
@@ -60,7 +60,8 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         bar = Segmented(a).options(
             TABS, arrayOf<String?>(
                 a.getString(R.string.nav_proxies), a.getString(R.string.settings_profile),
-                a.getString(R.string.nav_connections), a.getString(R.string.nav_logs)
+                a.getString(R.string.nav_connections), a.getString(R.string.nav_logs),
+                a.getString(R.string.nav_rules)
             )
         )
             .listener(SegmentListener { tab: String? -> this.show(tab) })
@@ -145,6 +146,7 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         const val PROFILE: String = "profile"
         const val CONNECTIONS: String = "connections"
         const val LOGS: String = "logs"
-        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, LOGS)
+        const val RULES: String = "rules"
+        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, LOGS, RULES)
     }
 }

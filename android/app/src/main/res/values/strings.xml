@@ -30,6 +30,20 @@
     <string name="nav_proxies">Proxies</string>
     <string name="nav_connections">Connections</string>
     <string name="nav_logs">Logs</string>
+    <string name="nav_rules">Rules</string>
+    <string name="rules_filter">Filter: words, type: payload: proxy:, -exclude</string>
+    <string name="rules_read_failed">Can\'t read rules: %s</string>
+    <string name="rules_none">The core reports no rules</string>
+    <string name="rules_no_match">No rules match</string>
+    <string name="rules_providers">Rule providers · %d</string>
+    <string name="rules_count">Rules · %1$d of %2$d</string>
+    <string name="rules_updated">updated %s ago</string>
+    <string name="rules_provider_update">Update</string>
+    <string name="rules_provider_update_message">Download this rule provider again now?</string>
+    <plurals name="rules_provider_count">
+        <item quantity="one">%d rule</item>
+        <item quantity="other">%d rules</item>
+    </plurals>
     <string name="nav_settings">Settings</string>
     <string name="nav_dashboard">Dashboard</string>
 
