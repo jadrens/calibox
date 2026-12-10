@@ -114,7 +114,7 @@ class MainActivity : Activity() {
     }
 
     /** Opening the app starts the core: VPN mode without the VPN, root mode as its daemon.  */
-    private fun autoStart() {
+    fun autoStart() {
         async<Boolean>(Work {
             val status = Deployer.currentStatus(this)
             if (status.vpn) {
