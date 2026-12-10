@@ -76,7 +76,7 @@ bun run tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.sid
 - [`android/`](../../android/)：Kotlin 原生界面与 Android `VpnService`。
 - [`daemon/`](../../daemon/)：C++ 服务守护进程与 VPN 启动器，使用 CMake 和 Android NDK 构建。
 - [`desktop/`](../../desktop/)：Tauri 2 桌面客户端（Rust 后端，React 与 TypeScript 界面）。
-- [`tools/core/`](../../tools/core/)：为内置 [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) 内核提供的 Go 桥接代码。
+- [`tools/core/`](../../tools/core/)：为内置 Mihomo 内核（基于 [jadrens/mihomo](https://github.com/jadrens/mihomo) 分支 `Alpha` 构建）提供的 Go 桥接代码。
 - 部分界面设计参考了 [FlClash](https://github.com/chen08209/FlClash) 和 [LibChecker](https://github.com/LibChecker/LibChecker)。页首的猫盒图案来自 calibox 的 [Android 启动器图标](../../android/app/src/main/res/drawable/ic_launcher_foreground.xml)。
 
 ## 许可证

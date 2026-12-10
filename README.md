@@ -76,7 +76,7 @@ bun run tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.sid
 - [`android/`](android/): native Kotlin UI and Android `VpnService`.
 - [`daemon/`](daemon/): C++ service supervisor and VPN launcher, built with CMake and the Android NDK.
 - [`desktop/`](desktop/): Tauri 2 desktop client (Rust backend, React and TypeScript UI).
-- [`tools/core/`](tools/core/): Go bridge for the bundled [MetaCubeX Mihomo](https://github.com/MetaCubeX/mihomo) core.
+- [`tools/core/`](tools/core/): Go bridge for the bundled Mihomo core, built from the [jadrens/mihomo](https://github.com/jadrens/mihomo) fork (`Alpha` branch).
 - [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker) inspired parts of the interface. The cat-in-a-box artwork above comes from calibox's [Android launcher icon](android/app/src/main/res/drawable/ic_launcher_foreground.xml).
 
 ## License

@@ -10,6 +10,14 @@ on:
       tag:
         description: Tag for the draft release, e.g. v1.3.0-alpha.1
         required: true
+      windows:
+        description: Also build the Windows installers
+        type: boolean
+        default: true
+      draft:
+        description: Publish as a draft
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -79,6 +87,7 @@ jobs:
 
   windows:
     needs: version
+    if: github.event_name == 'push' || inputs.windows
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -123,6 +132,7 @@ jobs:
 
   publish:
     needs: [version, android, windows]
+    if: ${{ !cancelled() && needs.android.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.windows.result) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -139,6 +149,6 @@ jobs:
           cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
           flags=()
           [[ "$NAME" == *-* ]] && flags+=(--prerelease)
-          [[ "${{ github.event_name }}" == workflow_dispatch ]] && flags+=(--draft)
+          [[ "${{ github.event_name }}" == workflow_dispatch && "${{ inputs.draft }}" == true ]] && flags+=(--draft)
           gh release create "$TAG" * -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Calibox $NAME" --generate-notes "${flags[@]}"
