@@ -104,6 +104,29 @@ class MainActivity : Activity() {
         refreshEndpoint(null)
         ServiceWidget.refresh(this)
         if (state == null) handleIntent(getIntent())
+        if (state == null) checkRootCore()
+    }
+
+    /** VPN mode runs the kernel from the APK; root mode keeps its own copy, which an app update leaves behind.  */
+    private fun checkRootCore() {
+        async<Boolean>(Work {
+            val status = Deployer.currentStatus(this)
+            !status.vpn && status.root && status.directory
+                    && !SettingsPage.isCurrent(status, Deployer.payload(this))
+        }, Done { outdated: Boolean ->
+            if (!outdated) return@Done
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.core_update_title)
+                .setMessage(R.string.core_update_message)
+                .setNegativeButton(R.string.core_update_later, null)
+                .setPositiveButton(R.string.core_update_now) { _, _ ->
+                    openSettings()
+                    settings!!.installNow()
+                }
+                .create()
+            track(dialog, null)
+            dialog.show()
+        }, Done { _: Exception -> })
     }
 
     override fun onNewIntent(intent: Intent?) {

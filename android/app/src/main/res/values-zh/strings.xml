@@ -175,6 +175,10 @@
     <string name="deploy_no_payload">此 APK 未内置安装包，无法安装内核和守护进程</string>
     <string name="deploy_current">已部署，与内置版本一致%s</string>
     <string name="deploy_needed">需要安装或更新</string>
+    <string name="core_update_title">内核有更新</string>
+    <string name="core_update_message">这次 App 更新带有比 Root 模式已安装版本更新的内核或守护进程，是否立即更新？</string>
+    <string name="core_update_now">立即更新</string>
+    <string name="core_update_later">稍后</string>
     <string name="deploy_file_missing">未安装</string>
     <string name="deploy_file_same">已安装（与内置版本一致）</string>
     <string name="deploy_file_different">已安装（与内置版本不同）</string>
