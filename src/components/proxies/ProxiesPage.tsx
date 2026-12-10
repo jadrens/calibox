@@ -244,15 +244,24 @@ export function ProxiesPage() {
       for (const list of variantMap.values()) {
         for (const v of list) foldedVariantSet.add(v);
       }
-
-      const visibleNodes = members.filter((name) => {
-        if (foldedVariantSet.has(name)) return false;
+      const memberSet = new Set(members);
+      const insertedBases = new Set<string>();
+      const visibleNodes: string[] = [];
+      for (const name of members) {
+        if (foldedVariantSet.has(name)) {
+          const parsed = parseRelayName(name);
+          if (parsed && !memberSet.has(parsed.base) && !insertedBases.has(parsed.base)) {
+            insertedBases.add(parsed.base);
+            visibleNodes.push(parsed.base);
+          }
+          continue;
+        }
         const variants = variantMap.get(name) ?? [];
         if (!settings.allowDirectLanding && landingBases.has(name) && variants.length === 0) {
-          return false;
+          continue;
         }
-        return true;
-      });
+        visibleNodes.push(name);
+      }
 
       const currentNow = group.now ?? '';
       const parsedNow = currentNow ? parseRelayName(currentNow) : null;
@@ -282,19 +291,21 @@ export function ProxiesPage() {
     groupNow?: string,
     selectable = false
   ) => {
-    const node: ProxyNode | undefined = proxies[nodeName];
+    const hasBase = Boolean(proxies[nodeName]);
     const isLandingBase = landingBases.has(nodeName);
     const hasVariants = variants.length > 0;
     const isSelected =
       groupNow === nodeName || (hasVariants && variants.includes(groupNow ?? ''));
     const selectedVariant = variants.find((v) => v === groupNow);
+    const targetNode = selectedVariant ?? (hasBase ? nodeName : (variants[0] ?? nodeName));
+    const node: ProxyNode | undefined = proxies[targetNode];
     const displayName =
       selectedVariant && hasVariants
         ? `${nodeName} {${parseRelayName(selectedVariant)?.tag ?? ''}}`
         : nodeName;
 
-    const leaf = resolveLeafNode(proxies, selectedVariant ?? nodeName);
-    const delay = getNodeDelay(proxies, testedDelays, selectedVariant ?? nodeName);
+    const leaf = resolveLeafNode(proxies, targetNode);
+    const delay = getNodeDelay(proxies, testedDelays, targetNode);
     const isTesting = Boolean(testingNodes[leaf]);
     const canTest = Boolean(proxies[leaf] && !NO_LATENCY_TYPES.has(proxies[leaf].type));
     const nodeKey = `${groupName ?? 'provider'}:${nodeName}`;
@@ -359,7 +370,7 @@ export function ProxiesPage() {
         onClick={handleCardClick}
         onContextMenu={(ev) => {
           ev.preventDefault();
-          if (canTest) void testNodeDelay(selectedVariant ?? nodeName);
+          if (canTest) void testNodeDelay(targetNode);
         }}
       >
         {cardDensity === 'minimal' ? (
@@ -378,7 +389,10 @@ export function ProxiesPage() {
                 {displayName}
               </span>
               {hasVariants && (
-                <Badge tone={isSelected ? 'accent' : 'neutral'}>+{variants.length}</Badge>
+                <Badge tone={isSelected ? 'accent' : 'neutral'}>
+                  {hasBase ? '+' : ''}
+                  {variants.length}
+                </Badge>
               )}
             </div>
             {canTest && (
@@ -394,13 +408,13 @@ export function ProxiesPage() {
                 }}
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  void testNodeDelay(selectedVariant ?? nodeName);
+                  void testNodeDelay(targetNode);
                 }}
                 onKeyDown={(ev) => {
                   if (ev.key === 'Enter' || ev.key === ' ') {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    void testNodeDelay(selectedVariant ?? nodeName);
+                    void testNodeDelay(targetNode);
                   }
                 }}
                 title={t('proxies.testNode')}
@@ -447,7 +461,10 @@ export function ProxiesPage() {
                 </span>
               </div>
               {hasVariants && (
-                <Badge tone={isSelected ? 'accent' : 'neutral'}>+{variants.length}</Badge>
+                <Badge tone={isSelected ? 'accent' : 'neutral'}>
+                  {hasBase ? '+' : ''}
+                  {variants.length}
+                </Badge>
               )}
             </div>
             <div
@@ -471,13 +488,13 @@ export function ProxiesPage() {
                   style={{ color: delayTextColor }}
                   onClick={(ev) => {
                     ev.stopPropagation();
-                    void testNodeDelay(selectedVariant ?? nodeName);
+                    void testNodeDelay(targetNode);
                   }}
                   onKeyDown={(ev) => {
                     if (ev.key === 'Enter' || ev.key === ' ') {
                       ev.preventDefault();
                       ev.stopPropagation();
-                      void testNodeDelay(selectedVariant ?? nodeName);
+                      void testNodeDelay(targetNode);
                     }
                   }}
                   title={t('proxies.testNode')}
@@ -1255,7 +1272,7 @@ export function ProxiesPage() {
           >
             {popover.baseName} · {t('proxies.variants')}
           </div>
-          {settings.allowDirectLanding && (
+          {settings.allowDirectLanding && Boolean(proxies[popover.baseName]) && (
             <button
               type="button"
               className={`proxies-node-card ${proxies[popover.groupName]?.now === popover.baseName ? 'selected' : ''}`}

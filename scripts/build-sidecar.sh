@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-FORKED_MIHOMO="${ROOT_DIR}/../forked/mihomo"
+FORKED_MIHOMO="${ROOT_DIR}/../../proxy/forked/mihomo"
 BIN_DIR="${ROOT_DIR}/src-tauri/binaries"
 
 mkdir -p "${BIN_DIR}"

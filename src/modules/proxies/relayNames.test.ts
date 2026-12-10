@@ -36,7 +36,7 @@ describe('parseDrawerName', () => {
 });
 
 describe('groupRelayVariants', () => {
-  it('groups variants only under bases that exist in the member list', () => {
+  it('groups variants under their base even when the base is absent', () => {
     const result = groupRelayVariants([
       'HK-01',
       'HK-01{Relay-A}',
@@ -47,6 +47,7 @@ describe('groupRelayVariants', () => {
 
     expect(Array.from(result.entries())).toEqual([
       ['HK-01', ['HK-01{Relay-A}', 'HK-01{Relay-B}']],
+      ['Orphan', ['Orphan{Relay-A}']],
     ]);
   });
 });

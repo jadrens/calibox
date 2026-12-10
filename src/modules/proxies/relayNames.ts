@@ -27,15 +27,13 @@ export function parseDrawerName(name: string): ParsedDrawerName | null {
 }
 
 /**
- * Groups `{tag}` variants under their exact `base` only when `base` is present in `names`.
- * Variants whose base is absent remain standalone entries.
+ * Groups `{tag}` variants under their exact `base` even when `base` is absent from `names`.
  */
 export function groupRelayVariants(names: string[]): Map<string, string[]> {
-  const present = new Set(names);
   const variants = new Map<string, string[]>();
   for (const name of names) {
     const parsed = parseRelayName(name);
-    if (parsed && present.has(parsed.base)) {
+    if (parsed) {
       const list = variants.get(parsed.base);
       if (list) {
         list.push(name);
