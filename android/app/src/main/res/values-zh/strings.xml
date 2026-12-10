@@ -298,6 +298,12 @@
     <string name="profiles_default_name">默认</string>
     <string name="profiles_index_broken">配置列表无法读取</string>
     <string name="profiles_stored">检查通过并已保存；正在使用的配置未改动</string>
+    <string name="profiles_interval_label">自动更新</string>
+    <string name="profiles_interval_hint">打开 App 和进入本页时检查；更新失败会保留当前文件。</string>
+    <string name="profiles_interval_off">关闭</string>
+    <string name="profiles_interval_hours">%d 小时</string>
+    <string name="profiles_interval_days">%d 天</string>
+    <string name="profiles_auto">每 %s</string>
     <string name="profiles_url_needed">请填写 http(s) 订阅链接</string>
 
     <!-- Settings: appearance -->

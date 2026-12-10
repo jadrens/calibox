@@ -62,6 +62,7 @@ internal object ProfileStore {
                         .put("proxyMode", entry.proxyMode)
                         .put("proxy", entry.proxy)
                         .put("updated", entry.updated)
+                        .put("interval", entry.interval)
                 )
             }
             AtomicFiles.write(
@@ -111,6 +112,7 @@ internal object ProfileStore {
                     entry.proxyMode = item.optString("proxyMode", ProfileDownload.PROXY_DIRECT)
                     entry.proxy = item.optString("proxy", "")
                     entry.updated = item.optLong("updated", 0)
+                    entry.interval = item.optInt("interval", 0)
                     // A list entry whose file is gone (cleared storage) is dropped rather than shown.
                     if (file(context, entry.id).isFile()) profiles.list.add(entry)
                     i++

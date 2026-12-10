@@ -65,6 +65,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
 
     private var profileDefaults: Switch? = null
     private var bindingOptions = false
+    private var autoUpdating = false
 
     override fun title(): String? {
         return activity.getString(R.string.settings_profile)
@@ -87,6 +88,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             Done { status: Deployer.Status -> this.bindStatus(status) })
         reload()
         bindOptions()
+        autoUpdate()
     }
 
     /** Reads the list (adopting an existing profile the first time) and redraws it.  */
@@ -239,7 +241,8 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         else
             a.getString(R.string.profiles_never_updated)
         // A name taken from the host would only repeat it.
-        val line = if (where.equals(entry.name, ignoreCase = true)) `when` else where + " · " + `when`
+        var line = if (where.equals(entry.name, ignoreCase = true)) `when` else where + " · " + `when`
+        if (entry.remote() && entry.interval > 0) line += " · " + a.getString(R.string.profiles_auto, intervalLabel(entry.interval))
         val detail = Ui.single(
             Ui.text(
                 a, line, 12f,
@@ -292,6 +295,43 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             save()
             activity.toast(activity.getString(R.string.profiles_switched, entry.name))
         }, null)
+    }
+
+    private fun intervalLabel(hours: Int): String {
+        return when {
+            hours <= 0 -> activity.getString(R.string.profiles_interval_off)
+            hours % 24 == 0 -> activity.getString(R.string.profiles_interval_days, hours / 24)
+            else -> activity.getString(R.string.profiles_interval_hours, hours)
+        }
+    }
+
+    /**
+     * Updates every subscription whose interval has passed, one after another. Runs when the
+     * app opens and when this page is shown; a failed one keeps its old file and is retried next time.
+     */
+    fun autoUpdate() {
+        if (busy || autoUpdating) return
+        autoUpdating = true
+        activity.async<Profiles>(Work { ProfileStore.load(activity) }, Done { loaded: Profiles ->
+            profiles = loaded
+            bindList()
+            val ids = profiles.due(System.currentTimeMillis()).map { it.id }.toMutableList()
+            updateNext(ids)
+        }, Done { _: Exception -> autoUpdating = false })
+    }
+
+    private fun updateNext(ids: MutableList<String>) {
+        val entry = if (ids.isEmpty()) null else profiles.get(ids.removeAt(0))
+        if (entry == null || busy || !kernelReady) {
+            autoUpdating = false
+            return
+        }
+        download(entry, entry.id == profiles.active, Runnable {
+            entry.updated = System.currentTimeMillis()
+            save()
+            bindList()
+            activity.main.post { updateNext(ids) }
+        }, Runnable { activity.main.post { updateNext(ids) } })
     }
 
     private fun update(entry: Profiles.Entry) {
@@ -488,6 +528,17 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         proxyMode.listener(SegmentListener { value: String? -> bindProxy.run() })
         bindProxy.run()
 
+        form.addView(Ui.label(a, a.getString(R.string.profiles_interval_label)))
+        val interval = Segmented(a).options(
+            INTERVALS.map { it.toString() }.toTypedArray(),
+            INTERVALS.map { intervalLabel(it) }.toTypedArray()
+        )
+        interval.select((values?.interval ?: 0).let { if (it in INTERVALS) it else 0 }.toString())
+        form.addView(interval, Ui.matchWidth())
+        val intervalHint = Ui.text(a, a.getString(R.string.profiles_interval_hint), 12f, R.color.app_on_surface_variant)
+        intervalHint.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 8f))
+        form.addView(intervalHint)
+
         val scroll = ScrollView(a)
         scroll.addView(form)
         val adding = entry == null
@@ -506,6 +557,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
                 result.headers = headers.getText().toString().trim { it <= ' ' }
                 result.proxyMode = proxyMode.selected()
                 result.proxy = proxy.getText().toString().trim { it <= ' ' }
+                result.interval = interval.selected()?.toIntOrNull() ?: 0
                 val problem = check(result, adding)
                 if (problem != null) {
                     activity.toast(problem)
@@ -554,6 +606,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         entry.headers = values.headers
         entry.proxyMode = values.proxyMode
         entry.proxy = values.proxy
+        entry.interval = values.interval
         val first = profiles.active() == null
         download(entry, first, Runnable {
             entry.updated = System.currentTimeMillis()
@@ -574,6 +627,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         entry.headers = values.headers
         entry.proxyMode = values.proxyMode
         entry.proxy = values.proxy
+        entry.interval = if (values.url.isEmpty()) 0 else values.interval
         if (save()) activity.toast(activity.getString(R.string.profiles_saved, entry.name))
         bindList()
     }
@@ -811,5 +865,9 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         bindingOptions = true
         profileDefaults!!.setChecked(VpnCore.compatibilityDefaults(activity))
         bindingOptions = false
+    }
+
+    companion object {
+        private val INTERVALS = intArrayOf(0, 6, 12, 24, 72)
     }
 }

@@ -106,6 +106,7 @@ class MainActivity : Activity() {
         ServiceWidget.refresh(this)
         if (state == null) handleIntent(getIntent())
         if (state == null) checkRootCore()
+        if (state == null) dashboard!!.profile.run { view(); autoUpdate() }
     }
 
     /** VPN mode runs the kernel from the APK; root mode keeps its own copy, which an app update leaves behind.  */
