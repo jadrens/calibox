@@ -63,6 +63,11 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
                 a.getString(R.string.nav_connections), a.getString(R.string.nav_logs),
                 a.getString(R.string.nav_rules)
             )
+        ).icons(
+            intArrayOf(
+                R.drawable.ic_nav_proxies, R.drawable.ic_cloud_download, R.drawable.ic_nav_connections,
+                R.drawable.ic_nav_logs, R.drawable.ic_rule
+            )
         )
             .listener(SegmentListener { tab: String? -> this.show(tab) })
         bar!!.select(TABS[selected])

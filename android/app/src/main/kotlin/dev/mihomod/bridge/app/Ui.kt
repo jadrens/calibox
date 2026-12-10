@@ -815,6 +815,25 @@ internal object Ui {
             return this
         }
 
+        /** Shows each option as an icon; its label stays as the description and long-press tooltip.  */
+        fun icons(resIds: IntArray): Segmented {
+            for (i in items.indices) {
+                val item = items[i]
+                val label = item.getText()
+                item.setContentDescription(label)
+                item.setTooltipText(label)
+                val icon = getContext().getDrawable(resIds[i])!!.mutate()
+                val size = dp(getContext(), 20f)
+                icon.setBounds(0, 0, size, size)
+                val text = android.text.SpannableString(" ")
+                text.setSpan(android.text.style.ImageSpan(icon), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                item.setText(text)
+                item.setTag(R.id.segment_icon, icon)
+            }
+            render()
+            return this
+        }
+
         fun listener(value: SegmentListener): Segmented {
             listener = value
             return this
@@ -873,6 +892,9 @@ internal object Ui {
                     )
                 )
                 item.setTypeface(if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
+                (item.getTag(R.id.segment_icon) as? android.graphics.drawable.Drawable)?.setTint(
+                    color(context, if (active) R.color.app_on_primary else R.color.app_on_surface_variant)
+                )
                 item.setBackground(null)
             }
             if (index < 0) {
