@@ -39,6 +39,8 @@ constexpr const char* kProfileOptions = "/data/user_de/0/com.calimoe.calibox/fil
 constexpr const char* kLogFile = "/data/adb/mihomo/mihomo.log";
 constexpr const char* kLogBackup = "/data/adb/mihomo/mihomo.log.1";
 constexpr off_t kLogLimit = 2 * 1024 * 1024;
+// Rotated files kept next to mihomo.log, so the app can show older history.
+constexpr int kLogBackups = 5;
 constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/mihomod";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/mihomod/cgroup.procs";
@@ -400,7 +402,14 @@ void rotate_log() {
     }
     close(in);
     if (out >= 0) close(out);
-    if (ok) ok = rename(staged.c_str(), kLogBackup) == 0;
+    if (ok) {
+        for (int i = kLogBackups - 1; i >= 1; --i) {
+            const std::string from = std::string(kLogFile) + "." + std::to_string(i);
+            const std::string to = std::string(kLogFile) + "." + std::to_string(i + 1);
+            (void)rename(from.c_str(), to.c_str());
+        }
+        ok = rename(staged.c_str(), kLogBackup) == 0;
+    }
     if (!ok) unlink(staged.c_str());
     // Truncate even when the copy failed so the log cannot fill the partition.
     (void)truncate(kLogFile, 0);

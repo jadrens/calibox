@@ -22,9 +22,12 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
 import java.time.format.DateTimeFormatter
 import java.util.*
 import java.util.regex.Matcher
@@ -139,15 +142,14 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
      */
     private fun loadFile() {
         val vpn = VpnCore.vpnMode(activity)
-        val vpnLog = VpnCore.log(activity)
-        activity.async<String?>(Work { if (vpn) tail(vpnLog) else rootTail() }, Done { text: String? ->
+        val vpnLogs = VpnCore.logFiles(activity)
+        activity.async<String?>(Work { if (vpn) history(vpnLogs) else rootHistory() }, Done { text: String? ->
             val loaded: MutableList<Entry> = Companion.parse(text!!)
             paused = true
             if (pauseButton != null) pauseButton!!.setImageResource(R.drawable.ic_play)
             pending.clear()
             entries.clear()
             for (entry in loaded) entries.addFirst(entry)
-            while (entries.size > LIMIT) entries.removeLast()
             apply()
             activity.toast(
                 if (loaded.isEmpty())
@@ -229,7 +231,10 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun flush() {
-        for (entry in pending.drain(paused)) entries.addFirst(entry)
+        val drained = pending.drain(paused)
+        // Back to live: the history snapshot makes way for the stream.
+        if (!paused && entries.size > LIMIT) entries.clear()
+        for (entry in drained) entries.addFirst(entry)
         if (paused) return
         while (entries.size > LIMIT) entries.removeLast()
         apply()
@@ -323,34 +328,39 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
 
         /** logrus text lines: time="2026-11-08T10:41:24.1+08:00" level=info msg="..."  */
         private val LOG_LINE: Pattern = Pattern.compile(
-            "^time=\"[^\"]*T(\\d{2}:\\d{2}:\\d{2})[^\"]*\" level=(\\w+) msg=\"(.*)\"$"
+            "^time=\"([^\"]*)\" level=(\\w+) msg=\"(.*)\"$"
         )
 
+        /** Entries read from the log files: about a week of info-level logs.  */
+        private const val HISTORY = 20000
+        private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
+        private val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.ROOT)
+
         @Throws(IOException::class)
-        private fun rootTail(): String? {
-            val result = Root.run(
-                ("[ -f " + ROOT_LOG + " ] && tail -n " + LIMIT + " "
-                        + ROOT_LOG), 15
-            )
-            // A missing file (exit 1, no output) just means nothing was written yet.
-            if (!result.ok() && !result.output.trim { it <= ' ' }
-                    .isEmpty()) throw IOException(result.output.trim { it <= ' ' })
+        private fun rootHistory(): String? {
+            val files = (5 downTo 1).joinToString(" ") { ROOT_LOG + "." + it } + " " + ROOT_LOG
+            val result = Root.run("cat " + files + " 2>/dev/null | tail -n " + HISTORY, 30)
             return result.output
         }
 
-        /** Last 512 KiB of the file, which covers LIMIT lines of typical length.  */
+        /** The files back to back, trimmed to the last 4 MiB, which covers HISTORY lines.  */
         @Throws(IOException::class)
-        private fun tail(file: File): String {
-            if (!file.isFile()) return ""
-            RandomAccessFile(file, "r").use { input ->
-                val start = max(0, input.length() - 512 * 1024)
-                val bytes = ByteArray((input.length() - start).toInt())
-                input.seek(start)
-                input.readFully(bytes)
-                var text = String(bytes, StandardCharsets.UTF_8)
-                // Drop the partial first line when the window starts mid-file.
-                if (start > 0) text = text.substring(text.indexOf('\n') + 1)
-                return text
+        private fun history(files: List<File>): String {
+            val text = StringBuilder()
+            for (file in files) if (file.isFile()) text.append(file.readText(StandardCharsets.UTF_8))
+            val start = max(0, text.length - 4 * 1024 * 1024)
+            // Drop the partial first line when the window starts mid-file.
+            return if (start == 0) text.toString()
+            else text.substring(text.indexOf("\n", start) + 1)
+        }
+
+        /** Local time, with the date for entries from before today.  */
+        private fun localTime(stamp: String): String {
+            return try {
+                val time = OffsetDateTime.parse(stamp).atZoneSameInstant(ZoneId.systemDefault())
+                (if (time.toLocalDate() == LocalDate.now()) TIME else DATE_TIME).format(time)
+            } catch (e: DateTimeParseException) {
+                stamp
             }
         }
 
@@ -362,12 +372,12 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
                 if (line.isEmpty()) continue
                 val match: Matcher = LOG_LINE.matcher(line)
                 if (match.matches()) {
-                    result.add(Entry(match.group(1), match.group(2), unescape(match.group(3))))
+                    result.add(Entry(localTime(match.group(1)), match.group(2), unescape(match.group(3))))
                 } else {
                     result.add(Entry("", "", line))
                 }
             }
-            val extra: Int = result.size - LIMIT
+            val extra: Int = result.size - HISTORY
             return if (extra > 0) result.subList(extra, result.size) else result
         }
 
