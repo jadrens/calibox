@@ -2,10 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-FORKED_MIHOMO="${ROOT_DIR}/../../proxy/forked/mihomo"
 BIN_DIR="${ROOT_DIR}/src-tauri/binaries"
-
-mkdir -p "${BIN_DIR}"
 
 TARGET_TRIPLE="${1:-}"
 if [[ -z "${TARGET_TRIPLE}" ]]; then
@@ -32,21 +29,21 @@ case "${TARGET_TRIPLE}" in
 esac
 
 OUT_PATH="${BIN_DIR}/mihomo-${TARGET_TRIPLE}${EXT}"
+mkdir -p "${BIN_DIR}"
 
-if [[ -d "${FORKED_MIHOMO}" ]] && command -v go >/dev/null 2>&1; then
-  echo "Building forked/mihomo for ${GOOS}/${GOARCH} -> ${OUT_PATH}"
+if [[ -n "${FORKED_MIHOMO:-}" ]]; then
+  if [[ ! -f "${FORKED_MIHOMO}/go.mod" ]]; then
+    echo "FORKED_MIHOMO must point to a Mihomo Go source directory" >&2
+    exit 1
+  fi
+  echo "Building ${FORKED_MIHOMO} for ${GOOS}/${GOARCH}"
   (
     cd "${FORKED_MIHOMO}"
     CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
-      go build -tags with_gvisor -trimpath -ldflags "-s -w" -o "${OUT_PATH}" .
+      go build -tags with_gvisor -trimpath -buildvcs=false -ldflags "-s -w" -o "${OUT_PATH}" .
   )
-elif [[ "${GOOS}" == "linux" ]] && command -v mihomo >/dev/null 2>&1; then
-  echo "forked/mihomo or go not available; copying $(command -v mihomo) -> ${OUT_PATH}"
-  cp "$(command -v mihomo)" "${OUT_PATH}"
-  chmod +x "${OUT_PATH}"
 else
-  echo "Neither forked/mihomo + go nor system mihomo found for ${TARGET_TRIPLE}" >&2
-  exit 1
+  "${PYTHON:-python3}" "${ROOT_DIR}/scripts/fetch-sidecar.py" "${GOOS}" "${GOARCH}" "${OUT_PATH}"
 fi
 
 echo "Sidecar ready: ${OUT_PATH}"
