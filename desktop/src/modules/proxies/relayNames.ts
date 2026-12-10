@@ -1,0 +1,46 @@
+const RELAY_NAME_RE = /^([^{}\r\n]+)\{([^{}\r\n]+)\}$/;
+const DRAWER_NAME_RE = /^(.*\S)\s*\[([^[\]]+)\]$/;
+
+export interface ParsedRelayName {
+  base: string;
+  tag: string;
+}
+
+export function parseRelayName(name: string): ParsedRelayName | null {
+  if (!name.endsWith('}')) return null;
+  const match = RELAY_NAME_RE.exec(name);
+  if (!match || !match[1].trim() || !match[2].trim()) return null;
+  return { base: match[1], tag: match[2] };
+}
+
+export interface ParsedDrawerName {
+  drawer: string;
+  label: string;
+}
+
+export function parseDrawerName(name: string): ParsedDrawerName | null {
+  const match = DRAWER_NAME_RE.exec(name);
+  if (!match) return null;
+  const drawer = match[2].trim();
+  if (!drawer) return null;
+  return { drawer, label: match[1] };
+}
+
+/**
+ * Groups `{tag}` variants under their exact `base` even when `base` is absent from `names`.
+ */
+export function groupRelayVariants(names: string[]): Map<string, string[]> {
+  const variants = new Map<string, string[]>();
+  for (const name of names) {
+    const parsed = parseRelayName(name);
+    if (parsed) {
+      const list = variants.get(parsed.base);
+      if (list) {
+        list.push(name);
+      } else {
+        variants.set(parsed.base, [name]);
+      }
+    }
+  }
+  return variants;
+}

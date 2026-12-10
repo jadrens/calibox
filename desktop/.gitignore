@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/mihomo-*
+!src-tauri/binaries/.gitkeep
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Env & local secrets
+.env
+.env.local
+.env.*.local
+*.yaml.bak
