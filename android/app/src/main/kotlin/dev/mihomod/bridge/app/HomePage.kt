@@ -136,9 +136,10 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         setupButton = Ui.button(a, a.getString(R.string.home_go_install), true)
         setupButton!!.setOnClickListener(View.OnClickListener { v: View? ->
             if (lastStatus != null && !lastStatus!!.vpn && !lastStatus!!.root) refreshStatus()
-            else if (lastStatus != null && !lastStatus!!.profile && (lastStatus!!.vpn || lastStatus!!.daemonInstalled())) activity.openDashboard(
-                DashboardPage.Companion.PROFILE
-            )
+            else if (lastStatus != null && !lastStatus!!.profile && (lastStatus!!.vpn || lastStatus!!.daemonInstalled())) {
+                activity.openDashboard(DashboardPage.Companion.PROFILE)
+                activity.dashboard!!.profile.chooseSource(null, null)
+            }
             else activity.openSettings()
         })
         setupButton!!.setVisibility(View.GONE)

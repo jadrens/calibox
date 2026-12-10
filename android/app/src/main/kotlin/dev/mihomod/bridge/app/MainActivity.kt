@@ -107,6 +107,7 @@ class MainActivity : Activity() {
         if (state == null) handleIntent(getIntent())
         if (state == null) checkRootCore()
         if (state == null) dashboard!!.profile.run { view(); autoUpdate() }
+        if (state == null) onboard()
     }
 
     /** VPN mode runs the kernel from the APK; root mode keeps its own copy, which an app update leaves behind.  */
@@ -198,8 +199,29 @@ class MainActivity : Activity() {
         else super.onBackPressed()
     }
 
+    /** First launch with no profile: say what the app needs and offer the ways to add one.  */
+    private fun onboard() {
+        val prefs = Prefs.get(this)
+        if (prefs.getBoolean(Prefs.ONBOARDED, false)) return
+        async<Profiles>(Work { ProfileStore.load(this) }, Done { profiles: Profiles ->
+            prefs.edit().putBoolean(Prefs.ONBOARDED, true).apply()
+            if (profiles.list.isNotEmpty()) return@Done
+            openDashboard(DashboardPage.Companion.PROFILE)
+            dashboard!!.profile.chooseSource(getString(R.string.onboard_title), getString(R.string.onboard_message))
+        })
+    }
+
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        val scan = com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(request, result, data)
+        if (scan != null) {
+            val text = scan.contents
+            if (text != null) {
+                openDashboard(DashboardPage.Companion.PROFILE)
+                dashboard!!.profile.scanned(text)
+            }
+            return
+        }
         if (request == REQUEST_PROFILE && result == RESULT_OK && data != null && data.getData() != null) {
             openDashboard(DashboardPage.Companion.PROFILE)
             dashboard!!.profile.importProfile(checkNotNull(data.data))

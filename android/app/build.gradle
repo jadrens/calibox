@@ -169,6 +169,13 @@ android {
     }
 }
 
+dependencies {
+    // Camera QR scanner for importing subscription links; pulls in ZXing core.
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    // The scanner calls ContextCompat for the camera permission but doesn't declare it.
+    implementation 'androidx.core:core:1.13.1'
+}
+
 tasks.named('preBuild') { dependsOn stagePayload }
 
 tasks.register('requireReleaseSigning') {

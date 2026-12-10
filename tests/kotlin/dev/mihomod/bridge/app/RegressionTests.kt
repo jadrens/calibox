@@ -337,6 +337,9 @@ object RegressionTests {
         check(due.due(12 * 3_600_000L) == listOf(stale), "only stale subscriptions with an interval are due")
         check(due.due(17 * 3_600_000L) == listOf(fresh, stale), "the profile in use updates first")
         check(off.id != local.id, "distinct")
+        check(Profiles.urlFromScan(" https://a/sub ") == "https://a/sub", "plain link scanned")
+        check(Profiles.urlFromScan("clash://install-config?url=https%3A%2F%2Fa%2Fs%3Ft%3D1&name=x") == "https://a/s?t=1", "clash install link")
+        check(Profiles.urlFromScan("vmess://abc") == null && Profiles.urlFromScan("clash://install-config?url=file%3A%2F%2Fx") == null, "unsupported codes")
     }
 
     @Throws(Exception::class)
