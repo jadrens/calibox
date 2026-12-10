@@ -25,6 +25,8 @@ func init() {
 		os.Exit(0)
 	}
 	if input := os.Getenv("MIHOMOD_PREPARE_INPUT"); input != "" {
+		mihomodbridge.VPNDNSHijackAll = os.Getenv("MIHOMOD_PREPARE_DNS_HIJACK") != "0"
+		mihomodbridge.VPNIPv6 = os.Getenv("MIHOMOD_PREPARE_IPV6") != "0"
 		geox, err := mihomodbridge.ParseGeoX(os.Getenv("MIHOMOD_PREPARE_GEOX"))
 		if err == nil {
 			err = mihomodbridge.PrepareFile(input, os.Getenv("MIHOMOD_PREPARE_OUTPUT"),

@@ -97,6 +97,17 @@ func Prepare(profile []byte, vpn, defaults bool, stack string) ([]byte, error) {
 }
 
 // PrepareGeoX is Prepare with GEO download sources that replace the profile's geox-url entries.
+// VPN TUN choices set by the app; the defaults keep the original behavior.
+var (
+	// VPNDNSHijackAll answers DNS sent to any server; off, only the VPN's own resolver is answered.
+	VPNDNSHijackAll = true
+	// VPNIPv6 gives the TUN an IPv6 address; the app routes IPv6 into the VPN only when on.
+	VPNIPv6 = true
+)
+
+// VPNResolver is the DNS server the VpnService hands to Android.
+const VPNResolver = "172.19.0.2:53"
+
 func PrepareGeoX(profile []byte, vpn, defaults bool, stack string, geox map[string]string) ([]byte, error) {
 	if len(profile) == 0 || len(profile) > 32*1024*1024 {
 		return nil, fmt.Errorf("empty or oversized profile")
@@ -202,6 +213,13 @@ func PrepareGeoX(profile []byte, vpn, defaults bool, stack string, geox map[stri
 			"inet4-address": []string{"172.19.0.1/30"}, "inet6-address": []string{"fdfe:dcba:9876::1/126"},
 			"auto-route": false, "auto-redirect": false, "auto-detect-interface": false,
 			"dns-hijack": []string{"any:53", "tcp://any:53"},
+		}
+		tun := config["tun"].(map[string]any)
+		if !VPNDNSHijackAll {
+			tun["dns-hijack"] = []string{VPNResolver, "tcp://" + VPNResolver}
+		}
+		if !VPNIPv6 {
+			delete(tun, "inet6-address")
 		}
 		dns, err := mapping(config, "dns")
 		if err != nil {

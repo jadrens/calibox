@@ -298,9 +298,6 @@ class VpnCoreService : VpnService() {
             .setSession(getString(R.string.app_name))
             .setMtu(VpnCore.MTU)
             .addAddress(VpnCore.TUN_ADDRESS4, 30)
-            .addRoute("0.0.0.0", 0)
-            .addAddress(VpnCore.TUN_ADDRESS6, 126)
-            .addRoute("::", 0)
             .addDnsServer(VpnCore.TUN_DNS)
             .setConfigureIntent(
                 PendingIntent.getActivity(
@@ -310,6 +307,7 @@ class VpnCoreService : VpnService() {
                 )
             )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        applyRoutes(builder)
         applyAppFilter(builder)
         // A revoke or stop meanwhile: do not take the VPN back from whoever has it now.
         val previous: ParcelFileDescriptor?
@@ -321,6 +319,20 @@ class VpnCoreService : VpnService() {
             tun = established
         }
         closeQuietly(previous)
+    }
+
+    /** Everything, or everything but the local network; the TUN's own subnet (with the DNS) always.  */
+    private fun applyRoutes(builder: Builder) {
+        val bypass = VpnCore.vpnBypassPrivate(this)
+        val ipv6 = VpnCore.vpnIpv6(this)
+        for (route in Routes.complement(if (bypass) Routes.LOCAL4 else emptyList(), false))
+            builder.addRoute(route.address, route.length)
+        if (bypass) Routes.network(VpnCore.TUN_ADDRESS4, 30).let { builder.addRoute(it.address, it.length) }
+        if (!ipv6) return
+        builder.addAddress(VpnCore.TUN_ADDRESS6, 126)
+        for (route in Routes.complement(if (bypass) Routes.LOCAL6 else emptyList(), true))
+            builder.addRoute(route.address, route.length)
+        if (bypass) Routes.network(VpnCore.TUN_ADDRESS6, 126).let { builder.addRoute(it.address, it.length) }
     }
 
     /**
