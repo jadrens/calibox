@@ -226,6 +226,11 @@ class MainActivity : Activity() {
             openDashboard(DashboardPage.Companion.PROFILE)
             dashboard!!.profile.importProfile(checkNotNull(data.data))
         }
+        val uri = data?.data
+        if (result == RESULT_OK && uri != null) {
+            if (request == REQUEST_BACKUP_EXPORT) settings!!.backupExported(uri)
+            if (request == REQUEST_BACKUP_IMPORT) settings!!.backupPicked(uri)
+        }
         if (request == REQUEST_VPN) {
             if (result == RESULT_OK) {
                 VpnCoreService.start(this)
@@ -784,6 +789,8 @@ class MainActivity : Activity() {
         const val ACTION_START_VPN: String = "com.calimoe.calibox.action.START_VPN"
         const val REQUEST_PROFILE: Int = 41
         const val REQUEST_VPN: Int = 42
+        const val REQUEST_BACKUP_EXPORT: Int = 43
+        const val REQUEST_BACKUP_IMPORT: Int = 44
         private const val STATE_TAB = "tab"
 
         /** For the launcher shortcut, which opens the panel without going through this activity.  */
