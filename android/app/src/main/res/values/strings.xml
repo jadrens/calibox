@@ -52,6 +52,7 @@
     <string name="home_start">Start</string>
     <string name="home_stop">Stop</string>
     <string name="home_restart">Restart</string>
+    <string name="home_core_controls">Mihomo core: start, stop, restart</string>
     <string name="home_go_install">Go to setup</string>
     <string name="home_download">Download</string>
     <string name="home_upload">Upload</string>
