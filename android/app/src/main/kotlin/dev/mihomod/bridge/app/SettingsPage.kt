@@ -260,7 +260,15 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         if (wantVpn == vpn) return
         Ui.setEnabled(checkNotNull(runMode), false)
         activity.async<Deployer.Status>(Work {
-            if (Deployer.currentStatus(activity).daemonRunning) throw IOException(activity.getString(R.string.mode_stop_first))
+            // The core starts with the app, so the running mode's core is stopped here rather than by the user.
+            if (Deployer.currentStatus(activity).daemonRunning) {
+                if (vpn) VpnCoreService.stop(activity) else Deployer.stop()
+                val deadline = System.currentTimeMillis() + 15000
+                while (Deployer.currentStatus(activity).daemonRunning) {
+                    if (System.currentTimeMillis() > deadline) throw IOException(activity.getString(R.string.mode_stop_first))
+                    Thread.sleep(300)
+                }
+            }
             Deployer.syncSelections(activity, wantVpn)
             VpnCore.setMode(activity, wantVpn)
             // The address the other mode last wrote; each mode rewrites it when it starts.
@@ -271,6 +279,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             bindDeploy(status!!)
             activity.refreshEndpoint(null)
             loadCore()
+            activity.autoStart()
             activity.toast(
                 activity.getString(
                     R.string.mode_switched, activity.getString(
