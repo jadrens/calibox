@@ -1,0 +1,274 @@
+package dev.mihomod.bridge.app
+
+import android.app.AlertDialog
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import dev.mihomod.bridge.R
+import dev.mihomod.bridge.app.MainActivity.Done
+import dev.mihomod.bridge.app.MainActivity.Work
+import dev.mihomod.bridge.app.Ui.QueryListener
+import dev.mihomod.bridge.app.Ui.SearchBar
+import org.json.JSONObject
+import java.io.IOException
+import java.time.OffsetDateTime
+
+/** The running core's rules and rule providers, read-only and searchable.  */
+internal class RulesPage(activity: MainActivity) : Page(activity) {
+    private class Rule(val index: Int, val type: String, val payload: String, val proxy: String, val size: Int)
+    private class Provider(
+        val name: String, val behavior: String, val vehicle: String, val count: Int, val updatedAt: String
+    )
+
+    private val rules = ArrayList<Rule>()
+    private val providers = ArrayList<Provider>()
+    private val visibleRows = ArrayList<Any>()
+    private val adapter = Adapter()
+    private var filter = QueryFilter.parse("")
+    private var empty: TextView? = null
+    private var loading = false
+    private var version = 0
+
+    override fun title(): String? = activity.getString(R.string.nav_rules)
+
+    override fun icon(): Int = R.drawable.ic_tune
+
+    override fun build(): View {
+        val column = Ui.vertical(activity)
+        val search = SearchBar(activity, activity.getString(R.string.rules_filter))
+            .listener(QueryListener { text: String ->
+                filter = QueryFilter.parse(text)
+                apply()
+            })
+        column.addView(search, Ui.margins(Ui.matchWidth(), activity, 16f, 6f, 16f, 8f))
+        empty = Ui.text(activity, activity.getString(R.string.loading), 14f, R.color.app_on_surface_variant)
+        empty!!.setGravity(Gravity.CENTER)
+        empty!!.setPadding(0, Ui.dp(activity, 48f), 0, 0)
+        column.addView(empty, Ui.matchWidth())
+        val list = ListView(activity)
+        list.setDivider(null)
+        list.setSelector(android.R.color.transparent)
+        list.setClipToPadding(false)
+        val pad = Ui.dp(activity, 16f)
+        list.setPadding(pad, 0, pad, pad)
+        activity.floatAbove(list)
+        list.setAdapter(adapter)
+        list.setOnItemClickListener { _, _, position, _ ->
+            val row = visibleRows[position]
+            if (row is Provider) confirmUpdate(row)
+        }
+        column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        return column
+    }
+
+    override fun addActions(bar: LinearLayout) {
+        val refresh = Ui.iconButton(activity, R.drawable.ic_refresh, activity.getString(R.string.refresh))
+        refresh.setOnClickListener { load() }
+        bar.addView(refresh)
+    }
+
+    override fun onShow() {
+        load()
+    }
+
+    override fun onEndpointChanged() {
+        version++
+        loading = false
+        rules.clear()
+        providers.clear()
+        if (activity.isActive(this)) load()
+    }
+
+    private fun load() {
+        if (loading) return
+        loading = true
+        val current = ++version
+        val api = activity.api()
+        activity.async<Array<JSONObject>>(Work {
+            arrayOf(api.json("/rules"), providersOrEmpty(api))
+        }, Done { values: Array<JSONObject> ->
+            if (current != version) return@Done
+            loading = false
+            parse(values[0], values[1])
+            apply()
+        }, Done { e: Exception ->
+            if (current != version) return@Done
+            loading = false
+            rules.clear()
+            providers.clear()
+            apply()
+            empty?.setText(activity.getString(R.string.rules_read_failed, MainActivity.message(e)))
+        })
+    }
+
+    private fun parse(rulesJson: JSONObject, providersJson: JSONObject) {
+        rules.clear()
+        providers.clear()
+        val list = rulesJson.optJSONArray("rules")
+        if (list != null) for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            rules.add(
+                Rule(
+                    item.optInt("index", i), item.optString("type"), item.optString("payload"),
+                    item.optString("proxy"), item.optInt("size", -1)
+                )
+            )
+        }
+        val map = providersJson.optJSONObject("providers") ?: return
+        for (key in map.keys()) {
+            val item = map.optJSONObject(key) ?: continue
+            providers.add(
+                Provider(
+                    item.optString("name", key), item.optString("behavior"), item.optString("vehicleType"),
+                    item.optInt("ruleCount"), item.optString("updatedAt")
+                )
+            )
+        }
+        providers.sortBy { it.name.lowercase() }
+    }
+
+    private fun apply() {
+        visibleRows.clear()
+        val shownProviders = providers.filter {
+            filter.matches(mapOf("provider" to it.name, "name" to it.name, "behavior" to it.behavior, "type" to it.vehicle))
+        }
+        val shownRules = rules.filter {
+            filter.matches(mapOf("type" to it.type, "payload" to it.payload, "proxy" to it.proxy, "node" to it.proxy))
+        }
+        if (shownProviders.isNotEmpty()) {
+            visibleRows.add(activity.getString(R.string.rules_providers, shownProviders.size))
+            visibleRows.addAll(shownProviders)
+        }
+        if (shownRules.isNotEmpty()) {
+            visibleRows.add(activity.getString(R.string.rules_count, shownRules.size, rules.size))
+            visibleRows.addAll(shownRules)
+        }
+        empty?.let {
+            it.setVisibility(if (visibleRows.isEmpty()) View.VISIBLE else View.GONE)
+            it.setText(
+                when {
+                    loading -> R.string.loading
+                    rules.isEmpty() && providers.isEmpty() -> R.string.rules_none
+                    else -> R.string.rules_no_match
+                }
+            )
+        }
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun confirmUpdate(provider: Provider) {
+        if (provider.vehicle != "HTTP") return
+        AlertDialog.Builder(activity)
+            .setTitle(provider.name)
+            .setMessage(R.string.rules_provider_update_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.rules_provider_update) { _, _ -> update(provider) }
+            .show()
+    }
+
+    private fun update(provider: Provider) {
+        val api = activity.api()
+        val path = "/providers/rules/" + Controller.encode(provider.name)
+        activity.async<Boolean>(Work {
+            val result = api.call("PUT", path, null, 30000)
+            if (!result.ok()) throw IOException(result.error())
+            true
+        }, Done { _: Boolean ->
+            activity.toast(activity.getString(R.string.proxies_provider_updated, provider.name))
+            load()
+        }, Done { e: Exception ->
+            activity.toast(activity.getString(R.string.proxies_provider_error, provider.name, MainActivity.message(e)))
+        })
+    }
+
+    private fun since(iso: String): String {
+        if (iso.isEmpty()) return ""
+        return try {
+            val then = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+            val diff = System.currentTimeMillis() - then
+            if (diff < 0 || then < 86400000L) "" else Ui.elapsed(activity, diff)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    private inner class Adapter : BaseAdapter() {
+        override fun getCount(): Int = visibleRows.size
+        override fun getItem(position: Int): Any = visibleRows[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+        override fun getViewTypeCount(): Int = 2
+        override fun getItemViewType(position: Int): Int = if (visibleRows[position] is String) 0 else 1
+        override fun isEnabled(position: Int): Boolean = visibleRows[position] is Provider
+
+        override fun getView(position: Int, convert: View?, parent: ViewGroup?): View {
+            val row = visibleRows[position]
+            val view = convert as? TextView ?: Ui.text(activity, "", 13f, R.color.app_on_surface).also {
+                it.setLayoutParams(
+                    AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                )
+            }
+            val muted = Ui.color(activity, R.color.app_on_surface_variant)
+            val text = SpannableStringBuilder()
+            when (row) {
+                is String -> {
+                    view.setPadding(Ui.dp(activity, 4f), Ui.dp(activity, 14f), Ui.dp(activity, 4f), Ui.dp(activity, 6f))
+                    view.setTextColor(Ui.color(activity, R.color.app_primary))
+                    view.setTypeface(Typeface.DEFAULT_BOLD)
+                    view.setText(row)
+                    return view
+                }
+
+                is Provider -> {
+                    text.append(row.name)
+                    text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val start = text.length
+                    val updated = since(row.updatedAt)
+                    text.append("\n").append(
+                        activity.resources.getQuantityString(R.plurals.rules_provider_count, row.count, row.count)
+                    ).append(" · ").append(row.behavior).append(" · ").append(row.vehicle)
+                    if (updated.isNotEmpty()) text.append(" · ").append(activity.getString(R.string.rules_updated, updated))
+                    text.setSpan(ForegroundColorSpan(muted), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+
+                is Rule -> {
+                    text.append((row.index + 1).toString()).append("  ")
+                    text.setSpan(ForegroundColorSpan(muted), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val start = text.length
+                    text.append(row.type)
+                    text.setSpan(StyleSpan(Typeface.BOLD), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (row.payload.isNotEmpty()) text.append("  ").append(row.payload)
+                    if (row.size >= 0) text.append(" (").append(row.size.toString()).append(")")
+                    val arrow = text.length
+                    text.append("  →  ").append(row.proxy)
+                    text.setSpan(
+                        ForegroundColorSpan(Ui.color(activity, R.color.app_primary)), arrow, text.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            view.setTypeface(Typeface.DEFAULT)
+            view.setTextColor(Ui.color(activity, R.color.app_on_surface))
+            view.setPadding(Ui.dp(activity, 4f), Ui.dp(activity, 7f), Ui.dp(activity, 4f), Ui.dp(activity, 7f))
+            view.setBackgroundColor(if (position % 2 == 0) 0 else Ui.color(activity, R.color.app_surface))
+            view.setText(text)
+            return view
+        }
+    }
+
+    companion object {
+        // Cores without rule providers answer 404; that is not an error for this page.
+        private fun providersOrEmpty(api: Controller): JSONObject {
+            return try {
+                api.json("/providers/rules")
+            } catch (e: Exception) {
+                JSONObject()
+            }
+        }
+    }
+}
