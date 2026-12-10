@@ -60,11 +60,11 @@ jobs:
           MIHOMOD_STORE_PASSWORD: ${{ secrets.MIHOMOD_STORE_PASSWORD }}
           MIHOMOD_KEY_ALIAS: ${{ secrets.MIHOMOD_KEY_ALIAS }}
           MIHOMOD_KEY_PASSWORD: ${{ secrets.MIHOMOD_KEY_PASSWORD }}
-          # Each release run counts up, staying above the local development builds.
-          ORG_GRADLE_PROJECT_appVersionCode: ${{ 100 + github.run_number }}
           ORG_GRADLE_PROJECT_appVersionName: ${{ needs.version.outputs.name }}
         run: |
           test -n "$KEYSTORE_BASE64"
+          # Each release run counts up, staying above the local development builds.
+          export ORG_GRADLE_PROJECT_appVersionCode=$((100 + GITHUB_RUN_NUMBER))
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$MIHOMOD_KEYSTORE"
           ./build.sh release
           mkdir -p out
