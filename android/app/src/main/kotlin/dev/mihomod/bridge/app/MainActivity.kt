@@ -111,6 +111,39 @@ class MainActivity : Activity() {
         if (state == null) checkRootCore()
         if (state == null) dashboard!!.profile.run { view(); autoUpdate() }
         if (state == null) onboard()
+        if (state == null) requestNotifications()
+    }
+
+    /** The status notification needs this on Android 13+; the battery prompt follows its answer. */
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        } else requestBatteryExemption()
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(request, permissions, results)
+        if (request == REQUEST_NOTIFICATIONS) requestBatteryExemption()
+    }
+
+    /** Asked once: a declined exemption stays changeable in system settings. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        val prefs = Prefs.get(this)
+        if (prefs.getBoolean(Prefs.BATTERY_ASKED, false)) return
+        val power = getSystemService(android.os.PowerManager::class.java)
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean(Prefs.BATTERY_ASKED, true).apply()
+        try {
+            startActivity(
+                Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+            )
+        } catch (e: ActivityNotFoundException) {
+        }
     }
 
     /** Opening the app starts the core: VPN mode without the VPN, root mode as its daemon.  */
@@ -822,6 +855,7 @@ class MainActivity : Activity() {
         const val REQUEST_VPN: Int = 42
         const val REQUEST_BACKUP_EXPORT: Int = 43
         const val REQUEST_BACKUP_IMPORT: Int = 44
+        private const val REQUEST_NOTIFICATIONS = 45
         private const val STATE_TAB = "tab"
 
         /** For the launcher shortcut, which opens the panel without going through this activity.  */
