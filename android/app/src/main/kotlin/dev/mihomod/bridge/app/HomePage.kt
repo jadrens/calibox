@@ -395,7 +395,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             }
             val country = result.country
             address.setText(
-                mapped.address.hostAddress + ":" + mapped.port
+                mapped.address.hostAddress
                     + if (country != null) "  " + GeoIp.flag(country) + " " + country else ""
             )
             val color = if (result.millis < 150) R.color.app_good else if (result.millis < 400) R.color.app_warn else R.color.app_bad
