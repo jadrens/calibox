@@ -119,7 +119,11 @@ class MainActivity : Activity() {
         async<Boolean?>(Work {
             val status = Deployer.currentStatus(this)
             if (status.vpn) {
-                if (status.kernelBundled && status.profile && !status.daemonRunning) true else null
+                if (status.kernelBundled && status.profile && !status.daemonRunning) {
+                    // A root daemon left running would hold the ports the VPN core needs.
+                    Deployer.stopRootDaemon(this)
+                    true
+                } else null
             } else if (status.root && status.daemonInstalled() && status.kernelInstalled()
                 && status.profile && !status.daemonRunning
             ) {
