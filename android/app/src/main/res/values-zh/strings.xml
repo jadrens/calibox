@@ -358,6 +358,10 @@
     <string name="profiles_scan_prompt">将摄像头对准订阅二维码</string>
     <string name="profiles_scan_unsupported">二维码里没有 http(s) 订阅链接</string>
     <string name="onboard_title">欢迎使用 calibox</string>
+    <string name="keepalive_title">让 calibox 保持后台运行</string>
+    <string name="keepalive_message">这个系统会自行停止后台应用。请在应用信息里打开「自启动」，再进入「省电策略」选择「无限制」，这样锁屏后代理也不会断。</string>
+    <string name="keepalive_open">打开应用信息</string>
+    <string name="keepalive_later">稍后</string>
     <string name="onboard_message">calibox 默认以 VPN 方式运行 Mihomo，不需要 Root。先添加一个配置：扫码、粘贴订阅链接或导入文件。以后可以在设置里改用 Root 模式。</string>
     <string name="profiles_url_needed">请填写 http(s) 订阅链接</string>
 

@@ -137,6 +137,27 @@ class MainActivity : Activity() {
         val power = getSystemService(android.os.PowerManager::class.java)
         if (power.isIgnoringBatteryOptimizations(packageName)) return
         prefs.edit().putBoolean(Prefs.BATTERY_ASKED, true).apply()
+        // MIUI/HyperOS answers the standard request with a battery page that has no option to
+        // change; its own autostart and battery saver switches live in App info.
+        if (Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) {
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.keepalive_title)
+                .setMessage(R.string.keepalive_message)
+                .setNegativeButton(R.string.keepalive_later, null)
+                .setPositiveButton(R.string.keepalive_open) { _, _ ->
+                    try {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                .setData(android.net.Uri.parse("package:$packageName"))
+                        )
+                    } catch (e: ActivityNotFoundException) {
+                    }
+                }
+                .create()
+            track(dialog, null)
+            dialog.show()
+            return
+        }
         try {
             startActivity(
                 Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
