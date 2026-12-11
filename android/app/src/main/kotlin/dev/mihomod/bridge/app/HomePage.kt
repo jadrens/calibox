@@ -177,24 +177,26 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         val rates = Ui.horizontal(a)
         downRate = rateText(R.color.app_download)
         upRate = rateText(R.color.app_upload)
+        downTotal = totalText()
+        upTotal = totalText()
         rates.addView(
             rateBlock(
                 R.drawable.ic_download, R.color.app_download,
-                a.getString(R.string.home_download), downRate
+                a.getString(R.string.home_download), downRate, downTotal
             ), Ui.weight(1f)
         )
         rates.addView(
             rateBlock(
                 R.drawable.ic_upload, R.color.app_upload,
-                a.getString(R.string.home_upload), upRate
-            ), Ui.weight(1f)
+                a.getString(R.string.home_upload), upRate, upTotal
+            ), Ui.weight(1f).also { it.leftMargin = Ui.dp(a, 10f) }
         )
         trafficCard.addView(rates)
         chart = TrafficChart(a)
         trafficCard.addView(
             chart, Ui.margins(
                 LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 120f)
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(a, 132f)
                 ), a, 0f, 12f, 0f, 0f
             )
         )
@@ -202,19 +204,16 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
 
         // FlClash-style tiles: two rows of two, each a tinted block with a big figure.
         val statsCard = Ui.vertical(a)
-        val top = Ui.horizontal(a)
         val bottom = Ui.horizontal(a)
-        downTotal = statText(top, R.drawable.ic_download, a.getString(R.string.home_total_down), true)
-        upTotal = statText(top, R.drawable.ic_upload, a.getString(R.string.home_total_up), false)
         connections = statText(bottom, R.drawable.ic_nav_connections, a.getString(R.string.home_connections), true)
         memory = statText(bottom, R.drawable.ic_memory, a.getString(R.string.home_memory), false)
         val connectionsTile = connections!!.getParent() as View
         Ui.clickable(connectionsTile, 20f)
         Ui.press(connectionsTile)!!
             .setOnClickListener(View.OnClickListener { v: View? -> activity.openDashboard(DashboardPage.Companion.CONNECTIONS) })
-        statsCard.addView(top, Ui.matchWidth())
-        statsCard.addView(bottom, Ui.margins(Ui.matchWidth(), a, 0f, 12f, 0f, 0f))
+        statsCard.addView(bottom, Ui.matchWidth())
         column.addView(statsCard, Ui.cardParams(a))
+        column.addView(stunCard(), Ui.cardParams(a))
 
         val control = Ui.card(a)
         control.addView(Ui.cardTitle(a, R.drawable.ic_nav_proxies, a.getString(R.string.home_proxy)))
@@ -228,7 +227,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         modes = Segmented(a).options(defaultModes, modeLabels(defaultModes))
             .listener(SegmentListener { mode: String? -> this.setMode(mode) })
         control.addView(modes, Ui.matchWidth())
-        column.addView(control, Ui.cardParams(a))
+        column.addView(control, column.indexOfChild(service) + 1, Ui.cardParams(a))
 
         val core = Ui.card(a)
         core.addView(Ui.cardTitle(a, R.drawable.ic_memory, a.getString(R.string.home_core)))
@@ -264,7 +263,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     }
 
     private fun rateText(color: Int): TextView {
-        val view = Ui.single(Ui.text(activity, "—", 30f, color))
+        val view = Ui.single(Ui.text(activity, "—", 26f, color))
         view.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
         view.setFontFeatureSettings("tnum")
         view.setLetterSpacing(-0.02f)
@@ -272,20 +271,136 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     }
 
     /** An arrow in the series colour says download or upload, so no word is needed.  */
-    private fun rateBlock(icon: Int, color: Int, name: String?, value: TextView?): View {
-        val block = Ui.horizontal(activity)
-        val arrow = Ui.icon(activity, icon, color, 22f)
+    /** Totals sit under the live rates rather than in tiles of their own. */
+    private fun totalText(): TextView {
+        val view = Ui.single(Ui.text(activity, "—", 13f, R.color.app_on_surface_variant))
+        view.setFontFeatureSettings("tnum")
+        return view
+    }
+
+    private fun rateBlock(icon: Int, color: Int, name: String?, value: TextView?, total: TextView?): View {
+        val a = activity
+        val block = Ui.vertical(a)
+        val pad = Ui.dp(a, 14f)
+        block.setPadding(pad, Ui.dp(a, 12f), pad, Ui.dp(a, 12f))
+        block.setBackground(Ui.rounded(tint(Ui.color(a, color)), Ui.dp(a, 20f).toFloat()))
+        val head = Ui.horizontal(a)
+        head.setGravity(Gravity.CENTER_VERTICAL)
+        val arrow = Ui.icon(a, icon, color, 16f)
         arrow.setContentDescription(name)
-        block.addView(
-            arrow, Ui.margins(
-                LinearLayout.LayoutParams(
-                    Ui.dp(activity, 22f),
-                    Ui.dp(activity, 22f)
-                ), activity, 0f, 0f, 6f, 0f
-            )
-        )
-        block.addView(value, Ui.weight(1f))
+        head.addView(arrow, Ui.margins(LinearLayout.LayoutParams(Ui.dp(a, 16f), Ui.dp(a, 16f)), a, 0f, 0f, 6f, 0f))
+        head.addView(Ui.single(Ui.text(a, name, 12f, R.color.app_on_surface_variant)), Ui.weight(1f))
+        block.addView(head, Ui.matchWidth())
+        block.addView(value, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
+        val totalRow = Ui.horizontal(a)
+        totalRow.addView(Ui.text(a, a.getString(R.string.home_total) + " ", 12f, R.color.app_on_surface_variant))
+        totalRow.addView(total, Ui.weight(1f))
+        block.addView(totalRow, Ui.margins(Ui.matchWidth(), a, 0f, 2f, 0f, 0f))
         return block
+    }
+
+    /** Folded: whether UDP gets out matters to games and calls. */
+    private fun stunCard(): View {
+        val a = activity
+        val card = Ui.card(a)
+        card.addView(Ui.cardTitle(a, R.drawable.ic_latency_test, a.getString(R.string.home_stun)))
+        val rows = Stun.SERVERS.map { StunRow(it) }
+        for (row in rows) card.addView(row.view, Ui.margins(Ui.matchWidth(), a, 0f, 12f, 0f, 0f))
+        val run = Ui.button(a, a.getString(R.string.home_stun_run), true)
+        run.setOnClickListener {
+            Ui.setEnabled(run, false)
+            run.setText(R.string.home_stun_running)
+            for (row in rows) row.testing()
+            a.async<List<Stun.Result>>(Work {
+                Stun.probeAll(Stun.SERVERS).also { results ->
+                    val countries = try {
+                        GeoIp.countries(a, results.mapNotNull { it.mapped?.address })
+                    } catch (e: RuntimeException) {
+                        emptyMap()
+                    }
+                    for (result in results) result.country = result.mapped?.let { countries[it.address] }
+                }
+            }, Done { results: List<Stun.Result> ->
+                Ui.setEnabled(run, true)
+                run.setText(R.string.home_stun_run)
+                results.forEachIndexed { i, result -> rows[i].show(result) }
+            }, Done { e: Exception ->
+                Ui.setEnabled(run, true)
+                run.setText(R.string.home_stun_run)
+                a.toast(MainActivity.message(e))
+            })
+        }
+        card.addView(run, Ui.margins(Ui.matchWidth(), a, 0f, 16f, 0f, 0f))
+        return Ui.collapsible(a, card, "home-stun", false)
+    }
+
+    private fun tint(color: Int): Int = (color and 0x00FFFFFF) or 0x24000000
+
+    /** One server: a logo or initial, where it is and what it saw, and the round trip as a pill. */
+    private inner class StunRow(private val server: Stun.Server) {
+        val view: LinearLayout = Ui.horizontal(activity)
+        private val address: TextView
+        private val pill: TextView
+
+        init {
+            val a = activity
+            view.setGravity(Gravity.CENTER_VERTICAL)
+            val brand = Brands.icon(server.name)
+            val badge: View
+            if (brand != 0) {
+                badge = Ui.icon(a, brand, R.color.app_on_primary_container, 36f)
+                val inset = Ui.dp(a, 8f)
+                badge.setPadding(inset, inset, inset, inset)
+            } else {
+                badge = Ui.text(a, server.name.substring(0, 1), 15f, R.color.app_on_primary_container)
+                badge.setGravity(Gravity.CENTER)
+                badge.setTypeface(Typeface.DEFAULT_BOLD)
+            }
+            badge.setBackground(Ui.rounded(Ui.color(a, R.color.app_primary_container), Ui.dp(a, 12f).toFloat()))
+            view.addView(
+                badge, Ui.margins(LinearLayout.LayoutParams(Ui.dp(a, 36f), Ui.dp(a, 36f)), a, 0f, 0f, 12f, 0f)
+            )
+            val text = Ui.vertical(a)
+            text.addView(Ui.single(Ui.text(a, server.name, 14f, R.color.app_on_surface)))
+            address = Ui.single(Ui.text(a, server.host, 12f, R.color.app_on_surface_variant))
+            address.setFontFeatureSettings("tnum")
+            text.addView(address)
+            view.addView(text, Ui.weight(1f))
+            pill = Ui.single(Ui.text(a, "", 12f, R.color.app_on_surface_variant))
+            pill.setTypeface(Typeface.DEFAULT_BOLD)
+            pill.setFontFeatureSettings("tnum")
+            pill.setPadding(Ui.dp(a, 10f), Ui.dp(a, 4f), Ui.dp(a, 10f), Ui.dp(a, 4f))
+            view.addView(pill)
+            setPill("—", R.color.app_on_surface_variant)
+        }
+
+        private fun setPill(value: String, colorRes: Int) {
+            val color = Ui.color(activity, colorRes)
+            pill.setText(value)
+            pill.setTextColor(color)
+            pill.setBackground(Ui.rounded(tint(color), Ui.dp(activity, 12f).toFloat()))
+        }
+
+        fun testing() {
+            address.setText(server.host)
+            setPill("…", R.color.app_on_surface_variant)
+        }
+
+        fun show(result: Stun.Result) {
+            val mapped = result.mapped
+            if (mapped == null) {
+                address.setText(result.error ?: server.host)
+                setPill(activity.getString(R.string.home_stun_timeout), R.color.app_error)
+                return
+            }
+            val country = result.country
+            address.setText(
+                mapped.address.hostAddress + ":" + mapped.port
+                    + if (country != null) "  " + GeoIp.flag(country) + " " + country else ""
+            )
+            val color = if (result.millis < 150) R.color.app_good else if (result.millis < 400) R.color.app_warn else R.color.app_bad
+            setPill(activity.getString(R.string.home_stun_ms, result.millis), color)
+        }
     }
 
     private fun statText(row: LinearLayout, icon: Int, name: String?, first: Boolean): TextView {

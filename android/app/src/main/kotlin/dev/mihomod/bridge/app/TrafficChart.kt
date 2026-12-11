@@ -25,6 +25,7 @@ internal class TrafficChart(context: Context) : View(context) {
     private val upFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val downColor: Int
     private val upColor: Int
@@ -39,11 +40,12 @@ internal class TrafficChart(context: Context) : View(context) {
         upColor = Ui.color(context, R.color.app_upload)
         setup(downLine, downFill, downColor, Ui.dp(context, 2.5f).toFloat())
         setup(upLine, upFill, upColor, stroke)
-        grid.setColor(Ui.color(context, R.color.app_outline))
+        grid.setColor((Ui.color(context, R.color.app_outline) and 0x00FFFFFF) or 0x80000000.toInt())
         grid.setStrokeWidth(Ui.dp(context, 1f).toFloat())
-        grid.setPathEffect(DashPathEffect(floatArrayOf(Ui.dp(context, 3f).toFloat(), Ui.dp(context, 4f).toFloat()), 0f))
         label.setColor(Ui.color(context, R.color.app_on_surface_variant))
         label.setTextSize(Ui.dp(context, 10f).toFloat())
+        label.setTextAlign(Paint.Align.RIGHT)
+        dot.setStyle(Paint.Style.FILL)
     }
 
     fun add(downRate: Long, upRate: Long) {
@@ -107,10 +109,13 @@ internal class TrafficChart(context: Context) : View(context) {
             shade(downFill, downColor, top, height)
             shade(upFill, upColor, top, height)
         }
+        // Quiet solid rules with the scale on the right, where the newest sample lands.
+        val gap = Ui.dp(getContext(), 4f).toFloat()
         canvas.drawLine(0f, top, width, top, grid)
         canvas.drawLine(0f, (top + height) / 2, width, (top + height) / 2, grid)
         canvas.drawLine(0f, height - 1, width, height - 1, grid)
-        canvas.drawText(Ui.rate(scale), 0f, top - Ui.dp(getContext(), 4f), label)
+        canvas.drawText(Ui.rate(scale), width, top - gap, label)
+        canvas.drawText(Ui.rate(scale / 2), width, (top + height) / 2 - gap, label)
         if (count < 2) return
         canvas.save()
         canvas.clipRect(0f, 0f, width, height)
@@ -144,6 +149,18 @@ internal class TrafficChart(context: Context) : View(context) {
             py = y
         }
         canvas.drawPath(path, line)
+        // A dot where the line meets the right edge marks the current rate.
+        if (count >= 2 && px > width) {
+            val qx = px - step
+            val qy = height - line.getStrokeWidth() / 2 - span * min(1f, values[count - 2] / scale)
+            val r = Ui.dp(getContext(), 4f).toFloat()
+            val ex = width - r * 1.5f
+            val ey = qy + (py - qy) * ((ex - qx) / (px - qx)).coerceIn(0f, 1f)
+            dot.setColor((line.getColor() and 0x00FFFFFF) or 0x40000000)
+            canvas.drawCircle(ex, ey, r * 1.5f, dot)
+            dot.setColor(line.getColor())
+            canvas.drawCircle(ex, ey, r, dot)
+        }
         path.lineTo(px, height)
         path.lineTo(offset - step, height)
         path.close()

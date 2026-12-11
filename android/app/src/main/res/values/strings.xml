@@ -56,6 +56,12 @@
     <string name="home_go_install">Go to setup</string>
     <string name="home_download">Download</string>
     <string name="home_upload">Upload</string>
+    <string name="home_total">Total</string>
+    <string name="home_stun">STUN test</string>
+    <string name="home_stun_run">Run test</string>
+    <string name="home_stun_running">Testing…</string>
+    <string name="home_stun_timeout">No reply</string>
+    <string name="home_stun_ms">%d ms</string>
     <string name="home_total_down">Total down</string>
     <string name="home_total_up">Total up</string>
     <string name="home_connections">Connections</string>
