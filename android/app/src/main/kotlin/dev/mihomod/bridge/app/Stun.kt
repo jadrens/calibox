@@ -23,7 +23,6 @@ object Stun {
         Server("Google", "stun.l.google.com", 19302),
         Server("Cloudflare", "stun.cloudflare.com", 3478),
         Server("Bilibili", "stun.chat.bilibili.com", 3478),
-        Server("Twilio", "global.stun.twilio.com", 3478),
     )
 
     private const val MAGIC = 0x2112A442
