@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The core runs as a long-lived proxy, which battery optimisation would freeze in the background. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The per-app VPN picker lists every installed app; sideloaded, not on Play. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"

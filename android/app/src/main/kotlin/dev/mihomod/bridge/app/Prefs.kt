@@ -29,6 +29,7 @@ internal object Prefs {
     const val SETTINGS_CATEGORY: String = "settings_category"
     const val DASHBOARD_TAB: String = "dashboard_tab"
     const val ONBOARDED: String = "onboarded"
+    const val BATTERY_ASKED: String = "battery-asked"
     const val SECTION_OPEN: String = "section_open_"
     const val THEME_MODE: String = "theme_mode"
     const val THEME_ACCENT: String = "theme_accent"
