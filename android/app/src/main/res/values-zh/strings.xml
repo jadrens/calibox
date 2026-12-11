@@ -53,6 +53,12 @@
     <string name="home_go_install">前往安装</string>
     <string name="home_download">下载</string>
     <string name="home_upload">上传</string>
+    <string name="home_total">总计</string>
+    <string name="home_stun">STUN 检测</string>
+    <string name="home_stun_run">开始检测</string>
+    <string name="home_stun_running">检测中…</string>
+    <string name="home_stun_timeout">无响应</string>
+    <string name="home_stun_ms">%d ms</string>
     <string name="home_total_down">总下载</string>
     <string name="home_total_up">总上传</string>
     <string name="home_connections">连接</string>
