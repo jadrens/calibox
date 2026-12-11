@@ -261,14 +261,10 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         Ui.setEnabled(checkNotNull(runMode), false)
         activity.async<Deployer.Status>(Work {
             // The core starts with the app, so the running mode's core is stopped here rather than by the user.
-            if (Deployer.currentStatus(activity).daemonRunning) {
-                if (vpn) VpnCoreService.stop(activity) else Deployer.stop()
-                val deadline = System.currentTimeMillis() + 15000
-                while (Deployer.currentStatus(activity).daemonRunning) {
-                    if (System.currentTimeMillis() > deadline) throw IOException(activity.getString(R.string.mode_stop_first))
-                    Thread.sleep(300)
-                }
-            }
+            // Both cores are stopped, whichever mode is current: a root daemon can outlive root mode.
+            if (VpnCore.running()) VpnCoreService.stop(activity)
+            Deployer.awaitStopped(activity) { VpnCore.running() }
+            Deployer.stopRootDaemon(activity)
             Deployer.syncSelections(activity, wantVpn)
             VpnCore.setMode(activity, wantVpn)
             // The address the other mode last wrote; each mode rewrites it when it starts.

@@ -33,6 +33,29 @@ internal object Deployer {
     @Volatile
     private var bundledVersion: String? = null
 
+    /**
+     * Stops a root daemon running outside root mode, e.g. left from an earlier root session: it
+     * claims the same ports as the VPN core.
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    fun stopRootDaemon(context: Context) {
+        if (!Root.available() || !status(context).daemonRunning) return
+        // Waited for, not detached: stop.sh kills the :bridge process last, which would take a
+        // VPN core started meanwhile down with it.
+        val result = Root.run("sh " + DIR + "/stop.sh", 30)
+        if (!result.ok()) throw IOException(result.output.trim { it <= ' ' })
+        awaitStopped(context) { status(context).daemonRunning }
+    }
+
+    @Throws(IOException::class, InterruptedException::class)
+    fun awaitStopped(context: Context, running: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 15000
+        while (running()) {
+            if (System.currentTimeMillis() > deadline) throw IOException(context.getString(R.string.mode_stop_first))
+            Thread.sleep(300)
+        }
+    }
+
     @Throws(IOException::class)
     fun syncSelections(context: Context, toVpn: Boolean) {
         if (VpnCore.running()) throw IOException(context.getString(R.string.mode_stop_first))
