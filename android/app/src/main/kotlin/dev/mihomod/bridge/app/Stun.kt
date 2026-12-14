@@ -25,6 +25,30 @@ object Stun {
         Server("Bilibili", "stun.chat.bilibili.com", 3478),
     )
 
+
+    fun parseServer(spec: String?): Server {
+        val raw = spec?.trim().orEmpty()
+        if (raw.isEmpty()) return SERVERS.first()
+        SERVERS.firstOrNull {
+            it.name.equals(raw, ignoreCase = true) || "${it.host}:${it.port}".equals(raw, ignoreCase = true)
+        }?.let { return it }
+        val cleaned = raw.removePrefix("stun://").removePrefix("stun:").trim()
+        val colon = cleaned.lastIndexOf(':')
+        val host: String
+        val port: Int
+        if (colon > 0 && cleaned.indexOf(']') < colon) {
+            host = cleaned.substring(0, colon).trim().removeSurrounding("[", "]")
+            port = cleaned.substring(colon + 1).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 3478
+        } else {
+            host = cleaned.removeSurrounding("[", "]")
+            port = 3478
+        }
+        if (host.isEmpty()) return SERVERS.first()
+        return Server(host, host, port)
+    }
+
+    fun probe(server: Server): Result = probeAll(listOf(server)).first()
+
     private const val MAGIC = 0x2112A442
     private const val WAIT_MILLIS = 3000L
     private val random = SecureRandom()

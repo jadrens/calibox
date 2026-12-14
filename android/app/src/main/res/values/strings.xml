@@ -531,4 +531,25 @@
     <string name="status_vpn_off">VPN off</string>
     <string name="status_core_pid">Core running · PID %d</string>
     <string name="home_subtitle_off">%1$s · %2$s off</string>
+    <string name="home_status_label">Status</string>
+    <string name="home_status_running">Running</string>
+    <string name="home_status_stopped_short">Stopped</string>
+    <string name="home_status_starting_short">Starting</string>
+    <string name="home_status_stopping_short">Stopping</string>
+    <string name="home_uptime">Uptime</string>
+    <string name="home_org">Organization</string>
+    <string name="home_ip_probing">Checking IP…</string>
+    <string name="home_ip_unavailable">Unavailable</string>
+    <string name="home_ip_type_residential">Residential</string>
+    <string name="home_ip_type_business">Business</string>
+    <string name="home_ip_type_mobile">Mobile</string>
+    <string name="home_ip_quality_good">Quality Good</string>
+    <string name="home_ip_quality_fair">Quality Fair</string>
+    <string name="home_ip_quality_risk">Quality Risk</string>
+    <string name="home_stun_picker_title">STUN server</string>
+    <string name="home_stun_custom">Custom (host:port)</string>
+    <string name="home_stun_custom_hint">e.g. stun.l.google.com:19302</string>
+    <string name="home_stun_selected">STUN: %s</string>
+    <string name="settings_home_ip_card">Auto-check exit IP on Home</string>
+    <string name="settings_home_ip_card_hint">Show exit IP, region, org, quality and uptime in the top card via your chosen STUN server and IP API. Turn off to restore the original status card.</string>
 </resources>

@@ -129,6 +129,15 @@ object VpnCore {
         return running() && tunFile(context).isFile()
     }
 
+    fun startedAtMillis(context: Context): Long {
+        if (!running()) return 0L
+        val tun = tunFile(context)
+        if (tun.isFile()) { val m = tun.lastModified(); if (m > 0L) return m }
+        val ready = readyFile(context)
+        if (ready.isFile()) { val m = ready.lastModified(); if (m > 0L) return m }
+        return 0L
+    }
+
     fun markTun(context: Context, on: Boolean) {
         val file = tunFile(context)
         val changed = if (on) file.createNewFile() else file.delete()

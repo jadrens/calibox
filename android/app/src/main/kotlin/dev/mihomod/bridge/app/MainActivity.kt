@@ -494,6 +494,10 @@ class MainActivity : Activity() {
     }
 
     /** Re-reads panel.json (or the profile) and tells every page.  */
+    fun onProxyNodeChanged() {
+        home?.onProxyNodeChanged()
+    }
+
     fun refreshEndpoint(after: Runnable?) {
         async<Endpoint>(Work { Endpoint.resolve(this) }, Done { value: Endpoint ->
             val changed = value.controller().describe() != api().describe() || value.secret != endpoint!!.secret

@@ -191,6 +191,7 @@ internal object Deployer {
         status.daemonRunning = VpnCore.running()
         status.mihomoRunning = status.daemonRunning && VpnCore.ready(context)
         status.vpnTun = VpnCore.tunActive(context)
+        status.startedAtMillis = VpnCore.startedAtMillis(context)
         if (!status.daemonRunning) status.vpnError = VpnCore.lastError(context)
         var version = bundledVersion
         if (version == null && status.kernelBundled) {
@@ -237,7 +238,10 @@ internal object Deployer {
                 + "  [ -e \"\$D/\$n\" ] && v \"sha:\$n\" present || v \"sha:\$n\" ''\n"
                 + "done\n"
                 + "[ -x \$D/work-dir/mihomo ] && v kernel \"$(\$D/work-dir/mihomo -v 2>/dev/null | head -n 1)\"\n"
-                + "[ -x \$D/mihomod ] && v daemon \"$(\$D/mihomod --status 2>/dev/null | head -n 1)\"\n"
+                + "DAEMON_JSON=\"\"; [ -x \$D/mihomod ] && DAEMON_JSON=\"$(\$D/mihomod --status 2>/dev/null | head -n 1)\"\n"
+                + "v daemon \"\$DAEMON_JSON\"\n"
+                + "PID=\"$(printf '%s' \"\$DAEMON_JSON\" | sed -n 's/.*\"mihomo_pid\": *\\([0-9][0-9]*\\).*/\\1/p')\"\n"
+                + "if [ -n \"\$PID\" ] && [ -d \"/proc/\$PID\" ]; then v pid_mtime \"$(stat -c %Y \"/proc/\$PID\" 2>/dev/null || echo 0)\"; fi\n"
                 + "exit 0\n")
         try {
             val result = Root.run(script, 30)
@@ -258,6 +262,7 @@ internal object Deployer {
                 else if (key == "boot") status.bootScript = flag
                 else if (key == "kernel") status.kernelVersion = value
                 else if (key == "daemon") readDaemonStatus(status, value)
+                else if (key == "pid_mtime") value.toLongOrNull()?.takeIf { it > 0L }?.let { status.startedAtMillis = it * 1000L }
             }
         } catch (ignored: IOException) {
         }
@@ -539,6 +544,7 @@ internal object Deployer {
         var daemonRunning: Boolean = false
         var mihomoRunning: Boolean = false
         var mihomoPid: Int = 0
+        var startedAtMillis: Long = 0L
         var kernelVersion: String = ""
 
         /**

@@ -1109,6 +1109,13 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             prefs.edit().putBoolean(Prefs.ALLOW_DIRECT_LANDING, checked).apply()
         })
         card.addView(directLanding, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        val homeIpCard = Ui.switchRow(a, a.getString(R.string.settings_home_ip_card))
+        homeIpCard.setChecked(prefs.getBoolean(Prefs.HOME_IP_CARD, true))
+        homeIpCard.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { _: CompoundButton?, checked: Boolean ->
+            prefs.edit().putBoolean(Prefs.HOME_IP_CARD, checked).apply()
+        })
+        card.addView(homeIpCard, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        card.addView(Ui.text(a, a.getString(R.string.settings_home_ip_card_hint), 12f, R.color.app_on_surface_variant))
         return card
     }
 

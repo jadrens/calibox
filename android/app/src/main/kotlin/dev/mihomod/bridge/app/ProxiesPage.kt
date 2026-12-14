@@ -941,7 +941,10 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         )
         rebuild()
         if (next != null) sendSelection(groupName, next, queue)
-        else if (!switching()) load()
+        else {
+            if (error == null) activity.onProxyNodeChanged()
+            if (!switching()) load()
+        }
     }
 
     private fun leafOf(name: String?): String? {

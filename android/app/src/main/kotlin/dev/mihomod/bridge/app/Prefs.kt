@@ -33,6 +33,8 @@ internal object Prefs {
     const val SECTION_OPEN: String = "section_open_"
     const val THEME_MODE: String = "theme_mode"
     const val THEME_ACCENT: String = "theme_accent"
+    const val STUN_SERVER: String = "stun_server"
+    const val HOME_IP_CARD: String = "home_ip_card"
 
     const val DEFAULT_TEST_URL: String = "https://www.gstatic.com/generate_204"
 

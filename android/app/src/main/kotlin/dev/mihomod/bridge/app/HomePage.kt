@@ -38,6 +38,18 @@ import kotlin.toString
 
 /** Service control, live traffic and the two switches people flip most: TUN and mode.  */
 internal class HomePage(activity: MainActivity) : Page(activity) {
+    private var serviceCard: LinearLayout? = null
+    private var legacyOverview: LinearLayout? = null
+    private var hero: HomeHeroCard? = null
+    private var lastActiveState: Boolean? = null
+    private val uptimeTick = object : Runnable {
+        override fun run() {
+            if (!activity.isActive(this@HomePage) || !homeIpEnabled()) return
+            hero?.tickUptime()
+            activity.main.postDelayed(this, 1000)
+        }
+    }
+    private fun homeIpEnabled(): Boolean = Prefs.get(activity).getBoolean(Prefs.HOME_IP_CARD, true)
     private var statusDot: PulseDot? = null
     private var statusText: TextView? = null
     private var statusDetail: TextView? = null
@@ -99,6 +111,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         val column = Ui.vertical(a)
 
         val service = Ui.card(a)
+        serviceCard = service
         service.setBackground(
             Ui.rounded(
                 Ui.color(a, R.color.app_surface_variant),
@@ -138,7 +151,11 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 a, 10f, 0f, 0f, 0f
             )
         )
+        legacyOverview = overview
+        hero = HomeHeroCard(a)
+        service.addView(hero!!.view, Ui.matchWidth())
         service.addView(overview, Ui.matchWidth())
+        applyCardStyle()
         // Start, stop and (long press) restart are the round button floating at the bottom.
         buildFab()
         setupButton = Ui.button(a, a.getString(R.string.home_go_install), true)
@@ -372,6 +389,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             pill.setPadding(Ui.dp(a, 10f), Ui.dp(a, 4f), Ui.dp(a, 10f), Ui.dp(a, 4f))
             view.addView(pill)
             setPill("—", R.color.app_on_surface_variant)
+            Ui.clickable(view, 12f)
+            view.setOnClickListener { hero?.selectStun(server.name) }
         }
 
         private fun setPill(value: String, colorRes: Int) {
@@ -453,6 +472,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             activity.refreshEndpoint(null)
             refreshStatus()
             loadCore()
+            if (homeIpEnabled()) hero?.probeIp(true)
         })
         bar.addView(refresh)
     }
@@ -462,11 +482,23 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         loadCore()
         startStreams()
         activity.main.post(connectionPoll)
+        applyCardStyle()
+        activity.main.removeCallbacks(uptimeTick)
+        if (homeIpEnabled()) {
+            activity.main.post(uptimeTick)
+            hero?.probeIfStale(30_000L)
+        }
+    }
+
+    fun onProxyNodeChanged() {
+        if (!homeIpEnabled()) return
+        hero?.probeIp(true)
     }
 
     override fun onHide() {
         stopStreams()
         activity.main.removeCallbacks(connectionPoll)
+        activity.main.removeCallbacks(uptimeTick)
     }
 
     override fun onEndpointChanged() {
@@ -474,6 +506,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         stopStreams()
         startStreams()
         loadCore()
+        if (homeIpEnabled()) hero?.probeIp(true)
     }
 
     private fun startStreams() {
@@ -675,9 +708,31 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         busy = true
         statusText!!.setText(R.string.status_starting)
         statusDetail!!.setText("")
+        hero?.setStatus(activity.getString(R.string.home_status_starting_short), R.color.app_warn, null)
         canStart = false
         bindFab()
         waitForState(reached(vpn, 0), false, 0)
+    }
+
+    private fun applyCardStyle() {
+        val a = activity
+        val on = homeIpEnabled()
+        hero?.view?.visibility = if (on) View.VISIBLE else View.GONE
+        legacyOverview?.visibility = if (on) View.GONE else View.VISIBLE
+        val radius = Ui.dp(a, Ui.CARD_RADIUS).toFloat()
+        if (on) {
+            val blob = (Ui.color(a, R.color.app_primary_container) and 0x00FFFFFF) or 0x78000000
+            serviceCard?.background = HeroCardDrawable(Ui.color(a, R.color.app_surface), blob, radius)
+        } else {
+            serviceCard?.background = Ui.rounded(Ui.color(a, R.color.app_surface_variant), radius)
+        }
+    }
+
+    private fun syncHero(label: String, color: Int, detail: String?, startedAt: Long, active: Boolean) {
+        hero?.setStatus(label, color, detail)
+        hero?.setStartedAt(startedAt, active)
+        if (homeIpEnabled() && lastActiveState != null && lastActiveState != active) hero?.probeIp(true)
+        lastActiveState = active
     }
 
     private fun bindStatus(status: Deployer.Status) {
@@ -735,6 +790,10 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         }
         statusDot!!.set(Ui.color(activity, color), color == R.color.app_good)
         statusDetail!!.setText(detail)
+        val rootActive = status.daemonRunning && status.mihomoRunning && tunOn
+        val heroLabel = if (rootActive) activity.getString(R.string.home_status_running) else statusText!!.text.toString()
+        val heroDetail = if (rootActive || !status.daemonRunning && status.profile && status.root && status.daemonInstalled() && status.kernelInstalled()) null else detail
+        syncHero(heroLabel, color, heroDetail, status.startedAtMillis, rootActive)
         val installed = status.root && status.daemonInstalled() && status.kernelInstalled()
         coreButtons!!.setVisibility(if (installed) View.VISIBLE else View.GONE)
         Ui.setEnabled(checkNotNull(coreStart), !busy && installed && !status.daemonRunning && status.profile)
@@ -787,6 +846,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         }
         statusDot!!.set(Ui.color(activity, color), color == R.color.app_good)
         statusDetail!!.setText(detail)
+        val vpnActive = status.daemonRunning && status.mihomoRunning && status.vpnTun
+        val heroLabel = when {
+            vpnActive -> activity.getString(R.string.home_status_running)
+            !status.daemonRunning && status.vpnError.isEmpty() && status.kernelBundled -> activity.getString(R.string.home_status_stopped_short)
+            else -> statusText!!.text.toString()
+        }
+        val heroDetail = if (vpnActive || (!status.daemonRunning && status.vpnError.isEmpty() && status.profile && status.kernelBundled)) null else detail
+        syncHero(heroLabel, color, heroDetail, status.startedAtMillis, vpnActive)
         val ready = status.kernelBundled && status.profile
         canStart = !busy && ready && !status.vpnTun
         canStop = !busy && status.vpnTun
@@ -911,6 +978,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 if (action == 1) R.string.status_stopping else R.string.status_restarting
         )
         statusDetail!!.setText("")
+        hero?.setStatus(activity.getString(when (action) { 0 -> R.string.home_status_starting_short; 1 -> R.string.home_status_stopping_short; else -> R.string.status_restarting }), R.color.app_warn, null)
         canStart = false
         canStop = false
         canRestart = false
