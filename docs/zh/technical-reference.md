@@ -1,4 +1,4 @@
-> [项目首页](README.md) · [English technical reference](../technical-reference.md)
+> [项目首页](../../README.md) · [English technical reference](../technical-reference.md)
 
 # calibox 技术参考
 

@@ -1,4 +1,4 @@
-> [Project README](../README.md) · [中文技术参考](zh/technical-reference.md)
+> [Project README](en/README.md) · [简体中文 README](../README.md) · [中文技术参考](zh/technical-reference.md)
 
 # calibox technical reference
 
