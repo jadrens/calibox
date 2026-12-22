@@ -73,6 +73,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     private var coreKernel: StatusLine? = null
     private var coreController: StatusLine? = null
     private var coreError: TextView? = null
+    private var coreWarnings: StatusLine? = null
 
     private var traffic: Closeable? = null
     private var memoryStream: Closeable? = null
@@ -266,6 +267,12 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         coreError!!.setPadding(Ui.dp(a, 26f), Ui.dp(a, 4f), 0, 0)
         coreError!!.setVisibility(View.GONE)
         core.addView(coreError)
+        coreWarnings = StatusLine(a, 13f)
+        coreWarnings!!.setVisibility(View.GONE)
+        coreWarnings!!.setMinimumHeight(Ui.dp(a, 40f))
+        Ui.clickable(checkNotNull(coreWarnings), 8f)
+        coreWarnings!!.setOnClickListener { showWarnings() }
+        core.addView(coreWarnings, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
         column.addView(core, Ui.cardParams(a))
         return scroll(column)
     }
@@ -432,8 +439,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         block.setGravity(Gravity.START)
         val pad = Ui.dp(activity, 18f)
         block.setPadding(pad, Ui.dp(activity, 16f), pad, Ui.dp(activity, 16f))
-        block.setBackground(Ui.rounded(Ui.color(activity, R.color.app_surface), Ui.dp(activity, 24f).toFloat()))
-        Ui.elevate(block, 1f)
+        block.setBackground(Ui.surface(activity))
         val label = Ui.horizontal(activity)
         label.addView(
             Ui.icon(activity, icon, R.color.app_on_surface_variant, 16f),
@@ -646,6 +652,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 val config = values!![0]
                 val version = values[1]
                 bindConfig(config)
+                bindWarnings(config.optInt("warnings-count"))
                 val core = version.optString(
                     "version",
                     activity.getString(R.string.home_unknown_version)
@@ -667,6 +674,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             }, Done { e: Exception ->
                 coreLoading = false
                 coreLoaded = false
+                bindWarnings(0)
                 coreKernel!!.set(
                     R.drawable.ic_error, R.color.app_error,
                     activity.getString(R.string.home_subtitle_disconnected), R.color.app_on_surface
@@ -684,6 +692,28 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 Ui.setEnabled(checkNotNull(tunSwitch), false)
                 Ui.setEnabled(checkNotNull(modes), false)
             })
+    }
+
+    /** Features the core turned off or replaced because it lacks a permission.  */
+    private fun bindWarnings(count: Int) {
+        coreWarnings!!.setVisibility(if (count > 0) View.VISIBLE else View.GONE)
+        if (count > 0) coreWarnings!!.set(
+            R.drawable.ic_warning, R.color.app_warn,
+            activity.resources.getQuantityString(R.plurals.home_warnings, count, count), R.color.app_warn
+        )
+    }
+
+    private fun showWarnings() {
+        val api = activity.api()
+        activity.async<String>(Work {
+            val list = api.json("/warnings").optJSONArray("warnings")
+            val lines = ArrayList<String>()
+            if (list != null) for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                lines.add(item.optString("feature") + "\n" + item.optString("message"))
+            }
+            lines.joinToString("\n\n")
+        }, Done { text -> activity.showError(text, activity.getString(R.string.home_warnings_title)) })
     }
 
     private fun bindController(api: Controller, endpoint: Endpoint) {

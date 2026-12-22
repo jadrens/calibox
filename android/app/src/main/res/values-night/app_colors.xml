@@ -17,4 +17,13 @@
     <color name="app_error">#FFE4A0A4</color>
     <color name="app_download">#FF9AB8A7</color>
     <color name="app_upload">#FF9DB5C9</color>
+    <!-- Roles of the dashboard-style layout, in the same palette. -->
+    <color name="app_nested">#FF2D3037</color>
+    <color name="app_nested_outline">#FF454A51</color>
+    <color name="app_badge">#FF383F48</color>
+    <color name="app_nav">#FF2D3037</color>
+    <color name="app_secondary_container">#FF584842</color>
+    <color name="app_on_secondary_container">#FFEFDDD4</color>
+    <color name="app_outline_strong">#FF8D8984</color>
+    <color name="app_good_soft">#299AB8A7</color>
 </resources>

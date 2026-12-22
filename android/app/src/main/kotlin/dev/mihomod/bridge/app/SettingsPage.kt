@@ -760,7 +760,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             row!!.addView(field, params)
         }
         if (PORTS.size % 2 != 0) row!!.addView(View(a), Ui.weight((2 - PORTS.size % 2).toFloat()))
-        allowLan = coreSwitch(a.getString(R.string.core_allow_lan), "allow-lan", false)
+        allowLan = coreSwitch(a.getString(R.string.core_allow_lan), "allow-lan", true)
         ipv6 = coreSwitch("IPv6", "ipv6", false)
         sniffing = coreSwitch(a.getString(R.string.core_sniffing), "sniffing", true)
         coreCard!!.addView(Ui.label(a, a.getString(R.string.core_find_process_mode)))
@@ -1138,7 +1138,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 box.setPadding(boxPad, Ui.dp(a, 10f), boxPad, Ui.dp(a, 10f))
                 box.background = Ui.rounded(
                     Ui.color(a, R.color.app_surface_variant),
-                    Ui.dp(a, 16f).toFloat()
+                    Ui.dp(a, 10f).toFloat()
                 )
 
                 val topRow = Ui.horizontal(a)
@@ -1353,6 +1353,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun setCoreEnabled(enabled: Boolean) {
+        Ui.setEnabled(checkNotNull(allowLan), enabled)
         Ui.setEnabled(checkNotNull(sniffing), enabled)
         unifiedDelay?.let { Ui.setEnabled(it, enabled) }
         Ui.setEnabled(checkNotNull(findProcessMode), enabled)
@@ -1764,7 +1765,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         val mode = Segmented(a).options(
             Theme.MODES, arrayOf<String?>(
                 a.getString(R.string.appearance_mode_system), a.getString(R.string.appearance_mode_light),
-                a.getString(R.string.appearance_mode_dark)
+                a.getString(R.string.appearance_mode_dark), a.getString(R.string.appearance_mode_black)
             )
         ).listener(SegmentListener { value: String? ->
             if (value == Theme.mode(a)) return@SegmentListener

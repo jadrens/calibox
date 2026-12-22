@@ -35,6 +35,7 @@ object RegressionTests {
         relayNames()
         profileDownloadOptions()
         accentPalettes()
+        dialers()
         profileList()
         queryFilter()
         paging()
@@ -275,6 +276,30 @@ object RegressionTests {
                 check(primary[1] > 25, "primary keeps chroma " + Integer.toHexString(seed))
             }
         }
+        check(Palette.blend(-0x1, -0x1000000, 0f) == -0x1000000, "blend keeps the lower colour")
+        check(Palette.blend(-0x1, -0x1000000, 1f) == -0x1, "blend takes the upper colour")
+    }
+
+    private fun dialers() {
+        fun item(
+            name: String, now: String = "DIRECT", override: String? = null, locked: Boolean = false,
+            groups: kotlin.collections.List<Dialers.Group> = emptyList(), candidates: kotlin.collections.List<String>? = null, selected: String = now
+        ) = Dialers.Item(name, "DIRECT", override, selected, now, groups, locked, candidates)
+
+        val group = Dialers.Group("hop", "hk", listOf("hk", "us", "tw"))
+        val plain = item("a")
+        val chained = item("tw", now = "hk", selected = "hop", groups = listOf(group))
+        val overridden = item("z", now = "us", override = "us")
+        val all = listOf(plain, chained, overridden)
+        check(Dialers.visible(all, Dialers.ALL, "") == listOf(overridden, chained, plain), "overridden, chained, rest")
+        check(Dialers.visible(all, Dialers.CHAINED, "") == listOf(overridden, chained), "chained view")
+        check(Dialers.visible(all, Dialers.OVERRIDDEN, "") == listOf(overridden), "overridden view")
+        check(Dialers.visible(all, Dialers.ALL, "HOP") == listOf(chained), "search covers groups")
+        check(chained.hop() == "hop (hk)" && plain.hop() == "DIRECT", "hop label")
+        check(chained.choices(listOf("a")) == listOf("hk", "us"), "a node can't dial through itself")
+        check(plain.choices(listOf("a", "b")) == listOf("DIRECT", "b"), "fallback candidates")
+        check(item("c", candidates = listOf("x")).choices(listOf("b")) == listOf("x"), "core candidates win")
+        check(!item("c", locked = true, candidates = listOf("x")).editable(listOf("b")), "locked")
     }
 
     private fun contrast(a: Int, b: Int): Double {

@@ -97,7 +97,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         val padH = Ui.dp(a, 16f)
         val padV = Ui.dp(a, 12f)
         overview.setPadding(padH, padV, padH, padV)
-        overview.background = Ui.rounded(Ui.color(a, R.color.app_surface), Ui.dp(a, 20f).toFloat())
+        overview.background = Ui.surface(a)
 
         val totalsRow = Ui.horizontal(a)
         val downBox = Ui.vertical(a)
@@ -692,7 +692,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
                 val card = Ui.vertical(a)
                 val pad = Ui.dp(a, 13f)
                 card.setPadding(Ui.dp(a, 14f), pad, Ui.dp(a, 14f), pad)
-                card.background = Ui.rounded(Ui.color(a, R.color.app_surface), Ui.dp(a, 18f).toFloat())
+                card.background = Ui.surface(a)
 
                 val row = Ui.horizontal(a)
                 holder.icon = ImageView(a).apply {

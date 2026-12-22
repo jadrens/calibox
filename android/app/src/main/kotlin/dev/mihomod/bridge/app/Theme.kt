@@ -7,15 +7,17 @@ import dev.mihomod.bridge.R
 import java.util.*
 
 /**
- * Light/dark mode and accent colour. The mode overrides the night bit of the activity's
- * configuration, so the night resources and themes apply as usual. The calibox palette is
- * built in. Wallpaper and preset accents can override its tonal roles.
+ * Light, dark or black mode and accent colour. The mode overrides the night bit of the activity's
+ * configuration, so the night resources and themes apply as usual; black is dark with its
+ * surfaces pressed to black. The calibox palette is built in. Wallpaper and preset accents can
+ * override its tonal roles.
  */
 internal object Theme {
     const val MODE_SYSTEM: String = "system"
     const val MODE_LIGHT: String = "light"
     const val MODE_DARK: String = "dark"
-    val MODES: Array<String?> = arrayOf<String?>(MODE_SYSTEM, MODE_LIGHT, MODE_DARK)
+    const val MODE_BLACK: String = "black"
+    val MODES: Array<String?> = arrayOf<String?>(MODE_SYSTEM, MODE_LIGHT, MODE_DARK, MODE_BLACK)
 
     const val ACCENT_SYSTEM: String = "system"
     const val ACCENT_CALIBOX: String = "calibox"
@@ -27,18 +29,53 @@ internal object Theme {
         -0x39d7d8, -0x3de7a5, -0x95c04b
     )
 
-    // Resource ids in Palette role order.
-    private val ROLES = intArrayOf(
-        R.color.app_primary, R.color.app_on_primary,
-        R.color.app_primary_container, R.color.app_on_primary_container,
-        R.color.app_background, R.color.app_surface, R.color.app_surface_variant,
-        R.color.app_on_surface, R.color.app_on_surface_variant, R.color.app_outline
+    private val ACCENT_ROLES = mapOf(
+        R.color.app_primary to Palette.PRIMARY,
+        R.color.app_on_primary to Palette.ON_PRIMARY,
+        R.color.app_primary_container to Palette.PRIMARY_CONTAINER,
+        R.color.app_on_primary_container to Palette.ON_PRIMARY_CONTAINER,
+        R.color.app_secondary_container to Palette.PRIMARY_CONTAINER,
+        R.color.app_on_secondary_container to Palette.ON_PRIMARY_CONTAINER,
+        R.color.app_background to Palette.BACKGROUND,
+        R.color.app_surface to Palette.SURFACE,
+        R.color.app_surface_variant to Palette.SURFACE_VARIANT,
+        R.color.app_nested to Palette.SURFACE,
+        R.color.app_nested_outline to Palette.OUTLINE,
+        R.color.app_badge to Palette.SURFACE_VARIANT,
+        R.color.app_nav to Palette.SURFACE,
+        R.color.app_on_surface to Palette.ON_SURFACE,
+        R.color.app_on_surface_variant to Palette.ON_SURFACE_VARIANT,
+        R.color.app_outline to Palette.OUTLINE
     )
-    private val WALLPAPER_ROLES = intArrayOf(
-        R.color.wallpaper_primary, R.color.wallpaper_on_primary,
-        R.color.wallpaper_primary_container, R.color.wallpaper_on_primary_container,
-        R.color.wallpaper_background, R.color.wallpaper_surface, R.color.wallpaper_surface_variant,
-        R.color.wallpaper_on_surface, R.color.wallpaper_on_surface_variant, R.color.wallpaper_outline
+    private val WALLPAPER_ROLES = mapOf(
+        R.color.app_primary to R.color.wallpaper_primary,
+        R.color.app_on_primary to R.color.wallpaper_on_primary,
+        R.color.app_primary_container to R.color.wallpaper_primary_container,
+        R.color.app_on_primary_container to R.color.wallpaper_on_primary_container,
+        R.color.app_secondary_container to R.color.wallpaper_secondary_container,
+        R.color.app_on_secondary_container to R.color.wallpaper_on_secondary_container,
+        R.color.app_background to R.color.wallpaper_background,
+        R.color.app_surface to R.color.wallpaper_surface,
+        R.color.app_surface_variant to R.color.wallpaper_surface_variant,
+        R.color.app_nested to R.color.wallpaper_surface,
+        R.color.app_nested_outline to R.color.wallpaper_outline,
+        R.color.app_badge to R.color.wallpaper_surface_variant,
+        R.color.app_nav to R.color.wallpaper_surface,
+        R.color.app_on_surface to R.color.wallpaper_on_surface,
+        R.color.app_on_surface_variant to R.color.wallpaper_on_surface_variant,
+        R.color.app_outline to R.color.wallpaper_outline
+    )
+
+    /** Surfaces of the black mode.  */
+    private val BLACK = mapOf(
+        R.color.app_background to 0x000000,
+        R.color.app_surface to 0x121212,
+        R.color.app_surface_variant to 0x1F1F1F,
+        R.color.app_nested to 0x1C1C1C,
+        R.color.app_nested_outline to 0x3A3A3A,
+        R.color.app_badge to 0x2C2C2C,
+        R.color.app_nav to 0x141414,
+        R.color.app_outline to 0x333333
     )
 
     private var cachedKey: String? = null
@@ -70,7 +107,7 @@ internal object Theme {
         val mode = mode(base)
         if (mode == MODE_SYSTEM) return base
         val config = Configuration(base.getResources().getConfiguration())
-        val night = if (mode == MODE_DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        val night = if (mode == MODE_LIGHT) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
         if ((config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == night) return base
         config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
         return base.createConfigurationContext(config)
@@ -81,22 +118,20 @@ internal object Theme {
                 == Configuration.UI_MODE_NIGHT_YES)
     }
 
-    /** The colour of an app_* resource under the chosen accent.  */
+    /** The colour of an app_* resource under the chosen mode and accent.  */
     fun color(context: Context, res: Int): Int {
+        if (mode(context) == MODE_BLACK) BLACK[res]?.let { return it or (0xFF shl 24) }
         val accent = accent(context)
-        if (ACCENT_CALIBOX != accent) {
-            for (role in ROLES.indices) {
-                if (ROLES[role] != res) continue
-                return if (ACCENT_SYSTEM == accent)
-                    context.getColor(WALLPAPER_ROLES[role])
-                else
-                    dev.mihomod.bridge.app.Theme.palette(
-                        dev.mihomod.bridge.app.Theme.seed(accent),
-                        dev.mihomod.bridge.app.Theme.night(context)
-                    )!![role]
-            }
-        }
-        return context.getColor(res)
+        if (accent == ACCENT_SYSTEM) return context.getColor(WALLPAPER_ROLES[res] ?: res)
+        if (accent == ACCENT_CALIBOX) return context.getColor(res)
+        val role = ACCENT_ROLES[res] ?: return context.getColor(res)
+        return palette(seed(accent), night(context))!![role]
+    }
+
+    /** Background of the selected node: the container in light mode, a 14% primary tint in dark.  */
+    fun nodeActive(context: Context): Int {
+        if (!night(context)) return color(context, R.color.app_primary_container)
+        return Palette.blend(color(context, R.color.app_primary), color(context, R.color.app_nested), 0.14f)
     }
 
     @Synchronized

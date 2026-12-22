@@ -122,7 +122,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         val padH = Ui.dp(a, 14f)
         val padV = Ui.dp(a, 10f)
         ctrl.setPadding(padH, padV, padH, padV)
-        ctrl.background = Ui.rounded(Ui.color(a, R.color.app_surface), Ui.dp(a, 20f).toFloat())
+        ctrl.background = Ui.surface(a)
 
         val switchesRow = Ui.horizontal(a)
         captureSwitch = Ui.switchRow(a, a.getString(R.string.capture_toggle_capture)).apply {
@@ -376,14 +376,16 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         container.removeAllViews()
 
         fun addFilterChip(label: String, active: Boolean, onClick: () -> Unit) {
-            val bg = Ui.color(a, if (active) R.color.app_primary else R.color.app_surface_variant)
-            val fg = Ui.color(a, if (active) R.color.app_on_primary else R.color.app_on_surface_variant)
+            val bg = Ui.color(a, if (active) R.color.app_secondary_container else R.color.app_background)
+            val fg = Ui.color(a, if (active) R.color.app_on_secondary_container else R.color.app_on_surface_variant)
             val chip = Ui.chip(a, label, fg, bg).apply {
                 minHeight = Ui.dp(a, 30f)
                 gravity = Gravity.CENTER
                 setPadding(Ui.dp(a, 11f), Ui.dp(a, 5f), Ui.dp(a, 11f), Ui.dp(a, 5f))
-                background = Ui.rounded(bg, Ui.dp(a, 15f).toFloat())
-                Ui.clickable(this, 15f)
+                background = Ui.outlined(
+                    a, bg, 8f, if (active) bg else Ui.color(a, R.color.app_outline_strong)
+                )
+                Ui.clickable(this, 8f)
                 setOnClickListener { onClick() }
             }
             container.addView(chip, Ui.margins(Ui.wrap(), a, 0f, 0f, 6f, 0f))
@@ -1604,7 +1606,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                 val card = Ui.vertical(a)
                 val pad = Ui.dp(a, 12f)
                 card.setPadding(Ui.dp(a, 14f), pad, Ui.dp(a, 14f), pad)
-                card.background = Ui.rounded(Ui.color(a, R.color.app_surface), Ui.dp(a, 18f).toFloat())
+                card.background = Ui.surface(a)
 
                 // Row 1: Method/Proto badge + Status badge + MITM + RW + Spacer + Latency
                 val row1 = Ui.horizontal(a)

@@ -15,6 +15,7 @@ kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/app/RelayNames.kt" \
     "$sources/app/ProfileDownload.kt" \
     "$sources/app/Palette.kt" \
+    "$sources/app/Dialers.kt" \
     "$sources/app/Profiles.kt" \
     "$sources/app/PagerMotion.kt" \
     "$sources/app/QueryFilter.kt" \

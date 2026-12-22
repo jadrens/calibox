@@ -88,14 +88,32 @@ internal object Ui {
         return layout
     }
 
-    const val CARD_RADIUS: Float = 28f
+    /** Section cards; list cards use [LIST_RADIUS] and nodes [NODE_RADIUS], as in the dashboard.  */
+    const val CARD_RADIUS: Float = 14f
+    const val LIST_RADIUS: Float = 12f
+    const val NODE_RADIUS: Float = 8f
+
+    /** Flat surface with a hairline border: layers are told apart by tone, not by shadow.  */
+    @JvmOverloads
+    fun outlined(
+        context: Context, fill: Int, radiusDp: Float,
+        stroke: Int = color(context, R.color.app_outline), strokeDp: Float = 1f
+    ): GradientDrawable {
+        val shape = rounded(fill, dp(context, radiusDp).toFloat())
+        shape.setStroke(max(1, dp(context, strokeDp)), stroke)
+        return shape
+    }
+
+    /** The background of a card in a list.  */
+    fun surface(context: Context): GradientDrawable {
+        return outlined(context, color(context, R.color.app_surface), LIST_RADIUS)
+    }
 
     fun card(context: Context): LinearLayout {
         val card = vertical(context)
-        val pad = dp(context, 20f)
-        card.setPadding(pad, dp(context, 18f), pad, dp(context, 20f))
-        card.setBackground(rounded(color(context, R.color.app_surface), dp(context, CARD_RADIUS).toFloat()))
-        elevate(card, 1f)
+        val pad = dp(context, 16f)
+        card.setPadding(pad, pad, pad, pad)
+        card.setBackground(outlined(context, color(context, R.color.app_surface), CARD_RADIUS))
         return card
     }
 
@@ -217,12 +235,12 @@ internal object Ui {
     /** Card heading: a tonal icon tile followed by the title.  */
     fun cardTitle(context: Context, iconRes: Int, value: CharSequence?): LinearLayout {
         val row = horizontal(context)
-        val icon = icon(context, iconRes, R.color.app_on_primary_container, 40f)
-        val pad = dp(context, 9f)
+        val icon = icon(context, iconRes, R.color.app_on_secondary_container, 36f)
+        val pad = dp(context, 8f)
         icon.setPadding(pad, pad, pad, pad)
-        icon.setBackground(rounded(color(context, R.color.app_primary_container), dp(context, 14f).toFloat()))
-        val iconParams = LinearLayout.LayoutParams(dp(context, 40f), dp(context, 40f))
-        iconParams.rightMargin = dp(context, 14f)
+        icon.setBackground(rounded(color(context, R.color.app_secondary_container), dp(context, 10f).toFloat()))
+        val iconParams = LinearLayout.LayoutParams(dp(context, 36f), dp(context, 36f))
+        iconParams.rightMargin = dp(context, 12f)
         row.addView(icon, iconParams)
         val title = title(context, value)
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -252,8 +270,8 @@ internal object Ui {
         val chevron = icon(context, R.drawable.ic_expand, R.color.app_on_surface_variant, 22f)
         header.addView(chevron)
         clickable(header, 14f)
-        val pad = dp(context, 18f)
-        card.setPadding(pad, dp(context, 14f), pad, dp(context, 14f))
+        val pad = dp(context, 16f)
+        card.setPadding(pad, dp(context, 12f), pad, dp(context, 12f))
         card.addView(header, matchWidth())
         body.setPadding(0, dp(context, 8f), 0, dp(context, 6f))
         card.addView(body, matchWidth())
@@ -368,7 +386,7 @@ internal object Ui {
         val h = dp(context, 7f)
         val v = dp(context, 2f)
         view.setPadding(h, v, h, v)
-        view.setBackground(rounded(backgroundColor, dp(context, 8f).toFloat()))
+        view.setBackground(rounded(backgroundColor, dp(context, 6f).toFloat()))
         view.setSingleLine(true)
         return view
     }
@@ -400,11 +418,11 @@ internal object Ui {
         val background = if (!enabled)
             R.color.app_surface_variant
         else
-            if (primary) R.color.app_primary else R.color.app_primary_container
+            if (primary) R.color.app_primary else R.color.app_secondary_container
         val text = if (!enabled)
             R.color.app_on_surface_variant
         else
-            if (primary) R.color.app_on_primary else R.color.app_on_primary_container
+            if (primary) R.color.app_on_primary else R.color.app_on_secondary_container
         view.setTextColor(color(context, text))
         view.setBackground(
             ripple(
@@ -517,23 +535,23 @@ internal object Ui {
             row.setPadding(pad, 0, dp(context, 10f), 0)
             row.setBackground(
                 rounded(
-                    if (chosen) color(context, R.color.app_primary_container) else 0,
-                    dp(context, 16f).toFloat()
+                    if (chosen) color(context, R.color.app_secondary_container) else 0,
+                    dp(context, 12f).toFloat()
                 )
             )
-            clickable(row, 16f)
+            clickable(row, 12f)
             press(row)
             val label = single(
                 text(
                     context, labels[i], 15f, if (chosen)
-                        R.color.app_on_primary_container
+                        R.color.app_on_secondary_container
                     else
                         R.color.app_on_surface
                 )
             )
             if (chosen) label.setTypeface(Typeface.DEFAULT_BOLD)
             row.addView(label, weight(1f))
-            val check = icon(context, R.drawable.ic_check, R.color.app_on_primary_container, 20f)
+            val check = icon(context, R.drawable.ic_check, R.color.app_on_secondary_container, 20f)
             check.setVisibility(if (chosen) View.VISIBLE else View.INVISIBLE)
             row.addView(check)
             row.setContentDescription(labels[i])
@@ -781,10 +799,10 @@ internal object Ui {
 
         init {
             setOrientation(HORIZONTAL)
-            val pad = dp(context, 4f)
+            val pad = max(1, dp(context, 1f))
             setPadding(pad, pad, pad, pad)
-            setBackground(rounded(color(context, R.color.app_surface_variant), dp(context, 18f).toFloat()))
-            indicatorPaint.setColor(color(context, R.color.app_primary))
+            setBackground(outlined(context, 0, 20f, color(context, R.color.app_outline_strong)))
+            indicatorPaint.setColor(color(context, R.color.app_secondary_container))
             setWillNotDraw(false)
         }
 
@@ -875,7 +893,7 @@ internal object Ui {
                 right - inset,
                 (getHeight() - getPaddingBottom()).toFloat()
             )
-            val radius = dp(getContext(), 14f).toFloat()
+            val radius = indicator.height() / 2f
             canvas.drawRoundRect(indicator, radius, radius, indicatorPaint)
         }
 
@@ -888,12 +906,12 @@ internal object Ui {
                 item.setTextColor(
                     color(
                         context,
-                        if (active) R.color.app_on_primary else R.color.app_on_surface_variant
+                        if (active) R.color.app_on_secondary_container else R.color.app_on_surface_variant
                     )
                 )
                 item.setTypeface(if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
                 (item.getTag(R.id.segment_icon) as? android.graphics.drawable.Drawable)?.setTint(
-                    color(context, if (active) R.color.app_on_primary else R.color.app_on_surface_variant)
+                    color(context, if (active) R.color.app_on_secondary_container else R.color.app_on_surface_variant)
                 )
                 item.setBackground(null)
             }
@@ -927,6 +945,100 @@ internal object Ui {
                 invalidate()
             })
             slide!!.start()
+        }
+    }
+
+    /**
+     * Row of filter chips that scrolls sideways, the dashboard's header tabs: outlined, with the
+     * selected one filled. It has room for every part's name, unlike [Segmented].
+     */
+    internal class TabStrip(context: Context) : HorizontalScrollView(context) {
+        private val row = horizontal(context)
+        private val tabs = LinkedHashMap<String?, TextView>()
+        private var selected: String? = null
+        private var listener: SegmentListener? = null
+
+        init {
+            setHorizontalScrollBarEnabled(false)
+            setClipToPadding(false)
+            addView(row)
+        }
+
+        /** Icons are optional; 0 leaves one out.  */
+        fun options(values: Array<out String?>, labels: Array<out String?>, icons: IntArray? = null): TabStrip {
+            val context = getContext()
+            row.removeAllViews()
+            tabs.clear()
+            for (i in values.indices) {
+                val value = values[i]
+                val tab = text(context, labels[i], 13f, R.color.app_on_surface_variant)
+                tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+                tab.setGravity(Gravity.CENTER)
+                tab.setSingleLine(true)
+                tab.setPadding(dp(context, 12f), 0, dp(context, 12f), 0)
+                if (icons != null && icons[i] != 0) {
+                    val icon = context.getDrawable(icons[i])!!.mutate()
+                    val size = dp(context, 16f)
+                    icon.setBounds(0, 0, size, size)
+                    tab.setCompoundDrawablesRelative(icon, null, null, null)
+                    tab.setCompoundDrawablePadding(dp(context, 6f))
+                }
+                tab.setFocusable(true)
+                tab.setOnClickListener(OnClickListener {
+                    if (value == selected) return@OnClickListener
+                    select(value)
+                    listener?.onSelected(value)
+                })
+                val params = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(context, 34f))
+                if (i > 0) params.leftMargin = dp(context, 8f)
+                row.addView(tab, params)
+                tabs[value] = tab
+            }
+            render()
+            return this
+        }
+
+        fun listener(value: SegmentListener): TabStrip {
+            listener = value
+            return this
+        }
+
+        fun select(value: String?) {
+            selected = value
+            render()
+            reveal(true)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            if (changed) reveal(false)
+        }
+
+        /** Centres the selected chip as far as the row allows.  */
+        private fun reveal(animate: Boolean) {
+            val tab = tabs[selected] ?: return
+            if (tab.getWidth() == 0) return
+            val x = max(0, tab.getLeft() + tab.getWidth() / 2 - getWidth() / 2)
+            if (animate) smoothScrollTo(x, 0) else scrollTo(x, 0)
+        }
+
+        private fun render() {
+            val context = getContext()
+            for ((value, tab) in tabs) {
+                val active = value == selected
+                val tint = color(
+                    context,
+                    if (active) R.color.app_on_secondary_container else R.color.app_on_surface_variant
+                )
+                val shape = if (active)
+                    rounded(color(context, R.color.app_secondary_container), dp(context, 8f).toFloat())
+                else
+                    outlined(context, 0, 8f, color(context, R.color.app_outline_strong))
+                tab.setBackground(ripple(context, shape, dp(context, 8f).toFloat()))
+                tab.setTextColor(tint)
+                tab.getCompoundDrawablesRelative()[0]?.setTint(tint)
+                tab.setSelected(active)
+            }
         }
     }
 }

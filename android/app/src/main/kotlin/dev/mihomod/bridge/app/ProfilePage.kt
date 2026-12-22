@@ -198,18 +198,18 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             Ui.rounded(
                 Ui.color(
                     a, if (inUse)
-                        R.color.app_primary_container
+                        R.color.app_secondary_container
                     else
                         R.color.app_surface_variant
-                ), Ui.dp(a, 20f).toFloat()
+                ), Ui.dp(a, Ui.LIST_RADIUS).toFloat()
             )
         )
-        Ui.clickable(row, 20f)
+        Ui.clickable(row, Ui.LIST_RADIUS)
         Ui.press(row)
-        val fg = if (inUse) R.color.app_on_primary_container else R.color.app_on_surface
+        val fg = if (inUse) R.color.app_on_secondary_container else R.color.app_on_surface
         val source = Ui.icon(
             a, if (entry.remote()) R.drawable.ic_cloud_download else R.drawable.ic_file,
-            if (inUse) R.color.app_on_primary_container else R.color.app_on_surface_variant, 22f
+            if (inUse) R.color.app_on_secondary_container else R.color.app_on_surface_variant, 22f
         )
         source.setContentDescription(a.getString(if (entry.remote()) R.string.profiles_title else R.string.profiles_local))
         row.addView(source, Ui.margins(LinearLayout.LayoutParams(Ui.dp(a, 22f), Ui.dp(a, 22f)), a, 0f, 0f, 14f, 0f))
@@ -248,7 +248,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         val detail = Ui.single(
             Ui.text(
                 a, line, 12f,
-                if (inUse) R.color.app_on_primary_container else R.color.app_on_surface_variant
+                if (inUse) R.color.app_on_secondary_container else R.color.app_on_surface_variant
             )
         )
         detail.setPadding(0, Ui.dp(a, 2f), 0, 0)
