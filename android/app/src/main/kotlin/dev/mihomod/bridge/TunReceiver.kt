@@ -7,7 +7,7 @@ import android.util.Log
 
 class TunReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent) {
-        if ("com.calimoe.calibox.TUN_TOGGLE" != intent.getAction()) return
+        if ("dev.calibox.tsu.TUN_TOGGLE" != intent.getAction()) return
         val pending = goAsync()
         Thread(Runnable {
             try {

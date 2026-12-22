@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
+import dev.mihomod.bridge.app.Deployer
 import dev.mihomod.bridge.app.MainActivity
 import dev.mihomod.bridge.app.ServiceWidget
 import org.json.JSONObject
@@ -34,7 +35,7 @@ class BridgeService : Service() {
     private val stateLock = Any()
     private val toggleLock = Any()
     private var stateRevision: Long = 0
-    private var dashboardUrl = "https://metacubex.github.io/metacubexd"
+    private var dashboardUrl = "https://cdash.koi.ci"
     private var hostname = "127.0.0.1"
 
     @Volatile
@@ -75,6 +76,8 @@ class BridgeService : Service() {
     private var tunEnabledSinceElapsed: Long = -1
     private var lastNotificationKey: String? = null
     private var lastTileKey: String? = null
+    private var panelLastModified: Long = -1L
+    private var panelLength: Long = -1L
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(Lang.wrap(base))
@@ -101,7 +104,15 @@ class BridgeService : Service() {
         notifications = getSystemService<NotificationManager>(NotificationManager::class.java)
         notifications!!.deleteNotificationChannel(LEGACY_CHANNEL)
         createChannel(this)
-        startForeground(NOTIFICATION_ID, notification())
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                checkNotNull(notification()),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification())
+        }
         running = true
         if (!VpnCore.vpnMode(this)) ServiceWidget.refresh(this)
         worker = Thread(Runnable { this.monitor() }, "mihomod-api-monitor")
@@ -115,18 +126,39 @@ class BridgeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         synchronized(stateLock) {
-            val beforePort = port
-            val beforeSecret = secret
-            if (loadPanelConfig() && (beforePort != port || (beforeSecret != secret) || phase == R.string.notif_invalid)) {
-                stateRevision++
-                tun = null
-                tunEnabledSinceElapsed = -1
-                phase = R.string.notif_connecting
-                body = getString(R.string.notif_waiting)
-                updateNotification()
-            }
+            reloadPanelIfChangedLocked(force = true)
         }
+        if (running) worker?.interrupt()
         return START_NOT_STICKY
+    }
+
+    private fun reloadPanelIfChangedLocked(force: Boolean): Boolean {
+        val config = File(getFilesDir(), "panel.json")
+        val modified = if (config.isFile()) config.lastModified() else -1L
+        val length = if (config.isFile()) config.length() else -1L
+        if (!force && modified == panelLastModified && length == panelLength) return false
+        val beforePort = port
+        val beforeSecret = secret
+        val valid = loadPanelConfig()
+        if (valid && (beforePort != port || beforeSecret != secret || phase == R.string.notif_invalid)) {
+            stateRevision++
+            tun = null
+            tunEnabledSinceElapsed = -1
+            phase = R.string.notif_connecting
+            body = getString(R.string.notif_waiting)
+            updateNotification()
+            return true
+        }
+        if (!valid && phase != R.string.notif_invalid) {
+            stateRevision++
+            tun = null
+            tunEnabledSinceElapsed = -1
+            phase = R.string.notif_invalid
+            body = getString(R.string.notif_config_unreadable)
+            updateNotification()
+            return true
+        }
+        return false
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -163,7 +195,7 @@ class BridgeService : Service() {
 
     private fun notification(): Notification? {
         val toggle = Intent(this, TunReceiver::class.java)
-        toggle.setAction("com.calimoe.calibox.TUN_TOGGLE")
+        toggle.setAction("dev.calibox.tsu.TUN_TOGGLE")
         val toggleIntent = PendingIntent.getBroadcast(
             this, 2, toggle,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -329,16 +361,23 @@ class BridgeService : Service() {
 
     private fun refresh() {
         val revision: Long
+        val reqPort: Int
+        val reqSecret: String
         synchronized(stateLock) {
+            reloadPanelIfChangedLocked(force = false)
+            if (phase == R.string.notif_invalid) return
             revision = stateRevision
+            reqPort = port
+            reqSecret = secret
         }
 
-        val traffic = MihomoApi.request(port, secret, "/traffic", "GET", "")
-        val connections = MihomoApi.request(port, secret, "/connections", "GET", "")
-        val config = MihomoApi.request(port, secret, "/configs", "GET", "")
+        val traffic = MihomoApi.request(reqPort, reqSecret, "/traffic", "GET", "")
+        val connections = MihomoApi.request(reqPort, reqSecret, "/connections", "GET", "")
+        val config = MihomoApi.request(reqPort, reqSecret, "/configs", "GET", "")
         synchronized(stateLock) {
             if (!running || revision != stateRevision) return
             if (traffic.code != 200 || traffic.json == null || config.code != 200 || config.json == null) {
+                if (reloadPanelIfChangedLocked(force = true)) return
                 phase = R.string.notif_unknown
                 body = getString(R.string.notif_unreachable)
                 tun = null
@@ -429,11 +468,27 @@ class BridgeService : Service() {
                 updateNotification()
             }
 
-            val changed = MihomoApi.request(
-                requestPort, requestSecret, "/configs", "PATCH",
-                "{\"tun\":{\"enable\":" + wanted + "}}"
-            )
-            val succeeded = changed.code == 200 || changed.code == 204
+            var succeeded = false
+            val prevRootTun = VpnCore.profileOption(this, "root-tun")
+            try {
+                VpnCore.setProfileOption(this, "root-tun", wanted)
+                if (VpnCore.profile(this).isFile()) VpnCore.writeRuntime(this, false)
+                val patchRes = MihomoApi.request(
+                    requestPort, requestSecret, "/configs", "PATCH",
+                    JSONObject().put("tun", JSONObject().put("enable", wanted)).toString()
+                )
+                if (patchRes.code in 200..299) {
+                    succeeded = true
+                } else {
+                    Deployer.restart()
+                    succeeded = true
+                }
+            } catch (ignored: Exception) {
+                try {
+                    VpnCore.setProfileOption(this, "root-tun", prevRootTun)
+                } catch (ignored2: IOException) {
+                }
+            }
             synchronized(stateLock) {
                 if (!running || port != requestPort || (secret != requestSecret)) return false
                 stateRevision++
@@ -452,6 +507,8 @@ class BridgeService : Service() {
 
     private fun loadPanelConfig(): Boolean {
         val config = File(getFilesDir(), "panel.json")
+        panelLastModified = if (config.isFile()) config.lastModified() else -1L
+        panelLength = if (config.isFile()) config.length() else -1L
         if (!config.isFile() || config.length() > CONFIG_SIZE_LIMIT) {
             return false
         }
@@ -470,7 +527,7 @@ class BridgeService : Service() {
                 require(!(newPort < 1 || newPort > 65535)) { "invalid port" }
                 val newInterval = value.optLong("refresh_interval_ms", 2000)
                 require(!(newInterval < 500 || newInterval > 60000)) { "invalid refresh interval" }
-                val newDashboardUrl = value.optString("base_url", "https://metacubex.github.io/metacubexd")
+                val newDashboardUrl = value.optString("base_url", "https://cdash.koi.ci")
                 val newHostname = value.optString("hostname", "127.0.0.1")
                 require(!(newDashboardUrl.isEmpty() || newHostname.isEmpty())) { "invalid dashboard location" }
                 port = newPort
@@ -504,7 +561,7 @@ class BridgeService : Service() {
         // Shared with VpnCoreService, so VPN mode shows a single notification.
         const val NOTIFICATION_ID: Int = 2020
         private const val CONFIG_SIZE_LIMIT = 8192
-        private const val ALIVE_SOCKET = "com.calimoe.calibox.7f3c91.alive"
+        private const val ALIVE_SOCKET = "dev.calibox.tsu.7f3c91.alive"
 
         @Volatile
         private var instance: BridgeService? = null

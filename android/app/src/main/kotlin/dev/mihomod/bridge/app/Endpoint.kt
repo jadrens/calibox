@@ -33,7 +33,25 @@ internal class Endpoint(
     }
 
     companion object {
-        const val DEFAULT_DASHBOARD: String = "https://metacubex.github.io/metacubexd"
+        const val DEFAULT_DASHBOARD: String = "https://cdash.koi.ci"
+
+        /**
+         * Fast, non-blocking initial endpoint for Activity creation (no disk reads of panel.json
+         * or the profile YAML). Followed immediately by async [resolve].
+         */
+        fun initial(context: Context): Endpoint {
+            val prefs = Prefs.get(context)
+            if (prefs.getBoolean(Prefs.API_MANUAL, false)) {
+                return Endpoint(
+                    prefs.getString(Prefs.API_HOST, "127.0.0.1") ?: "127.0.0.1",
+                    prefs.getInt(Prefs.API_PORT, 9090),
+                    prefs.getString(Prefs.API_SECRET, "").orEmpty(),
+                    DEFAULT_DASHBOARD,
+                    R.string.source_manual
+                )
+            }
+            return Endpoint("127.0.0.1", 9090, "", DEFAULT_DASHBOARD, R.string.source_default)
+        }
 
         /** Reads files, so call it off the main thread where possible.  */
         fun resolve(context: Context): Endpoint {

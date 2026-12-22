@@ -18,20 +18,20 @@ def releaseSigningReady = [releaseStore, releasePassword, releaseAlias, releaseK
 def appVersionCode = providers.gradleProperty('appVersionCode').orElse('3').get().toInteger()
 def appVersionName = providers.gradleProperty('appVersionName').orElse('1.2.0').get()
 
-// Files the app releases into /data/adb/mihomo. clash_profile.yaml holds credentials and
+// Files the app releases into /data/adb/calibox. clash_profile.yaml holds credentials and
 // cache.db is runtime state, so neither is ever bundled. overwrite=false is only written
 // when missing on the device. Entries with `lib` ship as a native library instead of an asset:
 // Android only lets an app execute files from its native library directory, and VPN mode runs
 // the kernel from there, so the root deployment copies the same file instead of a second one.
 def distDir = rootProject.file(providers.gradleProperty('payloadDir').orElse('../dist').get())
 def payloadFiles = [
-    [name: 'mihomod', target: 'mihomod', mode: '755', overwrite: true],
+    [name: 'caliboxd', target: 'caliboxd', mode: '755', overwrite: true],
     [name: 'start.sh', target: 'start.sh', mode: '755', overwrite: true],
     [name: 'stop.sh', target: 'stop.sh', mode: '755', overwrite: true],
-    [name: 'mihomo', source: 'work-dir/mihomo', target: 'work-dir/mihomo', mode: '755', overwrite: true,
-     lib: 'libmihomo.so'],
+    [name: 'calibox-core', source: 'work-dir/calibox-core', target: 'work-dir/calibox-core', mode: '755', overwrite: true,
+     lib: 'libcalibox.so'],
     [name: 'profile-helper', source: 'profile-helper', target: 'profile-helper', mode: '755', overwrite: true,
-     lib: 'libmihomo.so'],
+     lib: 'libcalibox.so'],
     [name: 'config.json', target: 'config.json', mode: '600', overwrite: false],
     [name: 'GeoIP.dat', source: 'work-dir/GeoIP.dat', target: 'work-dir/GeoIP.dat', mode: '644', overwrite: false, optional: true],
     [name: 'GeoSite.dat', source: 'work-dir/GeoSite.dat', target: 'work-dir/GeoSite.dat', mode: '644', overwrite: false, optional: true],
@@ -99,7 +99,7 @@ android {
     buildToolsVersion '36.0.0'
 
     defaultConfig {
-        applicationId 'com.calimoe.calibox'
+        applicationId 'dev.calibox.tsu'
         minSdk 26
         targetSdk 35
         versionCode appVersionCode

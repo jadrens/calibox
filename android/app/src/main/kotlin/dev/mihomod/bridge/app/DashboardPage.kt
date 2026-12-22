@@ -16,6 +16,9 @@ import kotlin.math.max
  */
 internal class DashboardPage(activity: MainActivity) : Page(activity) {
     val profile: ProfilePage
+    val connections: ConnectionsPage
+    val capture: CapturePage
+    val stats: StatsPage
     private val children: Array<Page>
     private var selected: Int
     private var bar: Segmented? = null
@@ -23,8 +26,11 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
 
     init {
         profile = ProfilePage(activity)
+        connections = ConnectionsPage(activity)
+        capture = CapturePage(activity)
+        stats = StatsPage(activity)
         children = arrayOf<Page>(
-            ProxiesPage(activity), profile, ConnectionsPage(activity),
+            ProxiesPage(activity), profile, connections, capture, stats,
             LogsPage(activity), RulesPage(activity)
         )
         val saved = Arrays.asList<String?>(*TABS).indexOf(
@@ -60,13 +66,14 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         bar = Segmented(a).options(
             TABS, arrayOf<String?>(
                 a.getString(R.string.nav_proxies), a.getString(R.string.settings_profile),
-                a.getString(R.string.nav_connections), a.getString(R.string.nav_logs),
+                a.getString(R.string.nav_connections), a.getString(R.string.nav_capture),
+                a.getString(R.string.nav_stats), a.getString(R.string.nav_logs),
                 a.getString(R.string.nav_rules)
             )
         ).icons(
             intArrayOf(
                 R.drawable.ic_nav_proxies, R.drawable.ic_cloud_download, R.drawable.ic_nav_connections,
-                R.drawable.ic_nav_logs, R.drawable.ic_rule
+                R.drawable.ic_capture, R.drawable.ic_stats, R.drawable.ic_nav_logs, R.drawable.ic_rule
             )
         )
             .listener(SegmentListener { tab: String? -> this.show(tab) })
@@ -150,8 +157,10 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         const val PROXIES: String = "proxies"
         const val PROFILE: String = "profile"
         const val CONNECTIONS: String = "connections"
+        const val CAPTURE: String = "capture"
+        const val STATS: String = "stats"
         const val LOGS: String = "logs"
         const val RULES: String = "rules"
-        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, LOGS, RULES)
+        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, CAPTURE, STATS, LOGS, RULES)
     }
 }

@@ -46,8 +46,45 @@ internal object ProfileStore {
     fun load(context: Context): Profiles {
         val profiles = read(context)
         val shared = VpnCore.profile(context)
-        if (profiles.active() == null && shared.isFile()) adopt(context, profiles, shared)
+        if (profiles.active() == null && shared.isFile()) {
+            adopt(context, profiles, shared)
+        } else if (!shared.isFile()) {
+            healSharedProfile(context, profiles, shared)
+        }
         return profiles
+    }
+
+    /**
+     * Restores the shared `clash_profile.yaml` (and its override) from the active saved profile
+     * whenever the shared file is missing on disk.
+     */
+    @Synchronized
+    fun ensureSharedProfile(context: Context): File {
+        val shared = VpnCore.profile(context)
+        if (!shared.isFile()) {
+            try {
+                load(context)
+            } catch (_: IOException) {
+            }
+        }
+        return shared
+    }
+
+    @Throws(IOException::class)
+    private fun healSharedProfile(context: Context, profiles: Profiles, shared: File) {
+        var active = profiles.active()
+        if (active == null && profiles.list.isNotEmpty()) {
+            active = profiles.list[0]
+            profiles.active = active.id
+            save(context, profiles)
+        }
+        if (active == null) return
+        val stored = file(context, active.id)
+        if (!stored.isFile()) return
+        copy(stored, shared)
+        val override = overrideFile(context, active.id)
+        val sharedOverride = VpnCore.overrideFile(context)
+        if (override.isFile()) copy(override, sharedOverride) else sharedOverride.delete()
     }
 
     @Synchronized
@@ -77,6 +114,20 @@ internal object ProfileStore {
         } catch (e: JSONException) {
             throw IOException(e)
         }
+    }
+
+    /**
+     * Atomically reloads the profile list under ProfileStore's lock, updates the target entry's
+     * timestamp, and saves. Returns false if the profile was deleted in the meantime.
+     */
+    @Synchronized
+    @Throws(IOException::class)
+    fun markUpdated(context: Context, id: String, updatedAt: Long): Boolean {
+        val current = load(context)
+        val entry = current.get(id) ?: return false
+        entry.updated = updatedAt
+        save(context, current)
+        return true
     }
 
     /** Deletes a profile that is not in use, with its file and backup.  */

@@ -67,13 +67,30 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
     private var allowLan: Switch? = null
     private var ipv6: Switch? = null
     private var sniffing: Switch? = null
-    private var logLevel: Segmented? = null
+    private var unifiedDelay: Switch? = null
+    private var findProcessMode: Segmented? = null
     private var tunSwitch: Switch? = null
     private var tunStack: Segmented? = null
     private var tunVpnNote: TextView? = null
     private var bindingCore = false
-    private var upgradeRelease: TextView? = null
-    private var upgradeAlpha: TextView? = null
+    private var tunToggling = false
+    private var upgradeCore: TextView? = null
+
+    private var statsPersistSw: Switch? = null
+    private var statsConnsSw: Switch? = null
+    private var statsAppsSw: Switch? = null
+    private var statsUsersSw: Switch? = null
+    private var statsPowerSaveBtn: TextView? = null
+    private var bindingStats = false
+    private var applyingStats = false
+
+    private var persistEnableSw: Switch? = null
+    private var persistStatusText: TextView? = null
+    private var persistViewBtn: TextView? = null
+    private var persistClearBtn: TextView? = null
+    private var bindingPersist = false
+    private var applyingPersist = false
+    private var persistSnapshot: RuntimeOverridesControl.Snapshot? = null
 
     private var geoChoices: LinearLayout? = null
     private var geoCustom: LinearLayout? = null
@@ -107,6 +124,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         service.addView(Ui.collapsible(a, buildBackup() as LinearLayout, "backup", false), Ui.cardParams(a))
         val core = Ui.vertical(a)
         core.addView(Ui.collapsible(a, buildCore() as LinearLayout, "core", true), Ui.cardParams(a))
+        core.addView(Ui.collapsible(a, buildPersistence() as LinearLayout, "persistence", true), Ui.cardParams(a))
+        core.addView(Ui.collapsible(a, buildStats() as LinearLayout, "stats", false), Ui.cardParams(a))
         core.addView(Ui.collapsible(a, buildGeo() as LinearLayout, "geo", false), Ui.cardParams(a))
         core.addView(Ui.collapsible(a, buildActions() as LinearLayout, "actions", false), Ui.cardParams(a))
         core.addView(Ui.collapsible(a, buildEndpoint() as LinearLayout, "endpoint", false), Ui.cardParams(a))
@@ -267,6 +286,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             Deployer.stopRootDaemon(activity)
             Deployer.syncSelections(activity, wantVpn)
             VpnCore.setMode(activity, wantVpn)
+            if (!wantVpn) Deployer.clearRootDaemonCleanMark(activity)
             // The address the other mode last wrote; each mode rewrites it when it starts.
             File(activity.getFilesDir(), "panel.json").delete()
             Deployer.currentStatus(activity)
@@ -311,12 +331,12 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             text.append(a.getString(R.string.deploy_no_root))
         } else {
             text.append(a.getString(R.string.deploy_dir, Deployer.DIR)).append('\n')
-            text.append(a.getString(R.string.deploy_daemon, fileState(status, payload, "mihomod")))
+            text.append(a.getString(R.string.deploy_daemon, fileState(status, payload, "caliboxd")))
                 .append('\n')
             text.append(
                 a.getString(
                     R.string.deploy_kernel,
-                    fileState(status, payload, "work-dir/mihomo")
+                    fileState(status, payload, "work-dir/calibox-core")
                 )
             )
             if (!status.kernelVersion.isEmpty()) text.append(
@@ -452,12 +472,24 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             val status = Deployer.status(activity)
             if (!status.root) throw IOException(activity.getString(R.string.status_no_root))
             Deployer.install(activity, status, Deployer.Log { line: String? -> this.log(line) })
-            Deployer.status(activity)
+            var after = Deployer.status(activity)
+            if (!vpn && after.profile && !after.daemonRunning && after.daemonInstalled() && after.kernelInstalled()) {
+                log(activity.getString(R.string.status_starting))
+                Deployer.start()
+                after = Deployer.status(activity)
+            }
+            after
         }, Done { status: Deployer.Status? ->
             setDeploying(false)
             bindDeploy(status!!)
+            activity.refreshEndpoint(Runnable {
+                loadCore()
+                bindEndpoint()
+                activity.resetStatusPoll()
+            })
             if (!status.profile) activity.toast(activity.getString(R.string.deploy_done_need_profile))
             else if (!status.daemonRunning) activity.toast(activity.getString(R.string.deploy_done_start))
+            else activity.toast(activity.getString(R.string.install_done))
         }, Done { e: Exception ->
             setDeploying(false)
             log(activity.getString(R.string.failed, MainActivity.message(e)))
@@ -698,7 +730,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         }, Done { error: Exception ->
             appsBusy = false
             bindApps()
-            activity.toast(activity.getString(R.string.core_change_failed, MainActivity.message(error)))
+            activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(error)))
         })
     }
 
@@ -712,56 +744,49 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         coreCard!!.addView(Ui.label(a, a.getString(R.string.core_ports)))
         var row: LinearLayout? = null
         for (i in PORTS.indices) {
-            if (i % 3 == 0) {
+            if (i % 2 == 0) {
                 row = Ui.horizontal(a)
                 coreCard!!.addView(row, Ui.margins(Ui.matchWidth(), a, 0f, (if (i == 0) 0 else 8).toFloat(), 0f, 0f))
             }
             val field = Ui.vertical(a)
             field.addView(Ui.text(a, PORTS[i]!![1], 11f, R.color.app_on_surface_variant))
             val input = Ui.input(a, "—", true)
-            input.setImeOptions(EditorInfo.IME_ACTION_DONE)
-            val key: String = PORTS[i]!![0]!!
-            input.setOnEditorActionListener(OnEditorActionListener { v: TextView?, actionId: Int, event: KeyEvent? ->
-                applyPort(key, input)
-                false
-            })
-            input.setOnFocusChangeListener(OnFocusChangeListener { v: View?, focused: Boolean ->
-                if (!focused) applyPort(key, input)
-            })
+            input.setEnabled(false)
+            input.setFocusable(false)
             field.addView(input, Ui.matchWidth())
             portInputs[i] = input
             val params = Ui.weight(1f)
-            if (i % 3 != 0) params.leftMargin = Ui.dp(a, 8f)
+            if (i % 2 != 0) params.leftMargin = Ui.dp(a, 8f)
             row!!.addView(field, params)
         }
-        if (PORTS.size % 3 != 0) row!!.addView(View(a), Ui.weight((3 - PORTS.size % 3).toFloat()))
-        allowLan = coreSwitch(a.getString(R.string.core_allow_lan), "allow-lan")
-        ipv6 = coreSwitch("IPv6", "ipv6")
-        sniffing = coreSwitch(a.getString(R.string.core_sniffing), "sniffing")
-        coreCard!!.addView(Ui.label(a, a.getString(R.string.core_log_level)))
-        logLevel = Segmented(a).options(
-            arrayOf<String>("debug", "info", "warning", "error", "silent"),
-            arrayOf<String>("Debug", "Info", "Warn", "Error", "Silent")
+        if (PORTS.size % 2 != 0) row!!.addView(View(a), Ui.weight((2 - PORTS.size % 2).toFloat()))
+        allowLan = coreSwitch(a.getString(R.string.core_allow_lan), "allow-lan", false)
+        ipv6 = coreSwitch("IPv6", "ipv6", false)
+        sniffing = coreSwitch(a.getString(R.string.core_sniffing), "sniffing", true)
+        coreCard!!.addView(Ui.label(a, a.getString(R.string.core_find_process_mode)))
+        findProcessMode = Segmented(a).options(
+            arrayOf<String>("strict", "always", "off"),
+            arrayOf<String>("Strict", "Always", "Off")
         )
-            .listener(SegmentListener { value: String? -> patch(jsonOf("log-level", value)) })
-        coreCard!!.addView(logLevel, Ui.matchWidth())
+            .listener(SegmentListener { value: String? -> patch(jsonOf("find-process-mode", value)) })
+        coreCard!!.addView(findProcessMode, Ui.matchWidth())
         coreCard!!.addView(Ui.label(a, "TUN"))
         tunSwitch = Ui.switchRow(a, a.getString(R.string.core_tun_enable))
         tunSwitch!!.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { v: CompoundButton?, checked: Boolean ->
-            if (!bindingCore) patch("{\"tun\":{\"enable\":" + checked + "}}")
+            if (bindingCore || ProfileOptions.busy() || tunToggling) return@OnCheckedChangeListener
+            toggleCoreTun(checked)
         })
         coreCard!!.addView(tunSwitch, Ui.matchWidth())
         coreCard!!.addView(Ui.label(a, a.getString(R.string.core_tun_stack)))
         tunStack = Segmented(a).options(
-            arrayOf<String>("system", "gvisor", "mixed"),
-            arrayOf<String>("System", "gVisor", "Mixed")
+            arrayOf<String>("system", "smoltcp", "mixed"),
+            arrayOf<String>("System", "smoltcp", "Mixed")
         )
             .listener(SegmentListener { value: String? ->
-                if (bindingCore) return@SegmentListener
-                if (VpnCore.vpnMode(activity)) {
-                    Ui.setEnabled(checkNotNull(tunStack), false)
-                    ProfileOptions.change(activity, "vpn-stack", value, Runnable { this.loadCore() })
-                } else patch("{\"tun\":{\"stack\":\"" + value + "\"}}")
+                if (bindingCore || ProfileOptions.busy()) return@SegmentListener
+                Ui.setEnabled(checkNotNull(tunStack), false)
+                val key = if (VpnCore.vpnMode(activity)) "vpn-stack" else "root-stack"
+                ProfileOptions.change(activity, key, value, Runnable { this.loadCore() })
             })
         if (VpnCore.vpnMode(activity)) tunStack!!.select(VpnCore.vpnStack(activity))
         coreCard!!.addView(tunStack, Ui.matchWidth())
@@ -772,32 +797,113 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         return coreCard!!
     }
 
-    private fun coreSwitch(label: String?, key: String): Switch {
-        val view = Ui.switchRow(activity, label)
-        view.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { v: CompoundButton?, checked: Boolean ->
-            if (!bindingCore) patch(jsonOf(key, checked))
-        })
-        coreCard!!.addView(view, Ui.margins(Ui.matchWidth(), activity, 0f, 4f, 0f, 0f))
-        return view
-    }
-
-    private fun applyPort(key: String, input: EditText) {
-        if (bindingCore || input.getTag() == null) return
-        val text = input.getText().toString().trim { it <= ' ' }
-        if (text == input.getTag()) return
-        var port: Int
-        try {
-            port = if (text.isEmpty()) 0 else text.toInt()
-        } catch (e: NumberFormatException) {
-            port = -1
-        }
-        if (port < 0 || port > 65535) {
-            activity.toast(activity.getString(R.string.core_port_range))
-            input.setText(input.getTag() as String?)
+    internal fun onVpnConsentResult(granted: Boolean) {
+        if (!tunToggling) return
+        if (!granted) {
+            tunToggling = false
+            bindingCore = true
+            tunSwitch?.setChecked(false)
+            bindingCore = false
+            loadCore()
             return
         }
-        input.setTag(port.toString())
-        patch(jsonOf(key, port))
+        awaitVpnTunAndReload(true)
+    }
+
+    private fun toggleCoreTun(checked: Boolean) {
+        if (VpnCore.vpnMode(activity)) {
+            tunToggling = true
+            Ui.setEnabled(checkNotNull(tunSwitch), false)
+            if (checked) {
+                if (activity.startVpn()) {
+                    awaitVpnTunAndReload(true)
+                }
+            } else {
+                // Non-root mode: turning off TUN disconnects the Android system VPN while keeping standby core API online.
+                VpnCoreService.start(activity, false)
+                awaitVpnTunAndReload(false)
+            }
+            return
+        }
+        tunToggling = true
+        Ui.setEnabled(checkNotNull(tunSwitch), false)
+        val prevRootTun = VpnCore.profileOption(activity, "root-tun")
+        val api = activity.api()
+        activity.async<Boolean>(Work {
+            try {
+                VpnCore.setProfileOption(activity, "root-tun", checked)
+                if (VpnCore.profile(activity).isFile()) VpnCore.writeRuntime(activity, false)
+                api.send(
+                    "PATCH", "/configs",
+                    JSONObject().put("tun", JSONObject().put("enable", checked)).toString()
+                )
+                true
+            } catch (_: Exception) {
+                try {
+                    VpnCore.setProfileOption(activity, "root-tun", prevRootTun)
+                } catch (_: IOException) {
+                }
+                false
+            }
+        }, Done { hotPatched: Boolean ->
+            tunToggling = false
+            if (hotPatched) {
+                activity.toast(activity.getString(if (checked) R.string.home_tun_on else R.string.home_tun_off))
+                loadCore()
+            } else {
+                ProfileOptions.change(activity, "root-tun", checked, Runnable { this.loadCore() })
+            }
+        }, Done { e: Exception ->
+            tunToggling = false
+            activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+            loadCore()
+        })
+    }
+
+    private fun awaitVpnTunAndReload(wanted: Boolean) {
+        val api = activity.api()
+        activity.async<JSONObject?>(Work {
+            var latest: JSONObject? = null
+            for (attempt in 0 until 40) {
+                Thread.sleep(200)
+                val status = Deployer.currentStatus(activity)
+                val reached = if (wanted) {
+                    status.vpnTun && status.mihomoRunning
+                } else {
+                    !status.vpnTun && (!status.daemonRunning || status.mihomoRunning)
+                }
+                if (!reached) continue
+                try {
+                    val cfg = api.json("/configs")
+                    val tunObj = cfg.optJSONObject("tun")
+                    val reported = tunObj != null && tunObj.optBoolean("enable")
+                    latest = cfg
+                    if (reported == wanted) return@Work cfg
+                } catch (_: Exception) {
+                }
+            }
+            latest
+        }, Done { cfg: JSONObject? ->
+            tunToggling = false
+            activity.toast(activity.getString(if (wanted) R.string.home_tun_on else R.string.home_tun_off))
+            if (cfg != null) bindCore(cfg) else loadCore()
+        }, Done { e: Exception ->
+            tunToggling = false
+            activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+            loadCore()
+        })
+    }
+
+    private fun coreSwitch(label: String?, key: String, editable: Boolean): Switch {
+        val view = Ui.switchRow(activity, label)
+        view.setEnabled(editable)
+        if (editable) {
+            view.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { v: CompoundButton?, checked: Boolean ->
+                if (!bindingCore) patch(jsonOf(key, checked))
+            })
+        }
+        coreCard!!.addView(view, Ui.margins(Ui.matchWidth(), activity, 0f, 4f, 0f, 0f))
+        return view
     }
 
     private fun patch(body: String?) {
@@ -806,7 +912,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             Work { api.send("PATCH", "/configs", body) },
             Done { r: Controller.Result? -> loadCore() },
             Done { e: Exception ->
-                activity.toast(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+                activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
                 loadCore()
             })
     }
@@ -820,6 +926,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 coreState!!.setText(activity.getString(R.string.core_read_failed, MainActivity.message(e)))
                 coreState!!.setVisibility(View.VISIBLE)
                 setCoreEnabled(false)
+                bindStats(StatsControl.readStored(activity))
+                refreshPersistence()
             })
     }
 
@@ -829,42 +937,428 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         setCoreEnabled(true)
         for (i in PORTS.indices) {
             val input = checkNotNull(portInputs[i])
-            if (input.hasFocus()) continue
-            val value = config.optInt(PORTS[i]!![0], 0).toString()
-            input.setTag(value)
+            val port = config.optInt(PORTS[i]!![0], 0)
+            val value = if (port > 0) port.toString() else "—"
             input.setText(value)
         }
         allowLan!!.setChecked(config.optBoolean("allow-lan"))
-        ipv6!!.setChecked(config.optBoolean("ipv6"))
+        val dns = config.optJSONObject("dns")
+        ipv6!!.setChecked(if (dns != null) dns.optBoolean("ipv6") else config.optBoolean("ipv6"))
         sniffing!!.setChecked(config.optBoolean("sniffing"))
-        logLevel!!.select(config.optString("log-level", "info").lowercase())
+        val unified = config.optBoolean("unified-delay")
+        unifiedDelay?.setChecked(unified)
+        if (config.has("unified-delay")) {
+            Prefs.get(activity).edit().putBoolean(Prefs.UNIFIED_DELAY, unified).apply()
+        }
+        findProcessMode!!.select(config.optString("find-process-mode", "strict").lowercase())
         val tun = config.optJSONObject("tun")
+        val vpnMode = VpnCore.vpnMode(activity)
         tunSwitch!!.setChecked(tun != null && tun.optBoolean("enable"))
+        val rawStack = if (tun == null) "mixed" else tun.optString("stack", "mixed").lowercase()
+        val fallbackStack = if (rawStack == "gvisor") "smoltcp" else rawStack
         tunStack!!.select(
-            if (VpnCore.vpnMode(activity))
+            if (vpnMode)
                 VpnCore.vpnStack(activity)
             else
-                if (tun == null) "" else tun.optString("stack").lowercase()
+                VpnCore.rootStack(activity).ifEmpty { fallbackStack }
         )
         bindingCore = false
-        // Changing the TUN in VPN mode closes the descriptor the kernel cannot get back. The
-        // kernel also cannot replace itself, since it runs from the read-only APK libraries.
-        val vpnMode = VpnCore.vpnMode(activity)
-        Ui.setEnabled(checkNotNull(tunSwitch), !vpnMode)
+        Ui.setEnabled(checkNotNull(tunSwitch), !ProfileOptions.busy() && !tunToggling)
         Ui.setEnabled(checkNotNull(tunStack), !ProfileOptions.busy())
         tunVpnNote!!.setVisibility(if (vpnMode) View.VISIBLE else View.GONE)
-        Ui.setEnabled(checkNotNull(upgradeRelease), !vpnMode)
-        Ui.setEnabled(checkNotNull(upgradeAlpha), !vpnMode)
+        Ui.setEnabled(checkNotNull(upgradeCore), !vpnMode)
+        StatsControl.fromConfig(config)?.let { bindStats(it) }
+        if (config.has("persist-runtime-config") && !applyingPersist) {
+            val livePersist = config.optBoolean("persist-runtime-config", false)
+            val liveCount = config.optInt("persisted-overrides-count", persistSnapshot?.count ?: 0)
+            bindingPersist = true
+            persistEnableSw?.isChecked = livePersist
+            bindingPersist = false
+            persistStatusText?.text = activity.getString(
+                if (livePersist) R.string.persist_status_live_on else R.string.persist_status_live_off,
+                liveCount
+            )
+            persistViewBtn?.text = activity.getString(R.string.persist_view_overrides, liveCount)
+        }
+        refreshPersistence()
+    }
+
+    // ----- Runtime persistence & saved overrides (config.db) -------------------------------
+    private fun buildPersistence(): View {
+        val a = activity
+        val card = Ui.card(a)
+        card.addView(Ui.cardTitle(a, R.drawable.ic_memory, a.getString(R.string.persist_settings_title)))
+        val desc = Ui.text(a, a.getString(R.string.persist_settings_desc), 12f, R.color.app_on_surface_variant)
+        card.addView(desc, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 6f))
+
+        persistEnableSw = Ui.switchRow(a, a.getString(R.string.persist_opt_enable)).apply {
+            isChecked = RuntimeOverridesControl.readStoredEnabled(a)
+            setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { _, checked ->
+                if (!bindingPersist && !applyingPersist) {
+                    applyPersistToggle(checked)
+                }
+            })
+        }
+        card.addView(persistEnableSw, Ui.margins(Ui.matchWidth(), a, 0f, 2f, 0f, 0f))
+
+        persistStatusText = Ui.text(a, "", 12f, R.color.app_on_surface_variant)
+        persistStatusText!!.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 2f))
+        card.addView(persistStatusText)
+
+        persistViewBtn = Ui.button(a, a.getString(R.string.persist_view_overrides, 0), false).apply {
+            setOnClickListener {
+                if (!applyingPersist) openOverridesDialog()
+            }
+        }
+        persistClearBtn = Ui.button(a, a.getString(R.string.persist_clear_all), false).apply {
+            setOnClickListener {
+                if (!applyingPersist) confirmClearOverrides()
+            }
+        }
+        card.addView(
+            Ui.buttonRow(a, persistViewBtn, persistClearBtn),
+            Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f)
+        )
+
+        bindPersistence(RuntimeOverridesControl.readOfflineSnapshot(a))
+        return card
+    }
+
+    private fun bindPersistence(snapshot: RuntimeOverridesControl.Snapshot) {
+        persistSnapshot = snapshot
+        bindingPersist = true
+        persistEnableSw?.isChecked = snapshot.persistEnabled
+        bindingPersist = false
+
+        val statusRes = if (snapshot.live) {
+            if (snapshot.persistEnabled) R.string.persist_status_live_on else R.string.persist_status_live_off
+        } else {
+            if (snapshot.persistEnabled) R.string.persist_status_offline_on else R.string.persist_status_offline_off
+        }
+        persistStatusText?.text = activity.getString(statusRes, snapshot.count)
+        persistViewBtn?.text = activity.getString(R.string.persist_view_overrides, snapshot.count)
+        persistClearBtn?.let { Ui.setEnabled(it, !applyingPersist && snapshot.count > 0) }
+        persistViewBtn?.let { Ui.setEnabled(it, !applyingPersist) }
+        persistEnableSw?.let { Ui.setEnabled(it, !applyingPersist) }
+    }
+
+    private fun refreshPersistence() {
+        activity.async<RuntimeOverridesControl.Snapshot>(
+            Work { RuntimeOverridesControl.fetchSnapshot(activity) },
+            Done { snapshot -> if (!applyingPersist) bindPersistence(snapshot) }
+        )
+    }
+
+    private fun applyPersistToggle(enabled: Boolean) {
+        applyingPersist = true
+        persistEnableSw?.let { Ui.setEnabled(it, false) }
+        persistViewBtn?.let { Ui.setEnabled(it, false) }
+        persistClearBtn?.let { Ui.setEnabled(it, false) }
+        activity.async<Pair<RuntimeOverridesControl.ApplyResult, RuntimeOverridesControl.Snapshot>>(
+            Work {
+                val res = RuntimeOverridesControl.setPersistEnabled(activity, enabled)
+                val snap = RuntimeOverridesControl.fetchSnapshot(activity)
+                Pair(res, snap)
+            },
+            Done { pair ->
+                val result = pair.first
+                val snap = pair.second
+                applyingPersist = false
+                bindPersistence(snap)
+                activity.toast(RuntimeOverridesControl.feedbackMessage(activity, result))
+            },
+            Done { e ->
+                applyingPersist = false
+                refreshPersistence()
+                activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+            }
+        )
+    }
+
+    private fun openOverridesDialog() {
+        val a = activity
+        persistViewBtn?.let { Ui.setEnabled(it, false) }
+        a.async<RuntimeOverridesControl.Snapshot>(
+            Work { RuntimeOverridesControl.fetchSnapshot(a) },
+            Done { snapshot ->
+                bindPersistence(snapshot)
+                showOverridesDialog(snapshot)
+            },
+            Done { e ->
+                persistViewBtn?.let { Ui.setEnabled(it, true) }
+                a.showError(a.getString(R.string.core_change_failed, MainActivity.message(e)))
+            }
+        )
+    }
+
+    private fun showOverridesDialog(initialSnapshot: RuntimeOverridesControl.Snapshot) {
+        val a = activity
+        val outer = ScrollView(a)
+        val container = Ui.vertical(a)
+        val pad = Ui.dp(a, 20f)
+        container.setPadding(pad, Ui.dp(a, 12f), pad, Ui.dp(a, 8f))
+        outer.addView(container, Ui.matchWidth())
+
+        lateinit var dialog: AlertDialog
+        var busyInDialog = false
+
+        fun renderContent(snap: RuntimeOverridesControl.Snapshot) {
+            container.removeAllViews()
+            if (!snap.persistEnabled && snap.items.isNotEmpty()) {
+                val warn = Ui.text(
+                    a,
+                    a.getString(R.string.persist_overrides_inactive_note),
+                    12f,
+                    R.color.app_on_surface_variant
+                )
+                warn.setPadding(0, 0, 0, Ui.dp(a, 10f))
+                container.addView(warn, Ui.matchWidth())
+            }
+            if (snap.items.isEmpty()) {
+                val empty = Ui.text(
+                    a,
+                    a.getString(R.string.persist_overrides_empty),
+                    14f,
+                    R.color.app_on_surface_variant
+                )
+                empty.setPadding(0, Ui.dp(a, 8f), 0, Ui.dp(a, 8f))
+                container.addView(empty, Ui.matchWidth())
+                return
+            }
+
+            val dateFmt = java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.SHORT,
+                java.text.DateFormat.SHORT
+            )
+
+            for (i in snap.items.indices) {
+                val item = snap.items[i]
+                val box = Ui.vertical(a)
+                val boxPad = Ui.dp(a, 12f)
+                box.setPadding(boxPad, Ui.dp(a, 10f), boxPad, Ui.dp(a, 10f))
+                box.background = Ui.rounded(
+                    Ui.color(a, R.color.app_surface_variant),
+                    Ui.dp(a, 16f).toFloat()
+                )
+
+                val topRow = Ui.horizontal(a)
+                val titleCol = Ui.vertical(a)
+                val titleLine = Ui.text(
+                    a,
+                    "${RuntimeOverridesControl.keyDisplayName(a, item.key)} · ${RuntimeOverridesControl.categoryLabel(a, item.category)}",
+                    13.5f,
+                    R.color.app_on_surface
+                )
+                titleLine.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                titleCol.addView(titleLine, Ui.matchWidth())
+                val keyMono = Ui.mono(a, item.key, 11.5f)
+                keyMono.setTextColor(Ui.color(a, R.color.app_on_surface_variant))
+                titleCol.addView(keyMono, Ui.matchWidth())
+                topRow.addView(titleCol, Ui.weight(1f))
+
+                val restoreBtn = Ui.chip(
+                    a,
+                    a.getString(R.string.persist_restore_one),
+                    Ui.color(a, R.color.app_on_primary_container),
+                    Ui.color(a, R.color.app_primary_container)
+                )
+                val chipH = Ui.dp(a, 10f)
+                val chipV = Ui.dp(a, 6f)
+                restoreBtn.setPadding(chipH, chipV, chipH, chipV)
+                Ui.clickable(restoreBtn, 10f)
+                restoreBtn.setOnClickListener {
+                    if (busyInDialog) return@setOnClickListener
+                    busyInDialog = true
+                    Ui.setEnabled(restoreBtn, false)
+                    a.async<RuntimeOverridesControl.Snapshot>(
+                        Work { RuntimeOverridesControl.deleteOverride(a, item.key) },
+                        Done { nextSnap ->
+                            busyInDialog = false
+                            bindPersistence(nextSnap)
+                            renderContent(nextSnap)
+                            a.toast(a.getString(R.string.persist_restored_one, item.key))
+                            loadCore()
+                        },
+                        Done { e ->
+                            busyInDialog = false
+                            Ui.setEnabled(restoreBtn, true)
+                            a.showError(a.getString(R.string.core_change_failed, MainActivity.message(e)))
+                        }
+                    )
+                }
+                topRow.addView(restoreBtn, Ui.wrap().also { it.leftMargin = Ui.dp(a, 8f) })
+                box.addView(topRow, Ui.matchWidth())
+
+                val diffText = if (item.baseValueText != null) {
+                    a.getString(R.string.persist_diff_line, item.baseValueText, item.valueText)
+                } else {
+                    a.getString(R.string.persist_current_line, item.valueText)
+                }
+                val diffView = Ui.mono(a, diffText, 12f)
+                diffView.setPadding(0, Ui.dp(a, 6f), 0, 0)
+                box.addView(diffView, Ui.matchWidth())
+
+                if (item.updatedAtSec > 0L) {
+                    val tsView = Ui.text(
+                        a,
+                        dateFmt.format(Date(item.updatedAtSec * 1000L)),
+                        11f,
+                        R.color.app_on_surface_variant
+                    )
+                    tsView.setPadding(0, Ui.dp(a, 2f), 0, 0)
+                    box.addView(tsView, Ui.matchWidth())
+                }
+
+                val params = Ui.matchWidth()
+                if (i > 0) params.topMargin = Ui.dp(a, 8f)
+                container.addView(box, params)
+            }
+        }
+
+        renderContent(initialSnapshot)
+        val builder = AlertDialog.Builder(a)
+            .setTitle(R.string.persist_dialog_title)
+            .setView(outer)
+            .setNegativeButton(R.string.error_close, null)
+        if (initialSnapshot.items.isNotEmpty()) {
+            builder.setNeutralButton(R.string.persist_clear_all) { _, _ ->
+                confirmClearOverrides()
+            }
+        }
+        dialog = builder.create()
+        a.track(dialog, null)
+        dialog.show()
+    }
+
+    private fun confirmClearOverrides() {
+        val a = activity
+        val dialog = AlertDialog.Builder(a)
+            .setTitle(R.string.persist_clear_all)
+            .setMessage(R.string.persist_clear_confirm)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.persist_clear_all) { _, _ ->
+                applyingPersist = true
+                persistClearBtn?.let { Ui.setEnabled(it, false) }
+                a.async<RuntimeOverridesControl.Snapshot>(
+                    Work { RuntimeOverridesControl.clearAllOverrides(a) },
+                    Done { nextSnap ->
+                        applyingPersist = false
+                        bindPersistence(nextSnap)
+                        a.toast(a.getString(R.string.persist_cleared_all))
+                        loadCore()
+                    },
+                    Done { e ->
+                        applyingPersist = false
+                        refreshPersistence()
+                        a.showError(a.getString(R.string.core_change_failed, MainActivity.message(e)))
+                    }
+                )
+            }.create()
+        a.track(dialog, null)
+        dialog.show()
+    }
+
+    // ----- Traffic statistics --------------------------------------------------------------
+    private fun buildStats(): View {
+        val a = activity
+        val card = Ui.card(a)
+        card.addView(Ui.cardTitle(a, R.drawable.ic_stats, a.getString(R.string.stats_settings_title)))
+        val desc = Ui.text(a, a.getString(R.string.stats_settings_desc), 12f, R.color.app_on_surface_variant)
+        card.addView(desc, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 6f))
+
+        fun addStatsSwitch(labelRes: Int): Switch {
+            val sw = Ui.switchRow(a, a.getString(labelRes))
+            sw.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { _, _ ->
+                if (!bindingStats && !applyingStats) applyStatsFromSwitches()
+            })
+            card.addView(sw, Ui.margins(Ui.matchWidth(), a, 0f, 2f, 0f, 0f))
+            return sw
+        }
+
+        statsPersistSw = addStatsSwitch(R.string.stats_opt_persist)
+        statsConnsSw = addStatsSwitch(R.string.stats_opt_connections)
+        statsAppsSw = addStatsSwitch(R.string.stats_opt_apps)
+        statsUsersSw = addStatsSwitch(R.string.stats_opt_users)
+
+        val actions = Ui.horizontal(a)
+        statsPowerSaveBtn = Ui.button(a, a.getString(R.string.stats_power_save), false).apply {
+            setOnClickListener {
+                if (!applyingStats) {
+                    applyStats(StatsControl.Flags(false, false, false, false))
+                }
+            }
+        }
+        val openStatsBtn = Ui.button(a, a.getString(R.string.stats_open_page), false).apply {
+            setOnClickListener { activity.openDashboard(DashboardPage.STATS) }
+        }
+        actions.addView(statsPowerSaveBtn, Ui.weight(1f))
+        actions.addView(openStatsBtn, Ui.weight(1f).also { it.leftMargin = Ui.dp(a, 10f) })
+        card.addView(actions, Ui.margins(Ui.matchWidth(), a, 0f, 10f, 0f, 0f))
+
+        bindStats(StatsControl.readStored(a, activity.statsFlags?.toJson()))
+        return card
+    }
+
+    internal fun onStatsFlagsChanged(flags: StatsControl.Flags) {
+        if (!applyingStats) bindStats(flags)
+    }
+
+    private fun bindStats(flags: StatsControl.Flags) {
+        bindingStats = true
+        statsPersistSw?.isChecked = flags.persist
+        statsConnsSw?.isChecked = flags.connections
+        statsAppsSw?.isChecked = flags.apps
+        statsUsersSw?.isChecked = flags.users
+        bindingStats = false
+    }
+
+    private fun setStatsControlsEnabled(enabled: Boolean) {
+        statsPersistSw?.let { Ui.setEnabled(it, enabled) }
+        statsConnsSw?.let { Ui.setEnabled(it, enabled) }
+        statsAppsSw?.let { Ui.setEnabled(it, enabled) }
+        statsUsersSw?.let { Ui.setEnabled(it, enabled) }
+        statsPowerSaveBtn?.let { Ui.setEnabled(it, enabled) }
+    }
+
+    private fun applyStatsFromSwitches() {
+        val flags = StatsControl.Flags(
+            persist = statsPersistSw?.isChecked ?: false,
+            connections = statsConnsSw?.isChecked ?: true,
+            apps = statsAppsSw?.isChecked ?: true,
+            users = statsUsersSw?.isChecked ?: false
+        )
+        applyStats(flags)
+    }
+
+    private fun applyStats(flags: StatsControl.Flags) {
+        applyingStats = true
+        setStatsControlsEnabled(false)
+        bindStats(flags)
+        activity.async<StatsControl.ApplyResult>(
+            Work { StatsControl.apply(activity, flags) },
+            Done { result ->
+                applyingStats = false
+                setStatsControlsEnabled(true)
+                activity.onStatsConfigChanged(result.flags)
+                activity.toast(StatsControl.feedbackMessage(activity, result))
+                refreshPersistence()
+            },
+            Done { e ->
+                applyingStats = false
+                setStatsControlsEnabled(true)
+                bindStats(StatsControl.readStored(activity))
+                activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+            }
+        )
     }
 
     private fun setCoreEnabled(enabled: Boolean) {
-        for (input in portInputs) Ui.setEnabled(checkNotNull(input), enabled)
-        Ui.setEnabled(checkNotNull(allowLan), enabled)
-        Ui.setEnabled(checkNotNull(ipv6), enabled)
         Ui.setEnabled(checkNotNull(sniffing), enabled)
-        Ui.setEnabled(checkNotNull(logLevel), enabled)
-        Ui.setEnabled(checkNotNull(tunSwitch), enabled)
-        Ui.setEnabled(checkNotNull(tunStack), !ProfileOptions.busy() && (enabled || VpnCore.vpnMode(activity)))
+        unifiedDelay?.let { Ui.setEnabled(it, enabled) }
+        Ui.setEnabled(checkNotNull(findProcessMode), enabled)
+        val canToggleTun = (enabled || VpnCore.vpnMode(activity)) && !ProfileOptions.busy() && !tunToggling
+        Ui.setEnabled(checkNotNull(tunSwitch), canToggleTun)
+        Ui.setEnabled(checkNotNull(tunStack), !ProfileOptions.busy())
     }
 
     // ----- GEO data sources ----------------------------------------------------------------
@@ -875,7 +1369,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         geoChoices = Ui.vertical(a)
         card.addView(geoChoices, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
         geoCustom = Ui.vertical(a)
-        val labels = arrayOf<String?>("GeoIP", "GeoSite", "MMDB", "ASN")
+        val labels = arrayOf<String?>("GeoIP", "GeoSite")
         val current = VpnCore.geoX(a)
         for (i in GEO_KEYS.indices) {
             geoCustom!!.addView(
@@ -952,6 +1446,15 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 throw IllegalStateException(e)
             }
         }
+        if (urls.length() == 1) {
+            for (i in GEO_KEYS.indices) {
+                if (geoInputs[i]!!.getText().toString().trim().isEmpty()) {
+                    geoInputs[i]!!.setError(activity.getString(R.string.geo_pair_required))
+                    geoInputs[i]!!.requestFocus()
+                    return
+                }
+            }
+        }
         applyGeo(if (urls.length() == 0) "profile" else "custom", if (urls.length() == 0) null else urls)
     }
 
@@ -978,20 +1481,13 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             R.string.actions_restart, "POST", "/restart", empty,
             a.getString(R.string.actions_restart_confirm)
         )
-        val release = action(
-            R.string.actions_upgrade_release, "POST",
-            "/upgrade?channel=release", empty, upgrade
+        val coreUpgrade = action(
+            R.string.actions_upgrade_core, "POST", "/upgrade", empty, upgrade
         )
-        val alpha = action(
-            R.string.actions_upgrade_alpha, "POST", "/upgrade?channel=alpha",
-            empty, upgrade
-        )
-        upgradeRelease = release
-        upgradeAlpha = alpha
+        upgradeCore = coreUpgrade
         card.addView(Ui.buttonRow(a, reload, geo), Ui.margins(Ui.matchWidth(), a, 0f, 10f, 0f, 0f))
         card.addView(Ui.buttonRow(a, dns, fakeip), Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
-        card.addView(restart, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
-        card.addView(Ui.buttonRow(a, release, alpha), Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        card.addView(Ui.buttonRow(a, restart, coreUpgrade), Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
         return card
     }
 
@@ -1039,12 +1535,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                     VpnCoreService.restart(activity)
                     return@Work true
                 }
-                api.send(
-                    "PUT", path, JSONObject().put(
-                        "path", VpnCore.rootRuntime(activity)
-                            .getAbsolutePath()
-                    ).put("payload", "").toString()
-                )
+                Deployer.reloadRoot(activity, api)
                 return@Work true
             }
             val result = api.call(method, path, body, 120000)
@@ -1058,7 +1549,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             loadCore()
         }, Done { e: Exception ->
             Ui.setEnabled(button, true)
-            activity.toast(activity.getString(R.string.actions_failed, label, MainActivity.message(e)))
+            activity.showError(activity.getString(R.string.actions_failed, label, MainActivity.message(e)))
         })
     }
 
@@ -1154,6 +1645,21 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         })
         timeout.select(prefs.getInt(Prefs.TEST_TIMEOUT, 5000).toString())
         card.addView(timeout, Ui.matchWidth())
+        val unified = Ui.switchRow(a, a.getString(R.string.testing_unified_delay))
+        unifiedDelay = unified
+        unified.setChecked(prefs.getBoolean(Prefs.UNIFIED_DELAY, false))
+        unified.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { v: CompoundButton?, checked: Boolean ->
+            if (bindingCore) return@OnCheckedChangeListener
+            prefs.edit().putBoolean(Prefs.UNIFIED_DELAY, checked).apply()
+            patch(jsonOf("unified-delay", checked))
+        })
+        card.addView(unified, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        card.addView(
+            Ui.text(
+                a, a.getString(R.string.testing_unified_delay_hint),
+                12f, R.color.app_on_surface_variant
+            )
+        )
         val autoClose = Ui.switchRow(a, a.getString(R.string.testing_auto_close))
         autoClose.setChecked(prefs.getBoolean(Prefs.AUTO_CLOSE, true))
         autoClose.setOnCheckedChangeListener(CompoundButton.OnCheckedChangeListener { v: CompoundButton?, checked: Boolean ->
@@ -1369,33 +1875,26 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             arrayOf<String?>("mixed-port", "Mixed"),
             arrayOf<String?>("socks-port", "SOCKS5"),
             arrayOf<String?>("port", "HTTP"),
-            arrayOf<String?>("redir-port", "Redir"),
             arrayOf<String?>("tproxy-port", "TProxy")
         )
 
         private val CATEGORIES = arrayOf<String?>("service", "core", "interface")
-        private val GEO_KEYS = arrayOf<String?>("geoip", "geosite", "mmdb", "asn")
+        private val GEO_KEYS = arrayOf<String?>("geoip", "geosite")
         private val GEO_PRESETS = arrayOf<String?>("metacubex", "jsdelivr", "loyalsoldier")
 
         /** Per preset, the URLs for GEO_KEYS; null keeps the profile's own entry.  */
         private val GEO_URLS = arrayOf<Array<String?>?>(
             arrayOf<String?>(
                 "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
-                "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
-                "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb",
-                "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+                "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
             ),
             arrayOf<String?>(
                 "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat",
-                "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat",
-                "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb",
-                "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb"
+                "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
             ),
             arrayOf<String?>(
                 "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
-                "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
-                "https://github.com/Loyalsoldier/geoip/releases/latest/download/Country.mmdb",
-                null
+                "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
             ),
         )
 

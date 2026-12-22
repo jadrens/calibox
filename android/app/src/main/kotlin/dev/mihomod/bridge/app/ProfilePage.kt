@@ -140,6 +140,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
     private fun save(): Boolean {
         try {
             ProfileStore.save(activity, profiles)
+            ProfileAutoUpdateService.sync(activity, profiles.hasAutoUpdate())
             return true
         } catch (e: IOException) {
             activity.toast(MainActivity.message(e))
@@ -271,7 +272,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
 
         row.setContentDescription(entry.name + ", " + where + (if (inUse) ", " + a.getString(R.string.profiles_in_use) else ""))
         row.setOnClickListener(View.OnClickListener { v: View? ->
-            if (!inUse) activate(entry)
+            if (!inUse || !VpnCore.profile(activity).isFile()) activate(entry)
         })
         row.setOnLongClickListener(OnLongClickListener { v: View? ->
             edit(entry, null)
@@ -311,7 +312,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
      * app opens and when this page is shown; a failed one keeps its old file and is retried next time.
      */
     fun autoUpdate() {
-        if (busy || autoUpdating) return
+        if (busy || autoUpdating || ProfileAutoUpdateService.isRunning()) return
         autoUpdating = true
         activity.async<Profiles>(Work { ProfileStore.load(activity) }, Done { loaded: Profiles ->
             profiles = loaded
@@ -361,9 +362,10 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         val mode = entry.proxyMode
         val api = activity.api()
         val store = ProfileStore.file(activity, entry.id)
+        val override = ProfileStore.overrideFile(activity, entry.id).takeIf { it.isFile() }
         runInstall(
             activity.getString(R.string.profiles_update, entry.name),
-            R.string.profile_stage_connecting, checked(store, activate, ProfileSource { progress: Progress? ->
+            R.string.profile_stage_connecting, checked(store, override, activate, ProfileSource { progress: Progress? ->
                 var proxy = customProxy
                 if (ProfileDownload.PROXY_CORE == mode) proxy = coreProxy(api)
                 if (proxy != null && proxy !== Proxy.NO_PROXY) profileLog(
@@ -467,7 +469,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         runInstall(
             activity.getString(R.string.deploy_importing, fileName),
             R.string.profile_stage_reading,
-            checked(ProfileStore.file(activity, entry.id), first, ProfileSource { progress: Progress? ->
+            checked(ProfileStore.file(activity, entry.id), null, first, ProfileSource { progress: Progress? ->
                 val input = activity.contentResolver.openInputStream(uri)
                     ?: throw IOException(activity.getString(R.string.deploy_read_failed))
                 Counting(input, fileSize(uri), progress)
@@ -584,16 +586,26 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         proxyMode.listener(SegmentListener { value: String? -> bindProxy.run() })
         bindProxy.run()
 
-        form.addView(Ui.label(a, a.getString(R.string.profiles_interval_label)))
+        val autoSwitch = Ui.switchRow(a, a.getString(R.string.profiles_interval_label))
+        val initialHours = values?.interval ?: 0
+        autoSwitch.isChecked = initialHours > 0
+        form.addView(autoSwitch, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
         val interval = Segmented(a).options(
             INTERVALS.map { it.toString() }.toTypedArray(),
             INTERVALS.map { intervalLabel(it) }.toTypedArray()
         )
-        interval.select((values?.interval ?: 0).let { if (it in INTERVALS) it else 0 }.toString())
-        form.addView(interval, Ui.matchWidth())
+        interval.select((if (initialHours in INTERVALS) initialHours else DEFAULT_INTERVAL).toString())
+        form.addView(interval, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
         val intervalHint = Ui.text(a, a.getString(R.string.profiles_interval_hint), 12f, R.color.app_on_surface_variant)
         intervalHint.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 8f))
         form.addView(intervalHint)
+        val bindAuto = Runnable {
+            val on = autoSwitch.isChecked
+            interval.visibility = if (on) View.VISIBLE else View.GONE
+            intervalHint.visibility = if (on) View.VISIBLE else View.GONE
+        }
+        autoSwitch.setOnCheckedChangeListener { _, _ -> bindAuto.run() }
+        bindAuto.run()
         var editor: AlertDialog? = null
         if (entry != null) {
             val override = Ui.button(a, a.getString(R.string.profiles_override), false)
@@ -623,7 +635,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
                 result.headers = headers.getText().toString().trim { it <= ' ' }
                 result.proxyMode = proxyMode.selected()
                 result.proxy = proxy.getText().toString().trim { it <= ' ' }
-                result.interval = interval.selected()?.toIntOrNull() ?: 0
+                result.interval = if (autoSwitch.isChecked) (interval.selected()?.toIntOrNull() ?: DEFAULT_INTERVAL) else 0
                 val problem = check(result, adding)
                 if (problem != null) {
                     activity.toast(problem)
@@ -655,7 +667,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             val hint = Ui.text(a, a.getString(R.string.profiles_override_hint), 12f, R.color.app_on_surface_variant)
             hint.setPadding(0, 0, 0, Ui.dp(a, 8f))
             form.addView(hint)
-            val text = Ui.input(a, "dns:\n  enhanced-mode: redir-host\nprepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT", false)
+            val text = Ui.input(a, "config:\n  mode: rule\nprepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT", false)
             text.setSingleLine(false)
             text.setInputType(
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -705,7 +717,9 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             if (restarting) a.refreshEndpoint(Runnable { a.coreChanged() })
         }, Done { error: Exception ->
             busy = false
-            a.toast(a.getString(R.string.core_change_failed, MainActivity.message(error)))
+            val msg = a.getString(R.string.core_change_failed, MainActivity.message(error))
+            profileLog(msg)
+            a.showError(msg)
         })
     }
 
@@ -777,6 +791,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
                 DialogInterface.OnClickListener { d: DialogInterface?, w: Int ->
                     try {
                         ProfileStore.remove(activity, profiles, entry.id)
+                        ProfileAutoUpdateService.sync(activity, profiles.hasAutoUpdate())
                     } catch (e: IOException) {
                         activity.toast(MainActivity.message(e))
                     }
@@ -816,11 +831,11 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
     }
 
     /** Reads new content, checks it with the kernel and saves it as `store`.  */
-    private fun checked(store: File, activate: Boolean, source: ProfileSource): Installer {
+    private fun checked(store: File, override: File?, activate: Boolean, source: ProfileSource): Installer {
         return Installer { vpn: Boolean, progress: Progress? ->
             val output: String
             source.open(progress).use { input ->
-                output = VpnCore.installProfile(activity, input, vpn, store, activate)
+                output = VpnCore.installProfile(activity, input, vpn, store, activate, override)
             }
             if (!output.isEmpty()) profileLog(output)
             profileLog(
@@ -870,15 +885,23 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             if (activate && status.daemonRunning) {
                 activity.main.post(Runnable { stage(R.string.profile_stage_reloading) })
                 try {
-                    if (toVpn) VpnCoreService.restart(activity)
-                    else api.send(
-                        "PUT", "/configs?force=true", JSONObject()
-                            .put("payload", VpnCore.rootRuntimeContents(activity)).toString()
-                    )
-                    profileLog(activity.getString(R.string.deploy_reloaded))
+                    if (toVpn) {
+                        VpnCoreService.restart(activity)
+                        profileLog(activity.getString(R.string.deploy_reloaded))
+                    } else {
+                        val reloaded = Deployer.reloadRoot(activity, api)
+                        profileLog(
+                            activity.getString(
+                                if (reloaded) R.string.deploy_reloaded else R.string.install_restarting
+                            )
+                        )
+                    }
                 } catch (e: Exception) {
                     profileLog(activity.getString(R.string.deploy_reload_failed, MainActivity.message(e)))
+                    throw e
                 }
+            } else if (activate && !toVpn) {
+                Deployer.refreshRootPanel(activity)
             }
             status
         }, Done { status: Deployer.Status? ->
@@ -889,7 +912,9 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             if (activate) activity.refreshEndpoint(Runnable { activity.coreChanged() })
         }, Done { e: Exception ->
             finishProgress(false)
-            profileLog(activity.getString(R.string.failed, MainActivity.message(e)))
+            val msg = activity.getString(R.string.failed, MainActivity.message(e))
+            profileLog(msg)
+            activity.showError(msg)
             setBusy(false)
             if (failed != null) failed.run()
         })
@@ -1000,6 +1025,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
     }
 
     companion object {
-        private val INTERVALS = intArrayOf(0, 6, 12, 24, 72)
+        private const val DEFAULT_INTERVAL = 24
+        private val INTERVALS = intArrayOf(6, 12, 24, 72)
     }
 }

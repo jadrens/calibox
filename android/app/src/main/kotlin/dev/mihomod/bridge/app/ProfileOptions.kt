@@ -59,7 +59,7 @@ internal object ProfileOptions {
         }, Done { error: Exception ->
             busy = false
             finished.run()
-            activity.toast(activity.getString(R.string.core_change_failed, MainActivity.message(error)))
+            activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(error)))
         })
     }
 }

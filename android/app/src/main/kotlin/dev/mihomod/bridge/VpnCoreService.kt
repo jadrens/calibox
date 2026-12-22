@@ -7,8 +7,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.NameNotFoundException
+import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.*
 import java.lang.Process
@@ -43,16 +48,28 @@ class VpnCoreService : VpnService() {
     private var kernelPid = 0
     private var supervisor: Thread? = null
     private var protector: SocketProtector? = null
+    private var ownerResolver: OwnerResolver? = null
+    private var activeController: VpnCore.ControllerInfo? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastPhysicalNetSig: String? = null
+    private var netNotifyThread: HandlerThread? = null
+    private var netNotifyHandler: Handler? = null
+    private val dispatchNetChanged = Runnable { notifyCoreNetworkChanged() }
     private var restartRequested = false
     private var startAfterStop = false
 
     /** Whether the VPN is wanted; off, the core runs without a TUN as a plain proxy.  */
     private var tunWanted = true
-
-    /** The running core's controller and the socket it takes a TUN on.  */
-    private var controller: VpnCore.ControllerInfo? = null
-    private var tunSocket: String? = null
-    private val switcher = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var pendingCoreTunWanted: Boolean? = null
+    private val deferredCoreTun = Runnable {
+        val wanted: Boolean = synchronized(lock) {
+            val target = pendingCoreTunWanted ?: return@Runnable
+            pendingCoreTunWanted = null
+            if (stopping || supervisor == null) return@Runnable
+            target
+        }
+        requestTun(wanted)
+    }
 
     @Volatile
     private var stopping = false
@@ -66,6 +83,8 @@ class VpnCoreService : VpnService() {
         val action = if (intent == null) null else intent.getAction()
         if (ACTION_RESTART == action) {
             synchronized(lock) {
+                pendingCoreTunWanted = null
+                main.removeCallbacks(deferredCoreTun)
                 if (supervisor == null) {
                     stopSelf(startId)
                 } else if (!stopping && !restartRequested) {
@@ -91,6 +110,8 @@ class VpnCoreService : VpnService() {
     /** Switches a running service's VPN on or off; false when the service has to begin first.  */
     private fun requestTun(wanted: Boolean): Boolean {
         synchronized(lock) {
+            pendingCoreTunWanted = null
+            main.removeCallbacks(deferredCoreTun)
             if (supervisor == null) {
                 tunWanted = wanted
                 return false
@@ -100,11 +121,8 @@ class VpnCoreService : VpnService() {
                 tunWanted = wanted
             } else if (tunWanted != wanted) {
                 tunWanted = wanted
-                if (restartRequested) {
-                } else if (kernel != null && controller != null && VpnCore.ready(this)) {
-                    switcher.execute { switchTun() }
-                } else {
-                    // Still starting: the next launch takes the wanted state.
+                if (!restartRequested) {
+                    // calibox-core takes its TUN descriptor at startup and swaps via VpnCoreService.
                     restartRequested = true
                     VpnCore.clearReady(this)
                     if (kernel != null) Companion.terminate(kernel!!, kernelPid)
@@ -114,89 +132,36 @@ class VpnCoreService : VpnService() {
         }
     }
 
-    /** Switches the running core's TUN through its controller; the core keeps running throughout.  */
-    private fun switchTun() {
-        val process: Process?
-        val api: VpnCore.ControllerInfo?
-        val socket: String?
-        val pid: Int
-        val wanted: Boolean
-        val has: Boolean
+    /**
+     * Handles PATCH /configs {"tun":{"enable":wanted}} forwarded from calibox-core over
+     * CALIBOX_PROTECT_SOCKET. Defers the child restart by 120 ms so HTTP 204 flushes cleanly.
+     * Returns 1 = accepted, 2 = VPN permission required, 0 = service unavailable.
+     */
+    private fun handleCoreTunRequest(wanted: Boolean): Int {
+        if (wanted && VpnService.prepare(this) != null) return 2
         synchronized(lock) {
-            if (stopping || supervisor == null || restartRequested) return
-            process = kernel
-            api = controller
-            socket = tunSocket
-            pid = kernelPid
-            wanted = tunWanted
-            has = tun != null
-        }
-        if (wanted == has || process == null || api == null || socket == null) return
-        try {
-            if (wanted) {
-                establishTun { synchronized(lock) { !stopping && supervisor != null && kernel === process } }
-                val copy = synchronized(lock) { tun?.let { ParcelFileDescriptor.dup(it.getFileDescriptor()) } }
-                    ?: throw IOException(getString(R.string.vpn_permission_denied))
-                val fd = copy.use { sendTun(socket, pid, it) }
-                patchTun(api, "{\"tun\":{\"enable\":true,\"file-descriptor\":" + fd + "}}")
-                awaitTun(process, api, fd)
-            } else {
-                patchTun(api, "{\"tun\":{\"enable\":false}}")
-                val previous: ParcelFileDescriptor?
-                synchronized(lock) {
-                    previous = tun
-                    tun = null
-                }
-                closeQuietly(previous)
+            if (stopping || supervisor == null) return 0
+            if (pendingCoreTunWanted == null && tunWanted == wanted && (tun != null) == wanted && !restartRequested) {
+                return 1
             }
-            // Connections and lookups from before the switch went the old way; drop them.
-            MihomoApi.request(api.port, api.secret, "/connections", "DELETE", "")
-            runCatching { MihomoApi.request(api.port, api.secret, "/cache/dns/flush", "POST", "") }
-            VpnCore.markTun(this, wanted)
-        } catch (e: Exception) {
-            Log.w(TAG, "switching the TUN in place failed; restarting the core", e)
-            synchronized(lock) {
-                if (stopping || supervisor == null || kernel !== process || restartRequested) return
-                restartRequested = true
-                VpnCore.clearReady(this)
-                Companion.terminate(process, kernelPid)
-            }
+            pendingCoreTunWanted = wanted
+            main.removeCallbacks(deferredCoreTun)
+            main.postDelayed(deferredCoreTun, 120L)
+            return 1
         }
-    }
-
-    @Throws(IOException::class)
-    private fun sendTun(name: String, pid: Int, copy: ParcelFileDescriptor): Int {
-        LocalSocket().use { socket ->
-            socket.connect(LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT))
-            if (socket.getPeerCredentials().getPid() != pid) throw IOException("Invalid TUN socket peer")
-            socket.setSoTimeout(3000)
-            socket.setFileDescriptorsForSend(arrayOf<FileDescriptor?>(copy.getFileDescriptor()))
-            socket.getOutputStream().write(1)
-            val reply = socket.getInputStream().bufferedReader().readLine()
-            return reply?.trim()?.toIntOrNull()?.takeIf { it > 2 } ?: throw IOException("The core did not take the TUN")
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun patchTun(api: VpnCore.ControllerInfo, body: String) {
-        val response = MihomoApi.request(api.port, api.secret, "/configs", "PATCH", body)
-        if (response.code != 200 && response.code != 204) throw IOException("TUN switch rejected: " + response.code)
-    }
-
-    @Throws(IOException::class, InterruptedException::class)
-    private fun awaitTun(process: Process, api: VpnCore.ControllerInfo, fd: Int) {
-        val deadline = SystemClock.elapsedRealtime() + 5000
-        while (process.isAlive() && SystemClock.elapsedRealtime() < deadline) {
-            val active = MihomoApi.request(api.port, api.secret, "/configs", "GET", "").json?.optJSONObject("tun")
-            if (active != null && active.optBoolean("enable") && active.optInt("file-descriptor") == fd) return
-            Thread.sleep(100)
-        }
-        throw IOException("The core did not start its TUN")
     }
 
     private fun begin() {
         synchronized(lock) {
-            startForeground(BridgeService.NOTIFICATION_ID, startingNotification())
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    BridgeService.NOTIFICATION_ID,
+                    startingNotification()!!,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(BridgeService.NOTIFICATION_ID, startingNotification())
+            }
             getSystemService<NotificationManager?>(NotificationManager::class.java)!!
                 .cancel(BridgeService.NOTIFICATION_ID + 1)
             stopping = false
@@ -213,7 +178,6 @@ class VpnCoreService : VpnService() {
     }
 
     override fun onDestroy() {
-        switcher.shutdownNow()
         shutdown(false)
         super.onDestroy()
     }
@@ -357,6 +321,8 @@ class VpnCoreService : VpnService() {
 
     private fun requestStop() {
         synchronized(lock) {
+            pendingCoreTunWanted = null
+            main.removeCallbacks(deferredCoreTun)
             startAfterStop = false
             if (stopping) return
             if (supervisor != null) {
@@ -403,14 +369,118 @@ class VpnCoreService : VpnService() {
         if (!VpnCore.kernel(this).isFile() || !VpnCore.launcher(this)
                 .isFile()
         ) throw IOException(getString(R.string.vpn_no_kernel))
-        if (!VpnCore.profile(this).isFile()) throw IOException(getString(R.string.vpn_no_profile))
+        if (!dev.mihomod.bridge.app.ProfileStore.ensureSharedProfile(this).isFile()) throw IOException(getString(R.string.vpn_no_profile))
         if (!VpnCore.hasBridge(this)) throw IOException(getString(R.string.vpn_bridge_required))
         VpnCore.installGeoData(this)
         synchronized(lock) {
             if (!activeWorker()) return
-            protector = SocketProtector(this) { synchronized(lock) { tun != null } }
+            val createdProtector = SocketProtector(
+                this,
+                { synchronized(lock) { tun != null } },
+                { wanted -> handleCoreTunRequest(wanted) }
+            )
+            val createdOwnerResolver = try {
+                OwnerResolver(this) { synchronized(lock) { tun != null } }
+            } catch (e: IOException) {
+                try {
+                    createdProtector.close()
+                } catch (_: IOException) {
+                }
+                throw e
+            }
+            protector = createdProtector
+            ownerResolver = createdOwnerResolver
         }
         applyTun()
+        registerPhysicalNetworkWatcher()
+    }
+
+    private fun registerPhysicalNetworkWatcher() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val thread = HandlerThread("calibox-vpn-netwatch").apply { start() }
+        val handler = Handler(thread.looper)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onPhysicalTopologyEvent(cm, network, cm.getLinkProperties(network), false)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                onPhysicalTopologyEvent(cm, network, linkProperties, false)
+            }
+
+            override fun onLost(network: Network) {
+                onPhysicalTopologyEvent(cm, network, null, true)
+            }
+        }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        try {
+            cm.registerNetworkCallback(req, callback, handler)
+            synchronized(lock) {
+                if (!activeWorker()) {
+                    try {
+                        cm.unregisterNetworkCallback(callback)
+                    } catch (_: Exception) {
+                    }
+                    thread.quitSafely()
+                    return
+                }
+                netNotifyThread = thread
+                netNotifyHandler = handler
+                networkCallback = callback
+                lastPhysicalNetSig = null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "physical network watcher unavailable", e)
+            thread.quitSafely()
+        }
+    }
+
+    private fun onPhysicalTopologyEvent(
+        cm: ConnectivityManager,
+        network: Network,
+        lp: LinkProperties?,
+        lost: Boolean
+    ) {
+        val sig = if (lost) {
+            "lost:${network.networkHandle}"
+        } else {
+            val addrs = lp?.linkAddresses?.map { it.toString() }?.sorted()?.joinToString(",") ?: ""
+            val iface = lp?.interfaceName ?: ""
+            val caps = cm.getNetworkCapabilities(network)
+            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val eth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+            "${network.networkHandle}:$iface:$wifi:$cell:$eth:$addrs"
+        }
+        val h: Handler
+        synchronized(lock) {
+            if (stopping || supervisor == null) return
+            val prev = lastPhysicalNetSig
+            if (prev == null) {
+                lastPhysicalNetSig = sig
+                return
+            }
+            if (prev == sig) return
+            lastPhysicalNetSig = sig
+            h = netNotifyHandler ?: return
+        }
+        h.removeCallbacks(dispatchNetChanged)
+        h.postDelayed(dispatchNetChanged, 250L)
+    }
+
+    private fun notifyCoreNetworkChanged() {
+        val controller: VpnCore.ControllerInfo
+        synchronized(lock) {
+            if (stopping || kernel == null || !VpnCore.ready(this)) return
+            controller = activeController ?: return
+        }
+        try {
+            MihomoApi.request(controller.port, controller.secret, "/network/changed", "POST", "{}")
+        } catch (_: Exception) {
+        }
     }
 
     /** Opens the VPN when it is wanted and closes it when not.  */
@@ -542,14 +612,14 @@ class VpnCoreService : VpnService() {
         main.post(Runnable {
             if (!stopping && BridgeService.isServiceRunning) startBridge()
         })
-        val socket = "com.calimoe.calibox.vpn-exec." + UUID.randomUUID()
+        val socket = "dev.calibox.tsu.vpn-exec." + UUID.randomUUID()
         val command: MutableList<String?> = ArrayList<String?>()
         command.add(VpnCore.launcher(this).getAbsolutePath())
         command.add(socket)
         command.add(VpnCore.kernel(this).getAbsolutePath())
         command.add("-d")
         command.add(VpnCore.workDir(this).getAbsolutePath())
-        command.add("-f")
+        command.add("-c")
         command.add(VpnCore.launchConfig(this).getAbsolutePath())
         if (controller.address == null) {
             command.add("-ext-ctl")
@@ -561,12 +631,12 @@ class VpnCoreService : VpnService() {
         val builder = ProcessBuilder(command).directory(VpnCore.workDir(this))
             .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
         synchronized(lock) {
-            if (!activeWorker() || protector == null) throw InterruptedException()
-            // Protected from the start: the VPN can be switched on while the core runs.
-            builder.environment().put("MIHOMOD_PROTECT_SOCKET", protector!!.name)
-            tunSocket = "com.calimoe.calibox.vpn-tun." + UUID.randomUUID()
-            builder.environment().put("MIHOMOD_TUN_SOCKET", tunSocket!!)
-            this.controller = controller
+            if (!activeWorker() || protector == null || ownerResolver == null) throw InterruptedException()
+            builder.environment().put("CALIBOX_PROTECT_SOCKET", protector!!.name)
+            builder.environment().put("CALIBOX_OWNER_SOCKET", ownerResolver!!.name)
+            if (withTun) {
+                builder.environment().put("CALIBOX_TUN_FD", VpnCore.TUN_FD.toString())
+            }
         }
         val process = builder.start()
         synchronized(lock) {
@@ -576,6 +646,7 @@ class VpnCoreService : VpnService() {
                 throw InterruptedException()
             }
             kernel = process
+            activeController = controller
             // Requested while the runtime was being prepared: it may predate the change.
             if (restartRequested) terminate(process, 0)
         }
@@ -620,7 +691,7 @@ class VpnCoreService : VpnService() {
                             VpnCore.tail(readLog(), 4)
                         ), e
                     )
-                    Thread.sleep(50)
+                    Thread.sleep(10)
                 }
             }
         }
@@ -640,7 +711,6 @@ class VpnCoreService : VpnService() {
                     if (!withTun) return@BooleanSupplier true
                     val activeTun = response.json.optJSONObject("tun")
                     activeTun != null && activeTun.optBoolean("enable")
-                            && activeTun.optInt("file-descriptor") == VpnCore.TUN_FD
                 },
                 BooleanSupplier { activeWorker() && !restartPending() }, CORE_READY_TIMEOUT_MS
             )
@@ -688,7 +758,13 @@ class VpnCoreService : VpnService() {
         val alive: LocalSocket?
         val worker: Thread?
         val protection: SocketProtector?
+        val ownerLookup: OwnerResolver?
+        val netCb: ConnectivityManager.NetworkCallback?
+        val netThread: HandlerThread?
+        val netHandler: Handler?
         synchronized(lock) {
+            pendingCoreTunWanted = null
+            main.removeCallbacks(deferredCoreTun)
             if (stopping && supervisor == null && tun == null && kernel == null) return
             stopping = true
             VpnCore.clearReady(this)
@@ -699,16 +775,34 @@ class VpnCoreService : VpnService() {
             alive = aliveSocket
             worker = supervisor
             protection = protector
+            ownerLookup = ownerResolver
+            netCb = networkCallback
+            netThread = netNotifyThread
+            netHandler = netNotifyHandler
             kernel = null
             kernelPid = 0
+            activeController = null
             tun = null
             aliveSocket = null
             supervisor = null
             protector = null
+            ownerResolver = null
+            networkCallback = null
+            netNotifyThread = null
+            netNotifyHandler = null
+            lastPhysicalNetSig = null
             restartRequested = false
             startAfterStop = false
             if (instance == this) instance = null
         }
+        netHandler?.removeCallbacks(dispatchNetChanged)
+        if (netCb != null) {
+            try {
+                getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netCb)
+            } catch (_: Exception) {
+            }
+        }
+        netThread?.quitSafely()
         if (!keepService && worker != null) {
             stopService(Intent(this, BridgeService::class.java))
             TunTileService.publishUnavailable()
@@ -716,6 +810,12 @@ class VpnCoreService : VpnService() {
         if (protection != null) {
             try {
                 protection.close()
+            } catch (ignored: IOException) {
+            }
+        }
+        if (ownerLookup != null) {
+            try {
+                ownerLookup.close()
             } catch (ignored: IOException) {
             }
         }
@@ -742,10 +842,10 @@ class VpnCoreService : VpnService() {
     }
 
     companion object {
-        private const val TAG = "MihomoVpn"
-        const val ACTION_START: String = "com.calimoe.calibox.VPN_START"
-        const val ACTION_STOP: String = "com.calimoe.calibox.VPN_STOP"
-        private const val ACTION_RESTART = "com.calimoe.calibox.VPN_RESTART"
+        private const val TAG = "CaliboxVpn"
+        const val ACTION_START: String = "dev.calibox.tsu.VPN_START"
+        const val ACTION_STOP: String = "dev.calibox.tsu.VPN_STOP"
+        private const val ACTION_RESTART = "dev.calibox.tsu.VPN_RESTART"
         private const val EXTRA_TUN = "tun"
 
         /** Kernel crashes allowed within [.CRASH_WINDOW_MS] before VPN mode gives up.  */
@@ -807,7 +907,7 @@ class VpnCoreService : VpnService() {
             process.destroy()
             Thread(Runnable {
                 try {
-                    if (process.waitFor(3, TimeUnit.SECONDS)) return@Runnable
+                    if (process.waitFor(6, TimeUnit.SECONDS)) return@Runnable
                 } catch (ignored: InterruptedException) {
                 }
                 forceKill(process, pid)

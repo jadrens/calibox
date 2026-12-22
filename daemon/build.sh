@@ -41,10 +41,10 @@ cmake -S "$native_root" -B "$build_dir" -G Ninja \
     -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release
 
-# mihomod runs as root from /data/adb; mihomo-vpn-exec is bundled into the APK for VPN mode.
-cmake --build "$build_dir" --target mihomod mihomo-vpn-exec --parallel
+# caliboxd runs as root from /data/adb/calibox; mihomo-vpn-exec is bundled into the APK for VPN mode.
+cmake --build "$build_dir" --target caliboxd mihomo-vpn-exec --parallel 12
 
-for target in mihomod mihomo-vpn-exec; do
+for target in caliboxd mihomo-vpn-exec; do
     artifact="$build_dir/$target"
     destination="$project_root/dist/$target"
     if [[ ! -f "$artifact" ]]; then

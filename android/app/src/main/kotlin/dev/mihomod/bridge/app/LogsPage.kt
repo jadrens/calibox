@@ -323,13 +323,19 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
     companion object {
         private const val LIMIT = 1500
 
-        /** Written by mihomod from the kernel's stdout (root mode).  */
-        private const val ROOT_LOG = "/data/adb/mihomo/mihomo.log"
+        /** Written by caliboxd from the kernel's stdout (root mode).  */
+        private const val ROOT_LOG = "/data/adb/calibox/calibox.log"
 
         /** logrus text lines: time="2026-11-08T10:41:24.1+08:00" level=info msg="..."  */
         private val LOG_LINE: Pattern = Pattern.compile(
             "^time=\"([^\"]*)\" level=(\\w+) msg=\"(.*)\"$"
         )
+
+        /** tracing_subscriber::fmt lines: 2026-12-17T05:00:00.123456Z  INFO target: msg  */
+        private val TRACING_LINE: Pattern = Pattern.compile(
+            "^(\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2}))\\s+(TRACE|DEBUG|INFO|WARN|WARNING|ERROR)\\s+(.*)$"
+        )
+        private val ANSI_ESCAPE: Pattern = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]")
 
         /** Entries read from the log files: about a week of info-level logs.  */
         private const val HISTORY = 20000
@@ -366,13 +372,22 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
 
         private fun parse(text: String): MutableList<Entry> {
             val result = ArrayList<Entry>()
-            for (line in text.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
-                var line = line
-                line = line.trim { it <= ' ' }
+            for (rawLine in text.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
+                val line = ANSI_ESCAPE.matcher(rawLine).replaceAll("").trim { it <= ' ' }
                 if (line.isEmpty()) continue
-                val match: Matcher = LOG_LINE.matcher(line)
-                if (match.matches()) {
-                    result.add(Entry(localTime(match.group(1)), match.group(2), unescape(match.group(3))))
+                val logrus: Matcher = LOG_LINE.matcher(line)
+                if (logrus.matches()) {
+                    result.add(Entry(localTime(logrus.group(1)), logrus.group(2), unescape(logrus.group(3))))
+                    continue
+                }
+                val tracing: Matcher = TRACING_LINE.matcher(line)
+                if (tracing.matches()) {
+                    val lvl = when (tracing.group(2)) {
+                        "WARN", "WARNING" -> "warning"
+                        "TRACE" -> "debug"
+                        else -> tracing.group(2).lowercase(Locale.ROOT)
+                    }
+                    result.add(Entry(localTime(tracing.group(1)), lvl, tracing.group(3)))
                 } else {
                     result.add(Entry("", "", line))
                 }

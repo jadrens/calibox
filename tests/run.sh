@@ -6,6 +6,7 @@ trap 'rm -rf -- "$test_build"' EXIT
 sources="$project_root/android/app/src/main/kotlin/dev/mihomod/bridge"
 kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/AtomicFiles.kt" \
+    "$sources/ControllerParser.kt" \
     "$sources/CoreReadiness.kt" \
     "$sources/Routes.kt" \
     "$sources/app/PendingLogs.kt" \

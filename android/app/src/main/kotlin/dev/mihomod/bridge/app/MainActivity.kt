@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     internal var settings: SettingsPage? = null
     internal var dashboard: DashboardPage? = null
     private var home: HomePage? = null
+    internal var statsFlags: StatsControl.Flags? = null
     private var night = false
     private val underNav: MutableList<View> = ArrayList<View>()
     private var navSpace = 0
@@ -96,7 +97,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         night = Theme.night(this)
         getWindow().getDecorView().setAlpha(1f)
-        endpoint = Endpoint.resolve(this)
+        endpoint = Endpoint.initial(this)
         settings = SettingsPage(this)
         home = HomePage(this)
         dashboard = DashboardPage(this)
@@ -107,9 +108,11 @@ class MainActivity : Activity() {
         refreshEndpoint(null)
         ServiceWidget.refresh(this)
         if (state == null) handleIntent(getIntent())
-        if (state == null) autoStart()
-        if (state == null) checkRootCore()
-        if (state == null) dashboard!!.profile.run { view(); autoUpdate() }
+        if (state == null) startupCheck()
+        if (state == null) {
+            ProfileAutoUpdateService.syncAsync(this)
+            main.post { if (!destroyed) dashboard!!.profile.run { view(); autoUpdate() } }
+        }
         if (state == null) onboard()
         if (state == null) requestNotifications()
     }
@@ -167,6 +170,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private class StartupResult(
+        val status: Deployer.Status,
+        val started: Boolean?,
+        val outdatedRootCore: Boolean
+    )
+
+    /** Runs one status check on app launch for both auto-start and outdated-root-core notice. */
+    private fun startupCheck() {
+        async<StartupResult>(Work {
+            val status = Deployer.currentStatus(this)
+            val started: Boolean? = if (status.vpn) {
+                if (status.kernelBundled && status.profile && !status.daemonRunning) {
+                    // A root daemon left running would hold the ports the VPN core needs.
+                    Deployer.stopRootDaemonIfNeeded(this)
+                    true
+                } else null
+            } else if (status.root && status.daemonInstalled() && status.kernelInstalled()
+                && status.profile && !status.daemonRunning
+            ) {
+                Deployer.start()
+                false
+            } else null
+            val outdated = !status.vpn && status.root && status.directory
+                    && !SettingsPage.isCurrent(status, Deployer.payload(this))
+            StartupResult(status, started, outdated)
+        }, Done { result: StartupResult ->
+            home!!.applyStatus(result.status)
+            if (result.started == true) VpnCoreService.start(this, false)
+            if (result.started != null) home!!.onCoreStarting(result.started)
+            if (result.outdatedRootCore) showOutdatedRootCoreDialog()
+        }, Done { e: Exception -> showErrorOrToast(message(e)) })
+    }
+
     /** Opening the app starts the core: VPN mode without the VPN, root mode as its daemon.  */
     fun autoStart() {
         // null: nothing to start; true: start the VPN core; false: the root daemon was started.
@@ -175,7 +211,7 @@ class MainActivity : Activity() {
             if (status.vpn) {
                 if (status.kernelBundled && status.profile && !status.daemonRunning) {
                     // A root daemon left running would hold the ports the VPN core needs.
-                    Deployer.stopRootDaemon(this)
+                    Deployer.stopRootDaemonIfNeeded(this)
                     true
                 } else null
             } else if (status.root && status.daemonInstalled() && status.kernelInstalled()
@@ -187,29 +223,21 @@ class MainActivity : Activity() {
         }, Done { started: Boolean? ->
             if (started == true) VpnCoreService.start(this, false)
             if (started != null) home!!.onCoreStarting(started)
-        }, Done { e: Exception -> toast(message(e)) })
+        }, Done { e: Exception -> showErrorOrToast(message(e)) })
     }
 
-    /** VPN mode runs the kernel from the APK; root mode keeps its own copy, which an app update leaves behind.  */
-    private fun checkRootCore() {
-        async<Boolean>(Work {
-            val status = Deployer.currentStatus(this)
-            !status.vpn && status.root && status.directory
-                    && !SettingsPage.isCurrent(status, Deployer.payload(this))
-        }, Done { outdated: Boolean ->
-            if (!outdated) return@Done
-            val dialog = android.app.AlertDialog.Builder(this)
-                .setTitle(R.string.core_update_title)
-                .setMessage(R.string.core_update_message)
-                .setNegativeButton(R.string.core_update_later, null)
-                .setPositiveButton(R.string.core_update_now) { _, _ ->
-                    openSettings()
-                    settings!!.installNow()
-                }
-                .create()
-            track(dialog, null)
-            dialog.show()
-        }, Done { _: Exception -> })
+    private fun showOutdatedRootCoreDialog() {
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.core_update_title)
+            .setMessage(R.string.core_update_message)
+            .setNegativeButton(R.string.core_update_later, null)
+            .setPositiveButton(R.string.core_update_now) { _, _ ->
+                openSettings()
+                settings!!.installNow()
+            }
+            .create()
+        track(dialog, null)
+        dialog.show()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -310,13 +338,31 @@ class MainActivity : Activity() {
         if (result == RESULT_OK && uri != null) {
             if (request == REQUEST_BACKUP_EXPORT) settings!!.backupExported(uri)
             if (request == REQUEST_BACKUP_IMPORT) settings!!.backupPicked(uri)
+            if (request == REQUEST_TEXT_EXPORT) {
+                val payload = pendingExportText
+                pendingExportText = null
+                if (payload != null) {
+                    async<Unit>(
+                        Work {
+                            val out = contentResolver.openOutputStream(uri)
+                                ?: throw java.io.IOException("Cannot open destination URI")
+                            out.use { it.write(payload.toByteArray(java.nio.charset.StandardCharsets.UTF_8)) }
+                        },
+                        Done { toast(getString(R.string.capture_exported_ok)) },
+                        Done { e -> showErrorOrToast(message(e)) }
+                    )
+                }
+            }
         }
         if (request == REQUEST_VPN) {
             if (result == RESULT_OK) {
                 VpnCoreService.start(this)
                 home!!.onVpnStarting()
+                settings?.onVpnConsentResult(true)
             } else {
                 toast(getString(R.string.vpn_permission_denied))
+                home!!.onVpnConsentCanceled()
+                settings?.onVpnConsentResult(false)
             }
         }
     }
@@ -477,6 +523,73 @@ class MainActivity : Activity() {
         select(2)
     }
 
+    private var pendingExportText: String? = null
+
+    fun exportTextDocument(fileName: String, mimeType: String, content: String) {
+        pendingExportText = content
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        try {
+            @Suppress("deprecation")
+            startActivityForResult(intent, REQUEST_TEXT_EXPORT)
+        } catch (e: ActivityNotFoundException) {
+            showErrorOrToast(message(e))
+        }
+    }
+
+    fun openConnectionsWithFilter(query: String) {
+        openDashboard(DashboardPage.CONNECTIONS)
+        dashboard!!.connections.applyExternalQuery(query)
+    }
+
+    fun openCaptureWithFilter(query: String) {
+        openDashboard(DashboardPage.CAPTURE)
+        dashboard!!.capture.applyExternalQuery(query)
+    }
+
+    fun addHostToMitm(hostPattern: String, onDone: (() -> Unit)? = null) {
+        val clean = hostPattern.trim()
+        if (clean.isEmpty()) return
+        val api = api()
+        async<Boolean>(
+            Work {
+                val cur = api.json("/mitm/hosts")
+                val hostsArr = cur.optJSONArray("hosts") ?: org.json.JSONArray()
+                val exclArr = cur.optJSONArray("excluded_hosts") ?: org.json.JSONArray()
+                val nextHosts = org.json.JSONArray()
+                var exists = false
+                for (i in 0 until hostsArr.length()) {
+                    val h = hostsArr.optString(i, "").trim()
+                    if (h.isNotEmpty()) {
+                        nextHosts.put(h)
+                        if (h.equals(clean, ignoreCase = true)) exists = true
+                    }
+                }
+                if (!exists) {
+                    nextHosts.put(clean)
+                    val payload = JSONObject()
+                        .put("hosts", nextHosts)
+                        .put("excluded_hosts", exclArr)
+                    api.send("PUT", "/mitm/hosts", payload.toString())
+                }
+                !exists
+            },
+            Done { added ->
+                toast(
+                    getString(
+                        if (added) R.string.capture_mitm_host_added else R.string.capture_mitm_host_exists,
+                        clean
+                    )
+                )
+                onDone?.invoke()
+            },
+            Done { e -> showErrorOrToast(message(e)) }
+        )
+    }
+
     fun openDashboard(tab: String) {
         select(1)
         dashboard!!.show(tab)
@@ -500,7 +613,12 @@ class MainActivity : Activity() {
 
     fun refreshEndpoint(after: Runnable?) {
         async<Endpoint>(Work { Endpoint.resolve(this) }, Done { value: Endpoint ->
-            val changed = value.controller().describe() != api().describe() || value.secret != endpoint!!.secret
+            val currentEndpoint = endpoint
+            val changed = currentEndpoint == null
+                    || value.controller().describe() != api().describe()
+                    || value.secret != currentEndpoint.secret
+                    || value.source != currentEndpoint.source
+                    || value.dashboardUrl != currentEndpoint.dashboardUrl
             endpoint = value
             if (changed) for (page in pages) page.onEndpointChanged()
             if (after != null) after.run()
@@ -515,17 +633,37 @@ class MainActivity : Activity() {
     /** The controller state as a small coloured icon before the text.  */
     /** Subtitle for a reachable core: its version, and whether traffic goes through it (VPN or TUN).  */
     fun showCore(version: JSONObject, config: JSONObject) {
-        val core = getString(
-            R.string.home_subtitle_connected,
-            version.optString("version", getString(R.string.home_unknown_version))
-        )
+        val ver = version.optString("version", getString(R.string.home_unknown_version))
+        val core = if (ver.startsWith("calibox", ignoreCase = true) || ver.startsWith("mihomo", ignoreCase = true)) {
+            ver
+        } else {
+            getString(R.string.home_subtitle_connected, ver)
+        }
         val tun = config.optJSONObject("tun")?.optBoolean("enable") == true
+        StatsControl.fromConfig(config)?.let { updateStatsFlags(it) }
         if (tun) setControllerSubtitle(true, core)
         else setControllerSubtitle(
             true,
             getString(R.string.home_subtitle_off, core, if (VpnCore.vpnMode(this)) "VPN" else "TUN"),
             R.color.app_on_surface_variant
         )
+    }
+
+    private fun updateStatsFlags(flags: StatsControl.Flags) {
+        if (statsFlags == flags) return
+        statsFlags = flags
+        home?.onStatsFlagsChanged(flags)
+        dashboard?.connections?.onStatsFlagsChanged(flags)
+        dashboard?.stats?.onStatsFlagsChanged(flags)
+        settings?.onStatsFlagsChanged(flags)
+    }
+
+    internal fun onStatsConfigChanged(flags: StatsControl.Flags) {
+        statsFlags = flags
+        home?.onStatsFlagsChanged(flags)
+        dashboard?.connections?.onStatsFlagsChanged(flags)
+        dashboard?.stats?.onStatsFlagsChanged(flags)
+        settings?.onStatsFlagsChanged(flags)
     }
 
     fun setControllerSubtitle(connected: Boolean, value: String?, tint: Int = 0) {
@@ -555,11 +693,53 @@ class MainActivity : Activity() {
         main.postDelayed(statusPoll, 5000)
     }
 
+    internal fun resetStatusPoll() {
+        if (!resumed || destroyed) return
+        main.removeCallbacks(statusPoll)
+        main.postDelayed(statusPoll, 5000)
+    }
+
     fun toast(message: String?) {
         if (!destroyed) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    /** Runs work on the IO pool; errors become a toast unless the activity is gone.  */
+    /**
+     * Shows full error details (such as multi-line kernel rejection traces) in a scrollable,
+     * selectable dialog with a Copy button so Android Toast never silently truncates them.
+     */
+    fun showError(detail: String?, title: String? = null) {
+        if (destroyed || detail.isNullOrBlank()) return
+        val scroll = ScrollView(this)
+        val padH = Ui.dp(this, 20f)
+        val padTop = Ui.dp(this, 12f)
+        val padBottom = Ui.dp(this, 8f)
+        val text = Ui.text(this, detail, 12.5f, R.color.app_on_surface)
+        text.setTypeface(Typeface.MONOSPACE)
+        text.setTextIsSelectable(true)
+        text.setPadding(padH, padTop, padH, padBottom)
+        scroll.addView(text, Ui.matchWidth())
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(title ?: getString(R.string.error_dialog_title))
+            .setView(scroll)
+            .setNeutralButton(R.string.error_copy) { _, _ ->
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("error", detail))
+                toast(getString(R.string.error_copied))
+            }
+            .setPositiveButton(R.string.error_close, null)
+            .create()
+        track(dialog, null)
+        dialog.show()
+    }
+
+    /** Uses a full dialog for multi-line or long errors that a Toast would clip. */
+    fun showErrorOrToast(detail: String?, title: String? = null) {
+        if (destroyed || detail.isNullOrBlank()) return
+        if (detail.contains('\n') || detail.length > 90) showError(detail, title)
+        else toast(detail)
+    }
+
+    /** Runs work on the IO pool; errors become a toast or error dialog unless the activity is gone.  */
     internal fun <T> async(work: Work<T>, done: Done<T>) {
         async(work, done, null)
     }
@@ -577,7 +757,7 @@ class MainActivity : Activity() {
                     main.post(Runnable {
                         if (destroyed) return@Runnable
                         if (failed != null) failed.accept(e)
-                        else toast(message(e))
+                        else showErrorOrToast(message(e))
                     })
                 }
             })
@@ -875,12 +1055,13 @@ class MainActivity : Activity() {
 
     companion object {
         /** Opens the app and starts VPN mode, asking for the VPN permission first if needed.  */
-        const val ACTION_START_VPN: String = "com.calimoe.calibox.action.START_VPN"
+        const val ACTION_START_VPN: String = "dev.calibox.tsu.action.START_VPN"
         const val REQUEST_PROFILE: Int = 41
         const val REQUEST_VPN: Int = 42
         const val REQUEST_BACKUP_EXPORT: Int = 43
         const val REQUEST_BACKUP_IMPORT: Int = 44
         private const val REQUEST_NOTIFICATIONS = 45
+        const val REQUEST_TEXT_EXPORT: Int = 46
         private const val STATE_TAB = "tab"
 
         /** For the launcher shortcut, which opens the panel without going through this activity.  */

@@ -54,7 +54,7 @@ class ServiceWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private const val REFRESH = "com.calimoe.calibox.REFRESH_SERVICE_WIDGET"
+        private const val REFRESH = "dev.calibox.tsu.REFRESH_SERVICE_WIDGET"
         private val MAIN = Handler(Looper.getMainLooper())
         private val REVISION = AtomicInteger()
 
@@ -65,7 +65,7 @@ class ServiceWidget : AppWidgetProvider() {
             if (vpn == null) return State.SETUP
             if (vpn) {
                 if (VpnCore.tunActive(context)) return if (VpnCore.ready(context)) State.ON else State.STARTING
-                return if (VpnCore.profile(context).isFile() && VpnCore.kernel(context).isFile())
+                return if (ProfileStore.ensureSharedProfile(context).isFile() && VpnCore.kernel(context).isFile())
                     State.OFF
                 else
                     State.SETUP

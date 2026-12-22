@@ -1,6 +1,7 @@
 package dev.mihomod.bridge.app
 
 import android.content.Context
+import android.util.Base64
 import dev.mihomod.bridge.AtomicFiles
 import dev.mihomod.bridge.Lang
 import dev.mihomod.bridge.R
@@ -17,21 +18,56 @@ import java.util.regex.Pattern
 import kotlin.concurrent.Volatile
 
 /**
- * Releases the daemon and kernel bundled in assets/payload into /data/adb/mihomo and drives
+ * Releases the daemon and kernel bundled in assets/payload into /data/adb/calibox and drives
  * start.sh / stop.sh through root.
  */
 internal object Deployer {
-    const val DIR: String = "/data/adb/mihomo"
+    const val DIR: String = "/data/adb/calibox"
+    const val LEGACY_DIR: String = "/data/adb/mihomo"
 
     /** Where the profile lived before both modes shared [VpnCore.PROFILE_PATH].  */
-    val LEGACY_PROFILE: String = DIR + "/clash_profile.yaml"
-    private const val PREVIOUS_APP_PROFILE = "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml"
+    val LEGACY_PROFILE: String = LEGACY_DIR + "/clash_profile.yaml"
+    private val PREVIOUS_APP_PROFILES = arrayOf(
+        "/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml",
+        "/data/user_de/0/dev.mihomod.bridge/files/clash_profile.yaml"
+    )
     private val CONFIG_FILE = DIR + "/config.json"
-    const val BOOT_SCRIPT: String = "/data/adb/service.d/mihomod.sh"
+    const val BOOT_SCRIPT: String = "/data/adb/service.d/caliboxd.sh"
+    const val LEGACY_BOOT_SCRIPT: String = "/data/adb/service.d/mihomod.sh"
     private const val PAYLOAD = "payload"
 
     @Volatile
     private var bundledVersion: String? = null
+
+    private val HASHED_TARGETS = arrayOf(
+        "caliboxd",
+        "profile-helper",
+        "start.sh",
+        "stop.sh",
+        "work-dir/calibox-core"
+    )
+    private val stampCacheLock = Any()
+    private val memShaByTarget = HashMap<String, Pair<String, String>>()
+    private var memRootCoreVersion: Pair<String, String>? = null
+
+    @Throws(IOException::class, InterruptedException::class)
+    fun stopRootDaemonIfNeeded(context: Context) {
+        val bootCount = android.provider.Settings.Global.getInt(
+            context.contentResolver,
+            android.provider.Settings.Global.BOOT_COUNT,
+            -1
+        )
+        val prefs = Prefs.get(context)
+        if (bootCount >= 0 && prefs.getInt("root_daemon_clean_boot", -2) == bootCount) return
+        stopRootDaemon(context)
+        if (bootCount >= 0) {
+            prefs.edit().putInt("root_daemon_clean_boot", bootCount).apply()
+        }
+    }
+
+    fun clearRootDaemonCleanMark(context: Context) {
+        Prefs.get(context).edit().remove("root_daemon_clean_boot").apply()
+    }
 
     /**
      * Stops a root daemon running outside root mode, e.g. left from an earlier root session: it
@@ -39,12 +75,39 @@ internal object Deployer {
      */
     @Throws(IOException::class, InterruptedException::class)
     fun stopRootDaemon(context: Context) {
-        if (!Root.available() || !status(context).daemonRunning) return
+        val check = try {
+            Root.run(
+                ("D=" + DIR + "; OLD=" + LEGACY_DIR + "\n"
+                        + "r() { [ -x \"$1\" ] && \"$1\" --status 2>/dev/null | grep -q '\"running\"[[:space:]]*:[[:space:]]*true'; }\n"
+                        + "if r \"\$D/caliboxd\" || r \"\$D/mihomod\"; then echo cur; fi\n"
+                        + "if r \"\$OLD/mihomod\"; then echo old; fi\n"
+                        + "exit 0\n"), 5
+            )
+        } catch (_: IOException) {
+            return
+        }
+        if (!check.ok()) return
+        val curRunning = check.output.contains("cur")
+        val oldRunning = check.output.contains("old")
+        if (!curRunning && !oldRunning) return
         // Waited for, not detached: stop.sh kills the :bridge process last, which would take a
         // VPN core started meanwhile down with it.
-        val result = Root.run("sh " + DIR + "/stop.sh", 30)
+        val script = StringBuilder()
+        if (curRunning) script.append("[ -f ").append(Root.quote(DIR + "/stop.sh"))
+            .append(" ] && sh ").append(Root.quote(DIR + "/stop.sh")).append('\n')
+        if (oldRunning) script.append("[ -f ").append(Root.quote(LEGACY_DIR + "/stop.sh"))
+            .append(" ] && sh ").append(Root.quote(LEGACY_DIR + "/stop.sh")).append('\n')
+        val result = Root.run(script.toString(), 30)
         if (!result.ok()) throw IOException(result.output.trim { it <= ' ' })
-        awaitStopped(context) { status(context).daemonRunning }
+        awaitStopped(context) {
+            val st = Root.run(
+                ("D=" + DIR + "; OLD=" + LEGACY_DIR + "\n"
+                        + "r() { [ -x \"$1\" ] && \"$1\" --status 2>/dev/null | grep -q '\"running\"[[:space:]]*:[[:space:]]*true'; }\n"
+                        + "if r \"\$D/caliboxd\" || r \"\$D/mihomod\" || r \"\$OLD/mihomod\"; then echo running; fi\n"
+                        + "exit 0\n"), 5
+            )
+            st.output.contains("running")
+        }
     }
 
     @Throws(IOException::class, InterruptedException::class)
@@ -62,7 +125,7 @@ internal object Deployer {
         // VPN mode is available even on devices where the app cannot obtain root.
         if (!Root.available()) return
         val workDir = VpnCore.workDir(context)
-        val vpnCache = File(workDir, "cache.db")
+        val vpnSelect = File(workDir, "select.db")
         if (toVpn) {
             // The app creates the file so it has the app UID and SELinux label.
             if (!workDir.isDirectory() && !workDir.mkdirs() && !workDir.isDirectory()) throw IOException(
@@ -70,21 +133,23 @@ internal object Deployer {
                     R.string.err_stage_dir
                 )
             )
-            vpnCache.createNewFile()
+            vpnSelect.createNewFile()
         }
-        val daemon = Root.quote(DIR + "/mihomod")
+        val daemon = Root.quote(DIR + "/caliboxd")
+        val legacyDaemon = Root.quote(DIR + "/mihomod")
         val result = Root.run(
-            ("if [ -x " + daemon + " ] && " + daemon
-                    + " --status >/dev/null 2>&1; then exit 42; fi\n"
+            ("if ([ -x " + daemon + " ] && " + daemon
+                    + " --status >/dev/null 2>&1) || ([ -x " + legacyDaemon + " ] && " + legacyDaemon
+                    + " --status >/dev/null 2>&1); then exit 42; fi\n"
                     + "cd " + Root.quote(DIR) + " 2>/dev/null || cd /\n"
-                    + "MIHOMOD_SYNC_SELECTIONS=" + Root.quote(DIR + "/config.json")
-                    + " MIHOMOD_VPN_CACHE=" + Root.quote(vpnCache.getAbsolutePath())
-                    + " MIHOMOD_SYNC_TO_VPN=" + (if (toVpn) "1" else "0") + " "
-                    + Root.quote(VpnCore.kernel(context).getAbsolutePath()) + " -v"), 15
+                    + "CALIBOX_SYNC_SELECTIONS=" + Root.quote(DIR + "/config.json")
+                    + " CALIBOX_VPN_CACHE=" + Root.quote(vpnSelect.getAbsolutePath())
+                    + " CALIBOX_SYNC_TO_VPN=" + (if (toVpn) "1" else "0") + " "
+                    + Root.quote(VpnCore.kernel(context).getAbsolutePath()) + " -V"), 15
         )
         if (result.code == 42) throw IOException(context.getString(R.string.mode_stop_first))
         val output = result.output.trim { it <= ' ' }
-        if (!result.ok() || output != "mihomod-selections-ok") throw IOException(
+        if (!result.ok() || (output != "calibox-selections-ok" && output != "mihomod-selections-ok")) throw IOException(
             context.getString(
                 R.string.err_sync_selections,
                 output
@@ -130,8 +195,14 @@ internal object Deployer {
         val profile = VpnCore.profile(context)
         if (!profile.isFile() && status.legacyProfile) copyRootProfile(context, LEGACY_PROFILE)
         if (status.legacyConfig && profile.isFile()) {
-            val result = Root.run(replaceProfilePath(LEGACY_PROFILE), 15)
-            if (!result.ok()) throw IOException(result.output.trim { it <= ' ' })
+            rewriteDaemonConfigJson(CONFIG_FILE) { cfg ->
+                if (cfg.optString("profile", "") == LEGACY_PROFILE) {
+                    cfg.put("profile", VpnCore.PROFILE_PATH)
+                    true
+                } else {
+                    false
+                }
+            }
             if (status.daemonRunning) restart()
         }
     }
@@ -174,12 +245,63 @@ internal object Deployer {
         }
     }
 
-    private fun replaceProfilePath(oldPath: String): String {
-        val config = Root.quote(CONFIG_FILE)
-        val edited = Root.quote(CONFIG_FILE + ".new")
-        val edit = "s#\"" + oldPath.replace(".", "\\.") + "\"#\"" + VpnCore.PROFILE_PATH + "\"#"
-        return ("(set -e; umask 077; sed " + Root.quote(edit) + " " + config + " > " + edited
-                + "; chmod 600 " + edited + "; mv -f " + edited + " " + config + ")\n")
+    @Throws(IOException::class)
+    private fun rewriteDaemonConfigJson(
+        sourcePath: String,
+        targetPath: String = sourcePath,
+        mutator: (JSONObject) -> Boolean
+    ): Boolean {
+        val readRes = Root.run(
+            "if [ -f " + Root.quote(sourcePath) + " ]; then cat " + Root.quote(sourcePath) + "; fi\n",
+            10
+        )
+        if (!readRes.ok()) throw IOException(readRes.output.trim { it <= ' ' })
+        val raw = readRes.output.trim { it <= ' ' }
+        if (raw.isEmpty()) return false
+        val json = try {
+            JSONObject(raw)
+        } catch (_: JSONException) {
+            return false
+        }
+        val changed = mutator(json)
+        if (!changed && sourcePath == targetPath) return false
+        val serialized = (json.toString(2) + "\n").toByteArray(StandardCharsets.UTF_8)
+        val b64 = Base64.encodeToString(serialized, Base64.NO_WRAP)
+        val dst = Root.quote(targetPath)
+        val staged = Root.quote("$targetPath.new")
+        val writeScript = (
+            "(set -e; umask 077; printf '%s' " + Root.quote(b64)
+                + " | base64 -d > " + staged
+                + "; chmod 600 " + staged
+                + "; mv -f " + staged + " " + dst + ")\n"
+        )
+        val writeRes = Root.run(writeScript, 15)
+        if (!writeRes.ok()) throw IOException(writeRes.output.trim { it <= ' ' })
+        return true
+    }
+
+    private fun migrateLegacyDaemonConfigFields(cfg: JSONObject): Boolean {
+        var changed = false
+        for (key in arrayOf("workdir", "binary", "profile_helper")) {
+            val cur = cfg.optString(key, "")
+            if (cur.isEmpty()) continue
+            var next = cur
+            if (next.startsWith("$LEGACY_DIR/")) {
+                next = DIR + next.substring(LEGACY_DIR.length)
+            }
+            if (key == "binary" && next.endsWith("/work-dir/mihomo")) {
+                next = next.removeSuffix("/work-dir/mihomo") + "/work-dir/calibox-core"
+            }
+            if (next != cur) {
+                cfg.put(key, next)
+                changed = true
+            }
+        }
+        if (cfg.optString("dashboard_url", "") == "https://metacubex.github.io/metacubexd") {
+            cfg.put("dashboard_url", "https://cdash.koi.ci")
+            changed = true
+        }
+        return changed
     }
 
     fun vpnStatus(context: Context): Status {
@@ -187,7 +309,7 @@ internal object Deployer {
         status.vpn = true
         status.kernelBundled = VpnCore.kernel(context).isFile()
                 && File(context.getApplicationInfo().nativeLibraryDir, "libvpnexec.so").isFile()
-        status.profile = VpnCore.profile(context).isFile()
+        status.profile = ProfileStore.ensureSharedProfile(context).isFile()
         status.daemonRunning = VpnCore.running()
         status.mihomoRunning = status.daemonRunning && VpnCore.ready(context)
         status.vpnTun = VpnCore.tunActive(context)
@@ -195,8 +317,26 @@ internal object Deployer {
         if (!status.daemonRunning) status.vpnError = VpnCore.lastError(context)
         var version = bundledVersion
         if (version == null && status.kernelBundled) {
-            version = VpnCore.version(context)
-            if (!version.isEmpty()) bundledVersion = version
+            val kernelFile = VpnCore.kernel(context)
+            val stamp = "${kernelFile.lastModified()}:${kernelFile.length()}"
+            val prefs = Prefs.get(context)
+            if (prefs.getString("bundled_kernel_stamp", null) == stamp) {
+                val cached = prefs.getString("bundled_kernel_version", "") ?: ""
+                if (cached.isNotEmpty()) {
+                    version = cached
+                    bundledVersion = cached
+                }
+            }
+            if (version == null) {
+                version = VpnCore.version(context)
+                if (!version.isEmpty()) {
+                    bundledVersion = version
+                    prefs.edit()
+                        .putString("bundled_kernel_stamp", stamp)
+                        .putString("bundled_kernel_version", version)
+                        .apply()
+                }
+            }
         }
         status.kernelVersion = if (version == null) "" else version
         return status
@@ -217,32 +357,37 @@ internal object Deployer {
 
     fun status(context: Context): Status {
         val status = Status()
-        status.profile = VpnCore.profile(context).isFile()
+        status.profile = ProfileStore.ensureSharedProfile(context).isFile()
         status.root = Root.available()
         if (!status.root) return status
+        val prevChecks = StringBuilder()
+        for (i in PREVIOUS_APP_PROFILES.indices) {
+            val prev = PREVIOUS_APP_PROFILES[i]
+            prevChecks.append("f previousprofile_").append(i).append(' ').append(Root.quote(prev)).append('\n')
+        }
         val script = ("D=" + DIR + "\n"
+                + "OLD=" + LEGACY_DIR + "\n"
                 + "v() { printf '%s=%s\\n' \"$1\" \"$2\"; }\n"
                 + "f() { [ -e \"$2\" ] && v \"$1\" 1 || v \"$1\" 0; }\n"
-                + "f dir \$D\nf enabled \$D/.enabled\nf legacy " + LEGACY_PROFILE + "\n"
-                + "grep -qF '\"" + LEGACY_PROFILE + "\"' \$D/config.json 2>/dev/null"
-                + " && v legacycfg 1 || v legacycfg 0\n"
-                + "f previousprofile " + Root.quote(PREVIOUS_APP_PROFILE) + "\n"
-                + "grep -qF " + Root.quote("\"" + PREVIOUS_APP_PROFILE + "\"") + " \$D/config.json 2>/dev/null"
-                + " && v previouscfg 1 || v previouscfg 0\n"
+                + "f dir \$D\nf legacydir \$OLD\nf enabled \$D/.enabled\nf legacy " + LEGACY_PROFILE + "\n"
+                + prevChecks.toString()
                 + "f config \$D/config.json\nf boot " + BOOT_SCRIPT + "\n"
-                + "for n in mihomod profile-helper start.sh stop.sh work-dir/mihomo; do\n"
-                + "  if [ -f \"\$D/\$n\" ]; then v \"sha:\$n\" \"$(sha256sum \"\$D/\$n\" | cut -d' ' -f1)\";"
-                + " else v \"sha:\$n\" ''; fi\n"
+                + "if [ -f \$D/config.json ]; then v cfg_b64 \"$(base64 -w 0 \$D/config.json 2>/dev/null || base64 \$D/config.json 2>/dev/null | tr -d '\\r\\n')\"; fi\n"
+                + "for n in caliboxd profile-helper start.sh stop.sh work-dir/calibox-core; do\n"
+                + "  if [ -f \"\$D/\$n\" ]; then v \"stamp:\$n\" \"$(stat -c '%Y:%s' \"\$D/\$n\" 2>/dev/null || echo '')\";"
+                + " else v \"stamp:\$n\" ''; fi\n"
                 + "done\n"
                 + "for n in config.json work-dir/GeoIP.dat work-dir/GeoSite.dat; do\n"
                 + "  [ -e \"\$D/\$n\" ] && v \"sha:\$n\" present || v \"sha:\$n\" ''\n"
                 + "done\n"
-                + "[ -x \$D/work-dir/mihomo ] && v kernel \"$(\$D/work-dir/mihomo -v 2>/dev/null | head -n 1)\"\n"
-                + "DAEMON_JSON=\"\"; [ -x \$D/mihomod ] && DAEMON_JSON=\"$(\$D/mihomod --status 2>/dev/null | head -n 1)\"\n"
+                + "[ -x \$D/work-dir/calibox-core ] && v core_exec 1 || v core_exec 0\n"
+                + "DAEMON_JSON=\"\"; if [ -x \$D/caliboxd ]; then DAEMON_JSON=\"$(\$D/caliboxd --status 2>/dev/null | head -n 1)\"; elif [ -x \$D/mihomod ]; then DAEMON_JSON=\"$(\$D/mihomod --status 2>/dev/null | head -n 1)\"; fi\n"
                 + "v daemon \"\$DAEMON_JSON\"\n"
-                + "PID=\"$(printf '%s' \"\$DAEMON_JSON\" | sed -n 's/.*\"mihomo_pid\": *\\([0-9][0-9]*\\).*/\\1/p')\"\n"
-                + "if [ -n \"\$PID\" ] && [ -d \"/proc/\$PID\" ]; then v pid_mtime \"$(stat -c %Y \"/proc/\$PID\" 2>/dev/null || echo 0)\"; fi\n"
+                + "LEGACY_JSON=\"\"; [ -x \$OLD/mihomod ] && LEGACY_JSON=\"$(\$OLD/mihomod --status 2>/dev/null | head -n 1)\"\n"
+                + "v legacydaemon \"\$LEGACY_JSON\"\n"
                 + "exit 0\n")
+        val stamps = HashMap<String, String>()
+        var coreExecutable = false
         try {
             val result = Root.run(script, 30)
             for (line in result.output.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
@@ -252,21 +397,183 @@ internal object Deployer {
                 val value = line.substring(equals + 1).trim { it <= ' ' }
                 val flag = value == "1"
                 if (key.startsWith("sha:")) status.installed.put(key.substring(4), value)
+                else if (key.startsWith("stamp:")) stamps[key.substring(6)] = value
+                else if (key == "core_exec") coreExecutable = flag
+                else if (key == "cfg_b64" && value.isNotEmpty()) {
+                    try {
+                        val decoded = String(Base64.decode(value, Base64.DEFAULT), StandardCharsets.UTF_8)
+                        val cfgObj = JSONObject(decoded)
+                        val cfgProfile = cfgObj.optString("profile", "")
+                        if (cfgProfile == LEGACY_PROFILE) {
+                            status.legacyConfig = true
+                        }
+                        for (prev in PREVIOUS_APP_PROFILES) {
+                            if (cfgProfile == prev) {
+                                status.previousAppConfig = true
+                                status.previousAppConfigPaths.add(prev)
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
                 else if (key == "dir") status.directory = flag
+                else if (key == "legacydir") status.legacyDir = flag
                 else if (key == "enabled") status.enabled = flag
                 else if (key == "legacy") status.legacyProfile = flag
-                else if (key == "legacycfg") status.legacyConfig = flag
-                else if (key == "previousprofile") status.previousAppProfile = flag
-                else if (key == "previouscfg") status.previousAppConfig = flag
+                else if (key.startsWith("previousprofile_")) {
+                    val idx = key.removePrefix("previousprofile_").toIntOrNull()
+                    if (flag && idx != null && idx in PREVIOUS_APP_PROFILES.indices) {
+                        status.previousAppProfile = true
+                        if (status.previousAppProfilePath.isEmpty()) status.previousAppProfilePath = PREVIOUS_APP_PROFILES[idx]
+                    }
+                }
                 else if (key == "config") status.config = flag
                 else if (key == "boot") status.bootScript = flag
-                else if (key == "kernel") status.kernelVersion = value
                 else if (key == "daemon") readDaemonStatus(status, value)
-                else if (key == "pid_mtime") value.toLongOrNull()?.takeIf { it > 0L }?.let { status.startedAtMillis = it * 1000L }
+                else if (key == "legacydaemon") {
+                    try {
+                        status.legacyDaemonRunning = JSONObject(value).optBoolean("running")
+                    } catch (ignored: JSONException) {
+                    }
+                }
+            }
+
+            // Resolve PID start mtime and any cache-missed sha256 / kernel version in one lightweight follow-up only when needed.
+            val prefs = Prefs.get(context)
+            val missingHashes = ArrayList<String>()
+            for (target in HASHED_TARGETS) {
+                val stamp = stamps[target] ?: ""
+                if (stamp.isEmpty()) {
+                    status.installed[target] = ""
+                    continue
+                }
+                val cachedSha = lookupCachedSha(prefs, target, stamp)
+                if (cachedSha != null) {
+                    status.installed[target] = cachedSha
+                } else {
+                    missingHashes.add(target)
+                }
+            }
+            val coreStamp = stamps["work-dir/calibox-core"] ?: ""
+            var needCoreVersion = false
+            if (coreExecutable && coreStamp.isNotEmpty()) {
+                val cachedVer = lookupCachedCoreVersion(prefs, coreStamp)
+                if (cachedVer != null) {
+                    status.kernelVersion = cachedVer
+                } else {
+                    needCoreVersion = true
+                }
+            }
+            val needPidMtime = status.mihomoPid > 0
+            if (missingHashes.isNotEmpty() || needCoreVersion || needPidMtime) {
+                val followUp = StringBuilder("D=").append(DIR).append("\nv() { printf '%s=%s\\n' \"$1\" \"$2\"; }\n")
+                for (target in missingHashes) {
+                    followUp.append("if [ -f \"\$D/").append(target).append("\" ]; then v ")
+                        .append(Root.quote("sha:$target"))
+                        .append(" \"$(sha256sum \"\$D/").append(target).append("\" | cut -d' ' -f1)\"; fi\n")
+                }
+                if (needCoreVersion) {
+                    followUp.append("[ -x \$D/work-dir/calibox-core ] && v kernel \"$(\$D/work-dir/calibox-core -V 2>/dev/null | head -n 1)\"\n")
+                }
+                if (needPidMtime) {
+                    followUp.append("if [ -d \"/proc/").append(status.mihomoPid)
+                        .append("\" ]; then v pid_mtime \"$(stat -c %Y \"/proc/").append(status.mihomoPid)
+                        .append("\" 2>/dev/null || echo 0)\"; fi\n")
+                }
+                followUp.append("exit 0\n")
+                val extra = Root.run(followUp.toString(), 30)
+                val editor = prefs.edit()
+                var prefsDirty = false
+                for (line in extra.output.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
+                    val eq = line.indexOf('=')
+                    if (eq < 0) continue
+                    val k = line.substring(0, eq)
+                    val v = line.substring(eq + 1).trim { it <= ' ' }
+                    if (k.startsWith("sha:")) {
+                        val target = k.substring(4)
+                        status.installed[target] = v
+                        val st = stamps[target] ?: ""
+                        if (st.isNotEmpty() && v.isNotEmpty()) {
+                            storeCachedSha(editor, target, st, v)
+                            prefsDirty = true
+                        }
+                    } else if (k == "kernel") {
+                        status.kernelVersion = v
+                        if (coreStamp.isNotEmpty() && v.isNotEmpty()) {
+                            storeCachedCoreVersion(editor, coreStamp, v)
+                            prefsDirty = true
+                        }
+                    } else if (k == "pid_mtime") {
+                        v.toLongOrNull()?.takeIf { it > 0L }?.let { status.startedAtMillis = it * 1000L }
+                    }
+                }
+                if (prefsDirty) editor.apply()
             }
         } catch (ignored: IOException) {
         }
         return status
+    }
+
+    private fun lookupCachedSha(
+        prefs: android.content.SharedPreferences,
+        target: String,
+        stamp: String
+    ): String? {
+        synchronized(stampCacheLock) {
+            memShaByTarget[target]?.let { (st, sha) ->
+                if (st == stamp && sha.isNotEmpty()) return sha
+            }
+            val savedStamp = prefs.getString("root_stamp:$target", null)
+            val savedSha = prefs.getString("root_sha:$target", null)
+            if (savedStamp == stamp && !savedSha.isNullOrEmpty()) {
+                memShaByTarget[target] = stamp to savedSha
+                return savedSha
+            }
+            return null
+        }
+    }
+
+    private fun storeCachedSha(
+        editor: android.content.SharedPreferences.Editor,
+        target: String,
+        stamp: String,
+        sha: String
+    ) {
+        synchronized(stampCacheLock) {
+            memShaByTarget[target] = stamp to sha
+        }
+        editor.putString("root_stamp:$target", stamp)
+        editor.putString("root_sha:$target", sha)
+    }
+
+    private fun lookupCachedCoreVersion(
+        prefs: android.content.SharedPreferences,
+        stamp: String
+    ): String? {
+        synchronized(stampCacheLock) {
+            memRootCoreVersion?.let { (st, ver) ->
+                if (st == stamp && ver.isNotEmpty()) return ver
+            }
+            val savedStamp = prefs.getString("root_core_ver_stamp", null)
+            val savedVer = prefs.getString("root_core_ver", null)
+            if (savedStamp == stamp && !savedVer.isNullOrEmpty()) {
+                memRootCoreVersion = stamp to savedVer
+                return savedVer
+            }
+            return null
+        }
+    }
+
+    private fun storeCachedCoreVersion(
+        editor: android.content.SharedPreferences.Editor,
+        stamp: String,
+        version: String
+    ) {
+        synchronized(stampCacheLock) {
+            memRootCoreVersion = stamp to version
+        }
+        editor.putString("root_core_ver_stamp", stamp)
+        editor.putString("root_core_ver", version)
     }
 
     private fun readDaemonStatus(status: Status, value: String) {
@@ -284,8 +591,8 @@ internal object Deployer {
         try {
             val result = Root.run(
                 ("D=" + DIR + "\n"
-                        + "[ \"$(id -u)\" = 0 ] && [ -x \"\$D/mihomod\" ] || exit 1\n"
-                        + "\"\$D/mihomod\" --status 2>/dev/null || :\n"
+                        + "[ \"$(id -u)\" = 0 ] && [ -x \"\$D/caliboxd\" ] || exit 1\n"
+                        + "\"\$D/caliboxd\" --status 2>/dev/null || :\n"
                         + "if [ -x \"\$D/start.sh\" ] && [ -x \"\$D/stop.sh\" ]; then echo installed; fi"), 3
             )
             if (result.ok()) {
@@ -296,7 +603,7 @@ internal object Deployer {
                     else if (line == "installed") installed = true
                 }
                 if (status.daemonRunning) return if (status.mihomoRunning) ServiceWidget.State.ON else ServiceWidget.State.STARTING
-                if (installed && VpnCore.profile(context).isFile()) return ServiceWidget.State.OFF
+                if (installed && ProfileStore.ensureSharedProfile(context).isFile()) return ServiceWidget.State.OFF
             }
         } catch (ignored: IOException) {
         }
@@ -316,9 +623,13 @@ internal object Deployer {
     fun install(context: Context, before: Status, log: Log) {
         val files = payload(context)
         if (files.isEmpty()) throw IOException(context.getString(R.string.err_no_payload))
-        if (before.previousAppProfile && !VpnCore.profile(context).isFile()) copyRootProfile(
+        ProfileStore.ensureSharedProfile(context)
+        if (before.previousAppProfilePath.isNotEmpty() && !VpnCore.profile(context).isFile()) copyRootProfile(
             context,
-            PREVIOUS_APP_PROFILE
+            before.previousAppProfilePath
+        ) else if (before.legacyProfile && !VpnCore.profile(context).isFile()) copyRootProfile(
+            context,
+            LEGACY_PROFILE
         )
         val stage = File(context.getCacheDir(), PAYLOAD)
         deleteTree(stage)
@@ -326,11 +637,31 @@ internal object Deployer {
         try {
             val assets = context.getAssets()
             val script = StringBuilder()
-                .append("set -e\nD=").append(DIR).append("\nS=")
+                .append("set -e\nD=").append(DIR).append("\nOLD=").append(LEGACY_DIR).append("\nS=")
                 .append(Root.quote(stage.getAbsolutePath())).append('\n')
                 .append("WROTE=").append(Root.quote(context.getString(R.string.install_wrote)))
                 .append("\nKEPT=").append(Root.quote(context.getString(R.string.install_kept)))
-                .append("\nmkdir -p \$D/work-dir\n")
+                .append("\nif [ ! -d \"\$D\" ] && [ -d \"\$OLD\" ]; then\n")
+                .append("  mkdir -p \"\$D/work-dir\"\n")
+                .append("  for f in .enabled work-dir/GeoIP.dat work-dir/GeoSite.dat work-dir/geoip.dat work-dir/geosite.dat work-dir/country.mmdb work-dir/cache.db work-dir/select.db; do\n")
+                .append("    if [ -f \"\$OLD/\$f\" ] && [ ! -e \"\$D/\$f\" ]; then cp -p \"\$OLD/\$f\" \"\$D/\$f\"; fi\n")
+                .append("  done\n")
+                .append("fi\n")
+                .append("mkdir -p \$D/work-dir\n")
+                .append("if [ -f \"\$D/mihomo.log\" ] && [ ! -e \"\$D/calibox.log\" ]; then mv -f \"\$D/mihomo.log\" \"\$D/calibox.log\" 2>/dev/null || :; fi\n")
+                .append("if [ -f \"\$D/select.db\" ] && [ ! -e \"\$D/work-dir/select.db\" ]; then mv -f \"\$D/select.db\" \"\$D/work-dir/select.db\" 2>/dev/null || :; rm -f \"\$D/select.db-wal\" \"\$D/select.db-shm\"; fi\n")
+                .append("if [ -f ").append(LEGACY_BOOT_SCRIPT).append(" ]; then\n")
+                .append("  if [ ! -e ").append(BOOT_SCRIPT).append(" ]; then\n")
+                .append("    cat > ").append(BOOT_SCRIPT).append(".new <<'EOF'\n")
+                .append("#!/system/bin/sh\n")
+                .append("# Installed by Calibox: start caliboxd after boot if it was left enabled.\n")
+                .append("until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n")
+                .append("[ -f ").append(DIR).append("/.enabled ] && sh ").append(DIR).append("/start.sh\n")
+                .append("EOF\n")
+                .append("    chmod 755 ").append(BOOT_SCRIPT).append(".new; mv -f ").append(BOOT_SCRIPT).append(".new ").append(BOOT_SCRIPT).append('\n')
+                .append("  fi\n")
+                .append("  rm -f ").append(LEGACY_BOOT_SCRIPT).append('\n')
+                .append("fi\n")
                 .append(
                     "put() { cp -f \"\$S/$1\" \"\$D/$2.new\"; chmod \"$3\" \"\$D/$2.new\";"
                             + " mv -f \"\$D/$2.new\" \"\$D/$2\"; echo \"\$WROTE $2\"; }\n"
@@ -371,18 +702,41 @@ internal object Deployer {
                     .append(Root.quote(file.name)).append(' ')
                     .append(Root.quote(file.target)).append(' ')
                     .append(Root.quote(file.mode)).append('\n')
-                if (file.target == "mihomod" || file.target == "work-dir/mihomo") changesRunning = true
+                if (file.target == "caliboxd" || file.target == "work-dir/calibox-core") changesRunning = true
             }
-            if (before.previousAppConfig) script.append(replaceProfilePath(PREVIOUS_APP_PROFILE))
+            script.append("rm -f \"\$D/mihomod\"\n")
             script.append("exit 0\n")
+            if (!before.directory && before.legacyDir) {
+                Root.run("mkdir -p " + Root.quote("$DIR/work-dir"), 10)
+                rewriteDaemonConfigJson("$LEGACY_DIR/config.json", CONFIG_FILE) { cfg ->
+                    migrateLegacyDaemonConfigFields(cfg)
+                    if (cfg.optString("profile", "") == LEGACY_PROFILE) {
+                        cfg.put("profile", VpnCore.PROFILE_PATH)
+                    }
+                    true
+                }
+            }
             log.line(context.getString(R.string.install_writing, DIR))
             val result = Root.run(script.toString(), 120)
             for (line in result.output.split("\n".toRegex()).dropLastWhile { it.isEmpty() }
                 .toTypedArray()) if (!line.trim { it <= ' ' }.isEmpty()) log.line(line.trim { it <= ' ' })
             if (!result.ok()) throw IOException(context.getString(R.string.err_write, result.code))
-            if ((changesRunning || before.previousAppConfig) && before.daemonRunning) {
+            rewriteDaemonConfigJson(CONFIG_FILE) { cfg ->
+                var mutated = migrateLegacyDaemonConfigFields(cfg)
+                val curProfile = cfg.optString("profile", "")
+                if (curProfile == LEGACY_PROFILE || before.previousAppConfigPaths.contains(curProfile)) {
+                    cfg.put("profile", VpnCore.PROFILE_PATH)
+                    mutated = true
+                }
+                mutated
+            }
+            if ((changesRunning || before.previousAppConfig) && (before.daemonRunning || before.legacyDaemonRunning)) {
                 log.line(context.getString(R.string.install_restarting))
-                restart()
+                if (before.legacyDaemonRunning) {
+                    detached("sh " + LEGACY_DIR + "/stop.sh; sh " + DIR + "/start.sh")
+                } else {
+                    restart()
+                }
             }
             log.line(context.getString(R.string.install_done))
             ServiceWidget.refresh(context)
@@ -415,6 +769,47 @@ internal object Deployer {
         detached("sh " + DIR + "/stop.sh; sh " + DIR + "/start.sh")
     }
 
+    /**
+     * Reloads the running root core via `PUT /configs?force=true`. If the core rejects the live
+     * reload (e.g. HTTP 400 when `api`, `updates`, or `routing-mark` changed), automatically falls
+     * back to restarting the root daemon. Refreshes `panel.json` so any updated controller port or
+     * secret takes effect. Returns `true` on live reload, `false` when a fallback restart was used.
+     */
+    @Throws(IOException::class)
+    fun reloadRoot(context: Context, api: Controller): Boolean {
+        val runtime = VpnCore.rootRuntimeContents(context)
+        val controller = VpnCore.controller(runtime)
+        return try {
+            api.send(
+                "PUT", "/configs?force=true",
+                JSONObject().put("payload", runtime).toString()
+            )
+            refreshRootPanel(context, controller)
+            true
+        } catch (reloadError: Exception) {
+            try {
+                restart()
+                refreshRootPanel(context, controller)
+                false
+            } catch (restartError: Exception) {
+                restartError.addSuppressed(reloadError)
+                if (restartError is IOException) throw restartError
+                throw IOException(restartError)
+            }
+        }
+    }
+
+    /** Refreshes `panel.json` from the prepared root runtime config when a controller is enabled. */
+    fun refreshRootPanel(context: Context, parsed: VpnCore.ControllerInfo? = null) {
+        try {
+            val controller = parsed ?: VpnCore.controller(VpnCore.rootRuntimeContents(context))
+            if (controller.address != null && controller.port in 1..65535) {
+                VpnCore.writePanel(context, controller)
+            }
+        } catch (ignored: IOException) {
+        }
+    }
+
     @Throws(IOException::class)
     private fun detached(command: String) {
         val result = Root.run(
@@ -427,15 +822,15 @@ internal object Deployer {
     @Throws(IOException::class)
     fun setBootScript(enabled: Boolean) {
         val script = if (enabled)
-            ("mkdir -p /data/adb/service.d\ncat > " + BOOT_SCRIPT + ".new <<'EOF'\n"
+            ("mkdir -p /data/adb/service.d\nrm -f " + LEGACY_BOOT_SCRIPT + "\ncat > " + BOOT_SCRIPT + ".new <<'EOF'\n"
                     + "#!/system/bin/sh\n"
-                    + "# Installed by the Mihomo app: start mihomod after boot if it was left enabled.\n"
+                    + "# Installed by Calibox: start caliboxd after boot if it was left enabled.\n"
                     + "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 2; done\n"
                     + "[ -f " + DIR + "/.enabled ] && sh " + DIR + "/start.sh\n"
                     + "EOF\nchmod 755 " + BOOT_SCRIPT + ".new\nmv -f " + BOOT_SCRIPT + ".new "
                     + BOOT_SCRIPT + "\n")
         else
-            "rm -f " + BOOT_SCRIPT + "\n"
+            "rm -f " + BOOT_SCRIPT + " " + LEGACY_BOOT_SCRIPT + "\n"
         val result = Root.run(script, 15)
         if (!result.ok()) throw IOException(result.output.trim { it <= ' ' })
     }
@@ -443,7 +838,7 @@ internal object Deployer {
     /** The URL an existing update.sh downloads with curl, or "" when there is none.  */
     fun legacySubscription(): String? {
         try {
-            val result = Root.run("cat " + DIR + "/update.sh 2>/dev/null; exit 0", 10)
+            val result = Root.run("cat " + DIR + "/update.sh " + LEGACY_DIR + "/update.sh 2>/dev/null; exit 0", 10)
             val matcher = Pattern
                 .compile("https?://[^\\s'\"]+").matcher(result.output)
             return if (matcher.find()) matcher.group() else ""
@@ -535,11 +930,15 @@ internal object Deployer {
         var profile: Boolean = false
         var config: Boolean = false
 
-        /** The old /data/adb profile is there, or config.json still points mihomod at it.  */
+        /** The old /data/adb/mihomo directory or profile is there, or config.json still points mihomod at it.  */
+        var legacyDir: Boolean = false
+        var legacyDaemonRunning: Boolean = false
         var legacyProfile: Boolean = false
         var legacyConfig: Boolean = false
         var previousAppProfile: Boolean = false
         var previousAppConfig: Boolean = false
+        var previousAppProfilePath: String = ""
+        val previousAppConfigPaths: MutableList<String> = ArrayList<String>()
         var bootScript: Boolean = false
         var daemonRunning: Boolean = false
         var mihomoRunning: Boolean = false
@@ -554,11 +953,11 @@ internal object Deployer {
         val installed: MutableMap<String?, String?> = HashMap<String?, String?>()
 
         fun daemonInstalled(): Boolean {
-            return !installed.getOrDefault("mihomod", "")!!.isEmpty()
+            return !installed.getOrDefault("caliboxd", "")!!.isEmpty()
         }
 
         fun kernelInstalled(): Boolean {
-            return !installed.getOrDefault("work-dir/mihomo", "")!!.isEmpty()
+            return !installed.getOrDefault("work-dir/calibox-core", "")!!.isEmpty()
         }
     }
 }

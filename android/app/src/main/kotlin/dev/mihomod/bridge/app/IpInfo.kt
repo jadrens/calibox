@@ -9,10 +9,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
-/** Exit IP probe: STUN for UDP exit IP + ip-api.com (blog fields=66846719) for org/type/quality. */
+/** Exit IP probe: STUN for UDP exit IP + ipwho.is over HTTPS for country/org metadata. */
 internal object IpInfo {
-    private const val IP_API_FIELDS = "66846719"
-
     enum class Type { RESIDENTIAL, BUSINESS, MOBILE, UNKNOWN }
     enum class Quality { GOOD, FAIR, RISK, UNKNOWN }
 
@@ -30,31 +28,37 @@ internal object IpInfo {
         val stun = try { Stun.probe(server) } catch (_: RuntimeException) { null }
         val mapped = stun?.mapped
         val stunIp = mapped?.address?.hostAddress
-        val geo = try { queryIpApi(stunIp) } catch (_: IOException) { null } catch (_: RuntimeException) { null }
+        val geo = try { queryGeoIp(stunIp) } catch (_: IOException) { null } catch (_: RuntimeException) { null }
 
         if (geo != null) {
-            val ip = stunIp ?: geo.optString("query").trim()
+            val ip = stunIp ?: geo.optString("ip").trim()
             if (ip.isEmpty()) return null
-            val country = geo.optString("countryCode").trim().takeIf { it.length == 2 }?.uppercase()
+            val country = geo.optString("country_code").trim().takeIf { it.length == 2 }?.uppercase()
                 ?: offlineCountry(context, mapped?.address)
-            val org = geo.optString("org").trim()
-                .ifEmpty { geo.optString("asname").trim() }
-                .ifEmpty { geo.optString("isp").trim() }
+            val connection = geo.optJSONObject("connection")
+            val org = connection?.optString("org")?.trim().orEmpty()
+                .ifEmpty { connection?.optString("isp")?.trim().orEmpty() }
+                .ifEmpty { connection?.optString("domain")?.trim().orEmpty() }
                 .takeIf { it.isNotEmpty() }
-            val mobile = geo.optBoolean("mobile", false)
-            val proxy = geo.optBoolean("proxy", false)
-            val hosting = geo.optBoolean("hosting", false)
+            val security = geo.optJSONObject("security")
+            val proxy = security != null && (
+                security.optBoolean("proxy", false)
+                    || security.optBoolean("vpn", false)
+                    || security.optBoolean("tor", false)
+            )
+            val hosting = security?.optBoolean("hosting", false) ?: false
             val type = when {
-                mobile -> Type.MOBILE
                 hosting -> Type.BUSINESS
-                else -> Type.RESIDENTIAL
+                security != null -> Type.RESIDENTIAL
+                else -> Type.UNKNOWN
             }
             val quality = when {
                 proxy -> Quality.RISK
                 hosting -> Quality.FAIR
-                else -> Quality.GOOD
+                security != null -> Quality.GOOD
+                else -> Quality.UNKNOWN
             }
-            return Result(ip, country, org, type, quality, if (stunIp != null) server.name else "HTTP", if (stunIp != null) stun.millis else null)
+            return Result(ip, country, org, type, quality, if (stunIp != null) server.name else "HTTPS", if (stunIp != null) stun.millis else null)
         }
         if (stunIp != null) {
             return Result(stunIp, offlineCountry(context, mapped.address), null, Type.UNKNOWN, Quality.UNKNOWN, server.name, stun.millis)
@@ -62,11 +66,11 @@ internal object IpInfo {
         return null
     }
 
-    private fun queryIpApi(ip: String?): JSONObject? {
+    private fun queryGeoIp(ip: String?): JSONObject? {
         val path = if (ip.isNullOrBlank()) {
-            "http://ip-api.com/json/?fields=$IP_API_FIELDS"
+            "https://ipwho.is/"
         } else {
-            "http://ip-api.com/json/${URLEncoder.encode(ip, "UTF-8")}?fields=$IP_API_FIELDS"
+            "https://ipwho.is/${URLEncoder.encode(ip, "UTF-8")}"
         }
         val conn = (URL(path).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -79,7 +83,7 @@ internal object IpInfo {
             if (conn.responseCode !in 200..299) return null
             val body = conn.inputStream.use { it.readBytes().toString(StandardCharsets.UTF_8) }
             val json = JSONObject(body)
-            return if (json.optString("status") == "fail") null else json
+            return if (json.optBoolean("success", true)) json else null
         } finally {
             conn.disconnect()
         }

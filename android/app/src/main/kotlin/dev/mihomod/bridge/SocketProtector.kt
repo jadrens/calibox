@@ -13,9 +13,16 @@ import java.io.IOException
 import java.util.*
 import kotlin.concurrent.Volatile
 
-/** Protects only outbound core sockets; same-UID SCM_RIGHTS peers, one acknowledged FD per call.  */
-internal class SocketProtector(private val service: VpnService, private val vpnUp: () -> Boolean) : Closeable {
-    val name: String = "com.calimoe.calibox.protect." + UUID.randomUUID()
+/**
+ * Protects outbound core sockets (op 1 + SCM_RIGHTS) and handles host VPN TUN control
+ * requests from calibox-core (op 2 = disable VPN, op 3 = enable VPN). Same-UID peers only.
+ */
+internal class SocketProtector(
+    private val service: VpnService,
+    private val vpnUp: () -> Boolean,
+    private val onTunControl: (Boolean) -> Int = { 0 }
+) : Closeable {
+    val name: String = "dev.calibox.tsu.protect." + UUID.randomUUID()
     private val server: LocalServerSocket
 
     @Volatile
@@ -41,16 +48,26 @@ internal class SocketProtector(private val service: VpnService, private val vpnU
                     if (client.getPeerCredentials().getUid() != Process.myUid()) continue
                     val request = client.getInputStream().read()
                     val descriptors = client.getAncillaryFileDescriptors()
-                    var protectedSocket = false
-                    if (descriptors != null) {
-                        try {
-                            if (request == 1 && descriptors.size == 1) {
-                                // Without the VPN there is nothing to bypass, and protecting fails the socket.
-                                protectedSocket = !vpnUp() || ParcelFileDescriptor.dup(descriptors[0]).use { duplicate ->
-                                    service.protect(duplicate.getFd())
+                    val reply: Int
+                    try {
+                        reply = when (request) {
+                            1 -> {
+                                if (descriptors != null && descriptors.size == 1) {
+                                    // Without the VPN there is nothing to bypass, and protecting fails the socket.
+                                    val ok = !vpnUp() || ParcelFileDescriptor.dup(descriptors[0]).use { duplicate ->
+                                        service.protect(duplicate.getFd())
+                                    }
+                                    if (ok) 1 else 0
+                                } else {
+                                    0
                                 }
                             }
-                        } finally {
+                            2 -> onTunControl(false)
+                            3 -> onTunControl(true)
+                            else -> 0
+                        }
+                    } finally {
+                        if (descriptors != null) {
                             for (descriptor in descriptors) {
                                 try {
                                     Os.close(descriptor)
@@ -59,7 +76,9 @@ internal class SocketProtector(private val service: VpnService, private val vpnU
                             }
                         }
                     }
-                    client.getOutputStream().write(if (protectedSocket) 1 else 0)
+                    if (request >= 0) {
+                        client.getOutputStream().write(reply)
+                    }
                 }
             } catch (e: IOException) {
                 if (!closed) Log.w("MihomoVpn", "Socket protection request failed", e)

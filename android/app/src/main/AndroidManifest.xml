@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <permission
+        android:name="${applicationId}.permission.CONTROL_BRIDGE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.CONTROL_BRIDGE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -7,6 +11,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:ignore="BatteryLife" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The per-app VPN picker lists every installed app; sideloaded, not on Play. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
@@ -16,6 +21,7 @@
         <!-- The bridge runs in its own process: mihomod stops it by killing that process,
              which must not take the app UI down with it. -->
         <service android:name=".BridgeService" android:exported="true"
+            android:permission="${applicationId}.permission.CONTROL_BRIDGE"
             android:process=":bridge"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -50,6 +56,10 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Mihomo proxy core running as a VPN without root" />
         </service>
+        <service
+            android:name=".app.ProfileAutoUpdateService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".TunReceiver" android:exported="false"
             android:process=":bridge" />
         <receiver android:name=".app.ServiceWidget" android:exported="false"

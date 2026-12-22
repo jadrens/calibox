@@ -1,6 +1,7 @@
 package dev.mihomod.bridge.app
 
 import dev.mihomod.bridge.AtomicFiles
+import dev.mihomod.bridge.ControllerParser
 import dev.mihomod.bridge.CoreReadiness
 import dev.mihomod.bridge.app.ProfileDownload.Counting
 import dev.mihomod.bridge.app.ProfileDownload.Progress
@@ -37,6 +38,7 @@ object RegressionTests {
         profileList()
         queryFilter()
         paging()
+        controllerParsing()
         println("Regression tests passed")
     }
 
@@ -418,5 +420,93 @@ object RegressionTests {
         }
         check(last[0] == body.size.toLong() && last[1] == body.size.toLong(), "final progress reported")
         check(finished[0] == body.size.toLong(), "finish reported once with the full size")
+    }
+
+    private fun controllerParsing() {
+        val calibox = ControllerParser.parse(
+            """
+            config:
+              mode: rule
+            api: # web controller
+              enable: true
+              listen: 127.0.0.1:19090 # local
+              secret: "s3cr#t"
+            inbounds: []
+            """.trimIndent()
+        )
+        check(calibox.address == "127.0.0.1:19090", "calibox api.listen address")
+        check(calibox.port == 19090, "calibox api.listen port")
+        check(calibox.secret == "s3cr#t", "calibox api.secret")
+
+        val legacy = ControllerParser.parse(
+            """
+            external-controller: 0.0.0.0:9095
+            secret: 'my''key'
+            """.trimIndent()
+        )
+        check(legacy.address == "0.0.0.0:9095", "legacy external-controller")
+        check(legacy.port == 9095, "legacy port")
+        check(legacy.secret == "my'key", "legacy secret")
+
+        val mixed = ControllerParser.parse(
+            """
+            external-controller: 127.0.0.1:9090
+            secret: old
+            api:
+              listen: '[::1]:19091'
+              secret: new
+            """.trimIndent()
+        )
+        check(mixed.address == "[::1]:19091" && mixed.port == 19091 && mixed.secret == "new", "api block wins")
+
+        val empty = ControllerParser.parse("mode: rule\n")
+        check(empty.address == null && empty.port == 9090 && empty.secret == "", "defaults when absent")
+
+        val disabled = ControllerParser.parse(
+            """
+            external-controller: 127.0.0.1:9090
+            api:
+              enable: false
+              listen: 127.0.0.1:19090
+            """.trimIndent()
+        )
+        check(disabled.address == null, "api.enable=false disables controller")
+
+        val flow = ControllerParser.parse(
+            """
+            config:
+              mode: rule
+            api: { enable: true, listen: '127.0.0.1:19092', secret: "a,b:c}d" } # inline
+            """.trimIndent()
+        )
+        check(flow.address == "127.0.0.1:19092", "flow mapping listen address")
+        check(flow.port == 19092, "flow mapping listen port")
+        check(flow.secret == "a,b:c}d", "flow mapping quoted secret")
+
+        val flowDefaultPort = ControllerParser.parse("api: { enable: true, secret: 'k' }\n")
+        check(
+            flowDefaultPort.address == "127.0.0.1:19090" && flowDefaultPort.port == 19090 && flowDefaultPort.secret == "k",
+            "api.enable=true without listen defaults to 19090"
+        )
+
+        val blockDefaultPort = ControllerParser.parse(
+            """
+            api:
+              enable: true
+            """.trimIndent()
+        )
+        check(
+            blockDefaultPort.address == "127.0.0.1:19090" && blockDefaultPort.port == 19090,
+            "block api.enable=true without listen defaults to 19090"
+        )
+
+        val flowDisabled = ControllerParser.parse(
+            """
+            external-controller: 127.0.0.1:9090
+            api: { enable: false, listen: '127.0.0.1:19090', secret: 'x' }
+            """.trimIndent()
+        )
+        check(flowDisabled.address == null && flowDisabled.secret == "", "flow api.enable=false disables controller")
+        println("  controller parsing: calibox api block, flow mapping, and legacy top-level fallback")
     }
 }

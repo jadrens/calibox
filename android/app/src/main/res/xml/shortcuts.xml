@@ -8,7 +8,7 @@
         android:shortcutShortLabel="@string/web_panel">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.calimoe.calibox"
+            android:targetPackage="dev.calibox.tsu"
             android:targetClass="dev.mihomod.bridge.PanelActivity" />
     </shortcut>
 </shortcuts>

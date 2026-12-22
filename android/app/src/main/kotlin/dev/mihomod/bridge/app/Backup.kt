@@ -108,42 +108,80 @@ internal object Backup {
         val parent = dir.getParentFile()!!
         val staged = File(parent, "profiles.restore")
         val old = File(parent, "profiles.old")
+        val options = File(VpnCore.storage(context), OPTIONS)
+        val previousOptions = if (options.isFile()) options.readBytes() else null
+        var optionsSwapped = false
+        var dirSwapped = false
+
         staged.deleteRecursively()
         old.deleteRecursively()
-        if (!staged.mkdirs()) throw IOException("cannot create $staged")
-        for ((name, data) in contents.files) {
-            if (!name.startsWith("profiles/")) continue
-            File(staged, name.removePrefix("profiles/")).writeBytes(data)
-        }
-        val profiles = JSONObject(String(contents.files.getValue("profiles/profiles.json")))
-        val active = profiles.optString("active", "")
-        val store = File(staged, "$active.yaml")
-        if (active.isNotEmpty() && store.isFile()) {
-            val override = File(staged, "$active.override.yaml")
-            VpnCore.testProfile(context, store, if (override.isFile()) override else null, vpn)
-        }
-        if (dir.exists() && !dir.renameTo(old)) throw IOException("cannot move $dir")
-        if (!staged.renameTo(dir)) {
-            old.renameTo(dir)
-            throw IOException("cannot move $staged")
-        }
-        old.deleteRecursively()
-        val options = File(VpnCore.storage(context), OPTIONS)
-        val data = contents.files[OPTIONS]
-        if (data == null) options.delete() else {
-            val next = AtomicFiles.stage(options)
-            try {
-                next.writeBytes(data)
-                AtomicFiles.replace(next, options)
-            } finally {
-                next.delete()
+        try {
+            if (!staged.mkdirs()) throw IOException("cannot create $staged")
+            for ((name, data) in contents.files) {
+                if (!name.startsWith("profiles/")) continue
+                File(staged, name.removePrefix("profiles/")).writeBytes(data)
             }
+            val profiles = JSONObject(String(contents.files.getValue("profiles/profiles.json")))
+            val active = profiles.optString("active", "")
+            val store = File(staged, "$active.yaml")
+
+            // Stage the backup's profile-options.json before validating so VpnCore.testProfile
+            // tests against the backup's own options rather than the previous device options.
+            writeOptionsFile(options, contents.files[OPTIONS])
+            optionsSwapped = true
+
+            if (active.isNotEmpty() && store.isFile()) {
+                val override = File(staged, "$active.override.yaml")
+                VpnCore.testProfile(context, store, if (override.isFile()) override else null, vpn)
+            }
+
+            if (dir.exists() && !dir.renameTo(old)) throw IOException("cannot move $dir")
+            if (!staged.renameTo(dir)) {
+                if (old.exists()) old.renameTo(dir)
+                throw IOException("cannot move $staged")
+            }
+            dirSwapped = true
+
+            contents.files[PREFS]?.let { restorePrefs(context, JSONObject(String(it))) }
+            if (active.isNotEmpty() && ProfileStore.file(context, active).isFile()) {
+                VpnCore.useStoredProfile(
+                    context, ProfileStore.file(context, active), ProfileStore.overrideFile(context, active), vpn
+                )
+            }
+
+            // Only remove the rollback backup once every step has succeeded.
+            old.deleteRecursively()
+            ProfileAutoUpdateService.sync(context)
+        } catch (e: Exception) {
+            if (dirSwapped) {
+                dir.deleteRecursively()
+                if (old.exists()) old.renameTo(dir)
+            }
+            if (optionsSwapped) {
+                try {
+                    writeOptionsFile(options, previousOptions)
+                } catch (rollbackError: Exception) {
+                    e.addSuppressed(rollbackError)
+                }
+            }
+            throw e
+        } finally {
+            staged.deleteRecursively()
         }
-        contents.files[PREFS]?.let { restorePrefs(context, JSONObject(String(it))) }
-        if (active.isNotEmpty() && ProfileStore.file(context, active).isFile()) {
-            VpnCore.useStoredProfile(
-                context, ProfileStore.file(context, active), ProfileStore.overrideFile(context, active), vpn
-            )
+    }
+
+    @Throws(IOException::class)
+    private fun writeOptionsFile(options: File, data: ByteArray?) {
+        if (data == null) {
+            options.delete()
+            return
+        }
+        val next = AtomicFiles.stage(options)
+        try {
+            next.writeBytes(data)
+            AtomicFiles.replace(next, options)
+        } finally {
+            next.delete()
         }
     }
 

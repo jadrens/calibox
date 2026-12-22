@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(mihomod LANGUAGES CXX)
+project(caliboxd LANGUAGES CXX)
 
 find_package(yaml-cpp 0.8 QUIET)
 if(NOT yaml-cpp_FOUND)
@@ -16,14 +16,14 @@ if(NOT yaml-cpp_FOUND)
   FetchContent_MakeAvailable(yaml-cpp)
 endif()
 
-add_executable(mihomod src/main.cpp)
-target_include_directories(mihomod PRIVATE third_party/nlohmann-json/include)
-target_link_libraries(mihomod PRIVATE yaml-cpp::yaml-cpp)
-target_compile_features(mihomod PRIVATE cxx_std_17)
-target_compile_options(mihomod PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(caliboxd src/main.cpp)
+target_include_directories(caliboxd PRIVATE third_party/nlohmann-json/include)
+target_link_libraries(caliboxd PRIVATE yaml-cpp::yaml-cpp)
+target_compile_features(caliboxd PRIVATE cxx_std_17)
+target_compile_options(caliboxd PRIVATE -Wall -Wextra -Wpedantic)
 
 if(ANDROID)
-  target_compile_definitions(mihomod PRIVATE MIHOMOD_ANDROID=1)
+  target_compile_definitions(caliboxd PRIVATE MIHOMOD_ANDROID=1)
 endif()
 
 # Runs inside the app for VPN mode without root; packaged into the APK as libvpnexec.so.

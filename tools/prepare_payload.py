@@ -35,13 +35,37 @@ def main():
     parser.add_argument('--offline', action='store_true', help='Require an existing core')
     args = parser.parse_args()
     dest = args.output.resolve()
-    core = dest / 'work-dir/mihomo'
+    core = dest / 'work-dir/calibox-core'
     core.parent.mkdir(parents=True, exist_ok=True)
-    for name in ('start.sh', 'stop.sh', 'config.json'):
+    # Always sync start.sh / stop.sh from payload/ so stale dist/ scripts never get bundled.
+    for name in ('start.sh', 'stop.sh'):
         target = dest / name
-        if not target.exists():
-            with (ROOT / 'payload' / name).open('rb') as source:
-                replace(source, target, executable=name.endswith('.sh'))
+        with (ROOT / 'payload' / name).open('rb') as source:
+            replace(source, target, executable=True)
+    config_target = dest / 'config.json'
+    if not config_target.exists():
+        with (ROOT / 'payload/config.json').open('rb') as source:
+            replace(source, config_target, executable=False)
+    else:
+        try:
+            existing = json.loads(config_target.read_text(encoding='utf-8'))
+        except Exception:
+            existing = None
+        if isinstance(existing, dict):
+            changed = False
+            for key in ('workdir', 'binary', 'profile_helper'):
+                val = existing.get(key)
+                if isinstance(val, str) and '/data/adb/mihomo/' in val:
+                    existing[key] = val.replace('/data/adb/mihomo/', '/data/adb/calibox/')
+                    changed = True
+            if isinstance(existing.get('binary'), str) and existing['binary'].endswith('/work-dir/mihomo'):
+                existing['binary'] = existing['binary'][:-len('/work-dir/mihomo')] + '/work-dir/calibox-core'
+                changed = True
+            if existing.get('dashboard_url') == 'https://metacubex.github.io/metacubexd':
+                existing['dashboard_url'] = 'https://cdash.koi.ci'
+                changed = True
+            if changed:
+                replace(BytesIO((json.dumps(existing, indent=2) + '\n').encode()), config_target, executable=False)
     provenance = dest / 'payload-sources.json'
     if args.core:
         with args.core.open('rb') as source:
@@ -74,7 +98,7 @@ def digest_of(path):
 
 
 def link_helper(core, helper):
-    """Point profile-helper at the current core; the APK ships both as one libmihomo.so."""
+    """Point profile-helper at the current core; the APK ships both as one libcalibox.so."""
     fd, staged = tempfile.mkstemp(prefix=helper.name + '.', dir=helper.parent)
     os.close(fd)
     os.unlink(staged)
@@ -89,15 +113,16 @@ def link_helper(core, helper):
     core_digest, helper_digest = digest_of(core), digest_of(helper)
     if core_digest != helper_digest:
         raise RuntimeError(f'{helper} (sha256 {helper_digest}) differs from {core} (sha256 {core_digest}); '
-                           'both are packaged as libmihomo.so, so they must be the same file')
+                           'both are packaged as libcalibox.so, so they must be the same file')
 
 
 def validate_core(source):
     header = source.read(20)
     if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != 183:
         raise RuntimeError('Core must be an Android arm64 ELF executable')
-    if b'mihomod-bridge-v1' not in source.read():
-        raise RuntimeError('Core lacks the Mihomod bridge; build it with tools/build_core.py --source YOUR_FORK')
+    body = source.read()
+    if b'calibox-bridge-v1' not in body and b'mihomod-bridge-v1' not in body:
+        raise RuntimeError('Core lacks the calibox/mihomod bridge; build it with tools/build_core.py')
     source.seek(0)
 
 

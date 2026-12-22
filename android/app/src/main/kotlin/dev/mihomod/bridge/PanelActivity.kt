@@ -78,13 +78,26 @@ class PanelActivity : Activity() {
     }
 
     // Reopening keeps the current page unless the panel address changed. The launcher shortcut
-    // carries no URL, so it is resolved the same way the app does.
+    // carries no URL, so it is resolved off the main thread the same way the app does.
     private fun load(intent: Intent?) {
-        var url = if (intent == null) null else intent.getStringExtra(EXTRA_URL)
-        if (url == null) url = MainActivity.webPanelUrl(this)
+        val explicit = intent?.getStringExtra(EXTRA_URL)
+        if (explicit != null) {
+            loadResolved(explicit)
+            return
+        }
+        val appContext = applicationContext
+        Thread {
+            val url = MainActivity.webPanelUrl(appContext)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) loadResolved(url)
+            }
+        }.start()
+    }
+
+    private fun loadResolved(url: String) {
         if (url == loadedUrl) return
         loadedUrl = url
-        web!!.loadUrl(url!!)
+        web?.loadUrl(url)
     }
 
     private fun applyInsets(view: View, insets: WindowInsets): WindowInsets? {
@@ -104,7 +117,7 @@ class PanelActivity : Activity() {
     }
 
     companion object {
-        const val EXTRA_URL: String = "com.calimoe.calibox.PANEL_URL"
+        const val EXTRA_URL: String = "dev.calibox.tsu.PANEL_URL"
         private const val STATE_URL = "panel_url"
     }
 }

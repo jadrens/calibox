@@ -376,10 +376,15 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val version = ++loadVersion
         val api = activity.api()
         activity.async<Array<JSONObject>>(
-            Work { arrayOf<JSONObject>(api.json("/proxies"), providersOrEmpty(api)) },
+            Work { arrayOf<JSONObject>(api.json("/proxies"), providersOrEmpty(api), configsOrEmpty(api)) },
             Done { values: Array<JSONObject> ->
                 if (version != loadVersion) return@Done
                 finishLoading()
+                if (values[2].has("unified-delay")) {
+                    Prefs.get(activity).edit()
+                        .putBoolean(Prefs.UNIFIED_DELAY, values[2].optBoolean("unified-delay"))
+                        .apply()
+                }
                 parse(values[0], values[1])
                 message = if (groups.isEmpty()) activity.getString(R.string.proxies_none) else null
                 rebuild()
@@ -475,7 +480,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         if (depth > 8) return -1
         val url = effectiveTestUrl(group, name)
         val leaf = leafOf(name)
-        val value = tested.get(LatencyResults.key(url, leaf))
+        val value = tested.get(delayCacheKey(url, leaf))
         if (value != null) return value
         val proxy = proxies.get(leaf)
         if (proxy == null) return -1
@@ -771,8 +776,17 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         return url
     }
 
+    private fun unifiedDelay(): Boolean {
+        return Prefs.get(activity).getBoolean(Prefs.UNIFIED_DELAY, false)
+    }
+
+    private fun delayCacheKey(url: String, target: String?): String {
+        val scopedUrl = if (unifiedDelay()) "u|" + url else url
+        return LatencyResults.key(scopedUrl, target)
+    }
+
     private fun nodeTestKey(group: String?, name: String?): String {
-        return LatencyResults.key(effectiveTestUrl(group, name), leafOf(name))
+        return delayCacheKey(effectiveTestUrl(group, name), leafOf(name))
     }
 
     private fun testTimeout(): Int {
@@ -783,7 +797,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val url = effectiveTestUrl(group, name)
         val target = testTarget(name)
         if (target == null) return
-        val key = LatencyResults.key(url, target)
+        val key = delayCacheKey(url, target)
         if (isTesting(key)) return
         if (!testing.add("node:" + key)) return
         val version = contextVersion
@@ -832,7 +846,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         // only for nested groups with their own url, which mihomo probes with this group's URL.
         val resultKeys: MutableMap<String?, String?> = LinkedHashMap<String?, String?>()
         for (entry in targets.entries) resultKeys.put(
-            entry.key, LatencyResults.key(
+            entry.key, delayCacheKey(
                 effectiveTestUrl(name, entry.key), entry.value
             )
         )
@@ -1720,6 +1734,14 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         private fun providersOrEmpty(api: Controller): JSONObject {
             try {
                 return api.json("/providers/proxies")
+            } catch (e: Exception) {
+                return JSONObject()
+            }
+        }
+
+        private fun configsOrEmpty(api: Controller): JSONObject {
+            try {
+                return api.json("/configs")
             } catch (e: Exception) {
                 return JSONObject()
             }

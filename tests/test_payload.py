@@ -22,30 +22,39 @@ def load(name):
 prepare = load('prepare_payload')
 verify = load('verify_apk')
 builder = load('build_core')
-ELF = b'\x7fELF\x02' + bytes(13) + (183).to_bytes(2, 'little') + bytes(100) + b'mihomod-bridge-v1'
+ELF = b'\x7fELF\x02' + bytes(13) + (183).to_bytes(2, 'little') + bytes(100) + b'calibox-bridge-v1'
 
 
 class PayloadTests(unittest.TestCase):
-    def test_wrong_source_checksum_is_rejected(self):
+    def test_missing_or_invalid_core_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            (root / 'payload.lock.json').write_text(json.dumps({'mihomo': {
-                'source_archive': 'https://example.invalid/core.tar.gz',
-                'source_sha256': '0' * 64}}))
-            with patch.object(builder, 'ROOT', root), patch('sys.argv', [
-                    'build_core', '--build-dir', str(root / 'build'), '--test-only']), patch.object(
-                    builder.urllib.request, 'urlopen', return_value=io.BytesIO(b'wrong source')):
-                with self.assertRaisesRegex(RuntimeError, 'source checksum mismatch'):
+            missing = root / 'missing-core'
+            with patch('sys.argv', ['build_core', '--source', str(missing), '--test-only']):
+                with self.assertRaisesRegex(RuntimeError, 'not found'):
                     builder.main()
+            invalid = root / 'invalid-core'
+            invalid.mkdir()
+            (invalid / 'Cargo.toml').write_text('[package]\nname = "something-else"\n')
+            with patch('sys.argv', ['build_core', '--source', str(invalid), '--test-only']):
+                with self.assertRaisesRegex(RuntimeError, 'calibox-core'):
+                    builder.main()
+            valid = root / 'valid-core'
+            valid.mkdir()
+            (valid / 'Cargo.toml').write_text('[package]\nname = "calibox-core"\nversion = "0.1.0"\n')
+            with patch('sys.argv', ['build_core', '--source', str(valid), '--test-only']):
+                builder.main()
 
-    def test_legacy_core_is_rejected(self):
-        with self.assertRaisesRegex(RuntimeError, 'lacks the Mihomod bridge'):
-            prepare.validate_core(io.BytesIO(ELF.replace(b'mihomod-bridge-v1', b'legacy')))
+    def test_legacy_core_is_rejected_and_both_markers_accepted(self):
+        with self.assertRaisesRegex(RuntimeError, 'lacks the calibox/mihomod bridge'):
+            prepare.validate_core(io.BytesIO(ELF.replace(b'calibox-bridge-v1', b'legacy')))
+        prepare.validate_core(io.BytesIO(ELF))
+        prepare.validate_core(io.BytesIO(ELF.replace(b'calibox-bridge-v1', b'mihomod-bridge-v1')))
 
     def test_invalid_override_preserves_existing_core(self):
         with tempfile.TemporaryDirectory() as work:
             dest = Path(work) / 'dist'
-            core = dest / 'work-dir/mihomo'
+            core = dest / 'work-dir/calibox-core'
             core.parent.mkdir(parents=True)
             core.write_bytes(ELF)
             invalid = Path(work) / 'wrong-core'
@@ -59,10 +68,10 @@ class PayloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             dest = Path(work) / 'dist'
             with patch('sys.argv', ['prepare', '--output', str(dest)]), patch.object(
-                    prepare.subprocess, 'run', side_effect=RuntimeError('source checksum mismatch')):
-                with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                    prepare.subprocess, 'run', side_effect=RuntimeError('build failed')):
+                with self.assertRaisesRegex(RuntimeError, 'build failed'):
                     prepare.main()
-            self.assertFalse((dest / 'work-dir/mihomo').exists())
+            self.assertFalse((dest / 'work-dir/calibox-core').exists())
 
     def test_templates_and_local_override(self):
         with tempfile.TemporaryDirectory() as work:
@@ -88,43 +97,44 @@ class PayloadTests(unittest.TestCase):
             with patch('sys.argv', ['prepare', '--output', str(dest), '--core', str(core)]):
                 prepare.main()
             helper = dest / 'profile-helper'
-            self.assertTrue(helper.samefile(dest / 'work-dir/mihomo'))
+            self.assertTrue(helper.samefile(dest / 'work-dir/calibox-core'))
             # build_core.py replaces the core by rename, leaving the old helper inode behind.
-            rebuilt = dest / 'work-dir/mihomo.new'
+            rebuilt = dest / 'work-dir/calibox-core.new'
             rebuilt.write_bytes(ELF + b'rebuilt')
-            prepare.os.replace(rebuilt, dest / 'work-dir/mihomo')
+            prepare.os.replace(rebuilt, dest / 'work-dir/calibox-core')
             self.assertNotEqual(helper.read_bytes(), ELF + b'rebuilt')
-            prepare.link_helper(dest / 'work-dir/mihomo', helper)
+            prepare.link_helper(dest / 'work-dir/calibox-core', helper)
             self.assertEqual(helper.read_bytes(), ELF + b'rebuilt')
             with patch('sys.argv', ['prepare', '--output', str(dest), '--offline']):
                 prepare.main()
-            self.assertTrue(helper.samefile(dest / 'work-dir/mihomo'))
+            self.assertTrue(helper.samefile(dest / 'work-dir/calibox-core'))
 
     def test_mismatched_profile_helper_fails_clearly(self):
         with tempfile.TemporaryDirectory() as work:
-            core = Path(work) / 'mihomo'
+            core = Path(work) / 'calibox-core'
             core.write_bytes(ELF)
 
             def stale_link(source, target):
                 Path(target).write_bytes(b'stale core')
             with patch.object(prepare.os, 'link', side_effect=stale_link):
-                with self.assertRaisesRegex(RuntimeError, 'libmihomo.so'):
+                with self.assertRaisesRegex(RuntimeError, 'libcalibox.so'):
                     prepare.link_helper(core, Path(work) / 'profile-helper')
 
     def test_apk_rejects_incomplete_tampered_and_private_payloads(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / 'app.apk'
-            files = {'lib/arm64-v8a/libmihomo.so': ELF, 'lib/arm64-v8a/libvpnexec.so': ELF,
-                     'assets/payload/mihomod': ELF, 'assets/payload/start.sh': b'start',
-                     'assets/payload/stop.sh': b'stop', 'assets/payload/config.json': b'{}',
+            files = {'lib/arm64-v8a/libcalibox.so': ELF, 'lib/arm64-v8a/libvpnexec.so': ELF,
+                     'assets/payload/caliboxd': ELF, 'assets/payload/start.sh': b'DIR=/data/adb/calibox\n',
+                     'assets/payload/stop.sh': b'DIR=/data/adb/calibox\nBRIDGE=dev.calibox.tsu:bridge\n',
+                     'assets/payload/config.json': b'{"profile":"/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml"}',
                      'assets/licenses/NOTICE.txt': b'notices'}
             entries = []
-            for name in ('mihomod', 'mihomo', 'profile-helper', 'start.sh', 'stop.sh', 'config.json'):
-                archive = 'lib/arm64-v8a/libmihomo.so' if name in ('mihomo', 'profile-helper') else 'assets/payload/' + name
+            for name in ('caliboxd', 'calibox-core', 'profile-helper', 'start.sh', 'stop.sh', 'config.json'):
+                archive = 'lib/arm64-v8a/libcalibox.so' if name in ('calibox-core', 'profile-helper') else 'assets/payload/' + name
                 data = files[archive]
                 entry = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
-                if name in ('mihomo', 'profile-helper'):
-                    entry['lib'] = 'libmihomo.so'
+                if name in ('calibox-core', 'profile-helper'):
+                    entry['lib'] = 'libcalibox.so'
                 entries.append(entry)
             files['assets/payload/manifest.json'] = json.dumps({'files': entries}).encode()
 
@@ -135,12 +145,67 @@ class PayloadTests(unittest.TestCase):
 
             write(files)
             verify.verify(path)
-            write({**files, 'assets/payload/clash_profile.yaml': b'private'})
-            with self.assertRaisesRegex(ValueError, 'Private runtime'):
+            for forbidden in ('assets/payload/clash_profile.yaml', 'assets/payload/select.db'):
+                write({**files, forbidden: b'private'})
+                with self.assertRaisesRegex(ValueError, 'Private runtime'):
+                    verify.verify(path)
+            stale_stop = b'BRIDGE=com.calimoe.calibox:bridge\n'
+            stale_entries = [
+                {**e, 'size': len(stale_stop), 'sha256': hashlib.sha256(stale_stop).hexdigest()}
+                if e['name'] == 'stop.sh' else e for e in entries
+            ]
+            write({
+                **files,
+                'assets/payload/stop.sh': stale_stop,
+                'assets/payload/manifest.json': json.dumps({'files': stale_entries}).encode(),
+            })
+            with self.assertRaisesRegex(ValueError, 'dev.calibox.tsu'):
                 verify.verify(path)
-            write({**files, 'assets/payload/mihomod': b'corrupted'})
+            write({**files, 'assets/payload/caliboxd': b'corrupted'})
             with self.assertRaisesRegex(ValueError, 'mismatch'):
                 verify.verify(path)
             write({name: value for name, value in files.items() if 'libvpnexec' not in name})
             with self.assertRaises(KeyError):
                 verify.verify(path)
+
+    def test_payload_templates_use_calibox_root_dir(self):
+        cfg = json.loads((ROOT / 'payload/config.json').read_text())
+        self.assertEqual(cfg['workdir'], '/data/adb/calibox/work-dir')
+        self.assertEqual(cfg['binary'], '/data/adb/calibox/work-dir/calibox-core')
+        self.assertEqual(cfg['profile_helper'], '/data/adb/calibox/profile-helper')
+        self.assertEqual(cfg['dashboard_url'], 'https://cdash.koi.ci')
+        self.assertIn('DIR=/data/adb/calibox', (ROOT / 'payload/start.sh').read_text())
+        self.assertIn('$DIR/caliboxd', (ROOT / 'payload/start.sh').read_text())
+        self.assertIn('$DIR/calibox.log', (ROOT / 'payload/start.sh').read_text())
+        self.assertIn('DIR=/data/adb/calibox', (ROOT / 'payload/stop.sh').read_text())
+        self.assertIn('$DIR/caliboxd', (ROOT / 'payload/stop.sh').read_text())
+        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/config.json').read_text())
+        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/start.sh').read_text())
+        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/stop.sh').read_text())
+
+    def test_prepare_refreshes_stale_scripts_and_migrates_legacy_config(self):
+        with tempfile.TemporaryDirectory() as work:
+            dest = Path(work) / 'dist'
+            core = Path(work) / 'core'
+            core.write_bytes(ELF)
+            dest.mkdir(parents=True)
+            (dest / 'start.sh').write_text('#!/system/bin/sh\nDIR=/data/adb/mihomo\n')
+            (dest / 'stop.sh').write_text('#!/system/bin/sh\nDIR=/data/adb/mihomo\n')
+            (dest / 'config.json').write_text(json.dumps({
+                'workdir': '/data/adb/mihomo/work-dir',
+                'binary': '/data/adb/mihomo/work-dir/mihomo',
+                'profile_helper': '/data/adb/mihomo/profile-helper',
+                'dashboard_url': 'https://metacubex.github.io/metacubexd',
+                'watchdog_interval_ms': 1500,
+            }))
+            with patch('sys.argv', ['prepare', '--output', str(dest), '--core', str(core)]):
+                prepare.main()
+            self.assertIn('DIR=/data/adb/calibox', (dest / 'start.sh').read_text())
+            self.assertIn('DIR=/data/adb/calibox', (dest / 'stop.sh').read_text())
+            migrated = json.loads((dest / 'config.json').read_text())
+            self.assertEqual(migrated['workdir'], '/data/adb/calibox/work-dir')
+            self.assertEqual(migrated['binary'], '/data/adb/calibox/work-dir/calibox-core')
+            self.assertEqual(migrated['profile_helper'], '/data/adb/calibox/profile-helper')
+            self.assertEqual(migrated['dashboard_url'], 'https://cdash.koi.ci')
+            self.assertEqual(migrated['watchdog_interval_ms'], 1500)
+

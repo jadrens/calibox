@@ -13,11 +13,13 @@ object CoreReadiness {
         active: BooleanSupplier, timeoutMs: Long
     ): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var pollMs = 50L
         while (active.getAsBoolean() && process.isAlive()) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw TimeoutException("Core controller readiness timed out")
             if (ready.getAsBoolean()) return true
-            process.waitFor(min(remaining, TimeUnit.MILLISECONDS.toNanos(300)), TimeUnit.NANOSECONDS)
+            process.waitFor(min(remaining, TimeUnit.MILLISECONDS.toNanos(pollMs)), TimeUnit.NANOSECONDS)
+            if (pollMs < 200L) pollMs = min(200L, pollMs * 2)
         }
         return false
     }

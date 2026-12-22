@@ -78,6 +78,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
     private var paused = false
     private var polling = false
     private var lastPoll: Long = 0
+    private var connectionsEnabled = true
 
     override fun title(): String? {
         return activity.getString(R.string.nav_connections)
@@ -156,8 +157,75 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         bar.addView(closeAll)
     }
 
+    fun applyExternalQuery(term: String) {
+        view()
+        search?.input?.setText(term)
+        filter = QueryFilter.parse(term)
+        apply()
+    }
+
+    internal fun onStatsFlagsChanged(flags: StatsControl.Flags) {
+        val prev = connectionsEnabled
+        connectionsEnabled = flags.connections
+        if (!connectionsEnabled) {
+            activity.main.removeCallbacks(poll)
+            showDisabledState()
+        } else if (!prev && activity.isActive(this)) {
+            empty?.setOnClickListener(null)
+            empty?.isClickable = false
+            activity.main.removeCallbacks(poll)
+            activity.main.post(poll)
+        }
+    }
+
+    private fun showDisabledState() {
+        all.clear()
+        visibleEntries.clear()
+        previous.clear()
+        starts.clear()
+        summary?.setText("")
+        adapter.notifyDataSetChanged()
+        empty?.setText(R.string.conn_stats_disabled)
+        empty?.setVisibility(View.VISIBLE)
+        empty?.isClickable = true
+        empty?.setOnClickListener { enableConnectionsStats() }
+    }
+
+    private fun enableConnectionsStats() {
+        val current = StatsControl.readStored(activity, activity.statsFlags?.toJson())
+        val next = current.copy(connections = true)
+        empty?.isClickable = false
+        activity.async<StatsControl.ApplyResult>(
+            Work { StatsControl.apply(activity, next) },
+            Done { result ->
+                activity.onStatsConfigChanged(result.flags)
+                activity.toast(
+                    if (result.outcome == StatsControl.ApplyOutcome.LIVE ||
+                        result.outcome == StatsControl.ApplyOutcome.LIVE_WITH_RUNTIME_WARN
+                    ) {
+                        activity.getString(R.string.conn_stats_enabled)
+                    } else {
+                        StatsControl.feedbackMessage(activity, result)
+                    }
+                )
+            },
+            Done { e ->
+                empty?.isClickable = true
+                activity.showError(activity.getString(R.string.core_change_failed, MainActivity.message(e)))
+            }
+        )
+    }
+
     override fun onShow() {
+        connectionsEnabled = activity.statsFlags?.connections
+            ?: StatsControl.readStored(activity).connections
         activity.main.removeCallbacks(poll)
+        if (!connectionsEnabled) {
+            showDisabledState()
+            return
+        }
+        empty?.setOnClickListener(null)
+        empty?.isClickable = false
         activity.main.post(poll)
     }
 
@@ -167,6 +235,10 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
 
     private fun poll() {
         if (!activity.isActive(this)) return
+        if (!connectionsEnabled) {
+            showDisabledState()
+            return
+        }
         activity.main.postDelayed(poll, 1000)
         if (paused || polling) return
         polling = true
@@ -276,6 +348,8 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             else -> visibleEntries.sortByDescending { it.start }
         }
         if (empty != null) {
+            empty!!.setOnClickListener(null)
+            empty!!.isClickable = false
             empty!!.setVisibility(if (visibleEntries.isEmpty()) View.VISIBLE else View.GONE)
             empty!!.setText(if (all.isEmpty()) R.string.conn_none else R.string.conn_no_match)
         }
@@ -303,16 +377,39 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
 
     private fun filterBy(conn: Conn) {
         val host = conn.host.orEmpty().substringBeforeLast(':').ifEmpty { conn.host.orEmpty() }
-        val options = ArrayList<Pair<String, String>>()
-        if (host.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_host, host) to QueryFilter.term("host", host))
-        if (!conn.process.isNullOrEmpty()) options.add(activity.getString(R.string.conn_filter_app, conn.process) to QueryFilter.term("app", conn.process!!))
+        val cleanHost = CaptureFormat.cleanHost(host)
+        val labels = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        if (host.isNotEmpty()) {
+            labels.add(activity.getString(R.string.conn_filter_host, host))
+            actions.add { addTerm(QueryFilter.term("host", host)) }
+        }
+        if (!conn.process.isNullOrEmpty()) {
+            labels.add(activity.getString(R.string.conn_filter_app, conn.process))
+            actions.add { addTerm(QueryFilter.term("app", conn.process!!)) }
+        }
         val rule = conn.raw?.optString("rule").orEmpty()
-        if (rule.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_rule, conn.rule) to QueryFilter.term("rule", conn.rule!!))
-        if (!conn.chain.isNullOrEmpty()) options.add(activity.getString(R.string.conn_filter_node, conn.chain) to QueryFilter.term("node", conn.chain!!))
-        if (host.isNotEmpty()) options.add(activity.getString(R.string.conn_filter_not_host, host) to "-" + QueryFilter.term("host", host))
+        if (rule.isNotEmpty()) {
+            labels.add(activity.getString(R.string.conn_filter_rule, conn.rule))
+            actions.add { addTerm(QueryFilter.term("rule", conn.rule!!)) }
+        }
+        if (!conn.chain.isNullOrEmpty()) {
+            labels.add(activity.getString(R.string.conn_filter_node, conn.chain))
+            actions.add { addTerm(QueryFilter.term("node", conn.chain!!)) }
+        }
+        if (host.isNotEmpty()) {
+            labels.add(activity.getString(R.string.conn_filter_not_host, host))
+            actions.add { addTerm("-" + QueryFilter.term("host", host)) }
+        }
+        if (cleanHost.isNotEmpty()) {
+            labels.add(activity.getString(R.string.stats_action_view_capture))
+            actions.add { activity.openCaptureWithFilter(cleanHost) }
+            labels.add(activity.getString(R.string.capture_add_mitm_host, cleanHost))
+            actions.add { activity.addHostToMitm(cleanHost) }
+        }
         AlertDialog.Builder(activity)
             .setTitle(R.string.conn_filter_title)
-            .setItems(options.map { it.first }.toTypedArray()) { d: DialogInterface?, which: Int -> addTerm(options[which].second) }
+            .setItems(labels.toTypedArray()) { _: DialogInterface?, which: Int -> actions[which].invoke() }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }

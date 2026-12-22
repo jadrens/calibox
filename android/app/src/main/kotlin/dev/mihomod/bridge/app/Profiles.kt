@@ -50,6 +50,11 @@ internal class Profiles {
             .sortedBy { if (it.id == active) 0 else 1 }
     }
 
+    /** True when at least one subscription has automatic updates enabled.  */
+    fun hasAutoUpdate(): Boolean {
+        return list.any { it.remote() && it.interval > 0 }
+    }
+
     /** A new entry with a fresh id and a name that no other profile has.  */
     fun add(name: String?, url: String?): Entry {
         val entry = Entry()
