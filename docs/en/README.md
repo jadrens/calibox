@@ -20,7 +20,7 @@ calibox pairs the Rust [calibox-core](https://github.com/jadrens/calibox-core) e
   - **VPN (no root):** uses Android's `VpnService`, supports per-app routing and system Always-on VPN.
   - **Root (caliboxd):** deploys the core and `caliboxd` daemon to `/data/adb/calibox` from the app and supervises them as root.
 - **Profiles and subscriptions:** import local YAML, scan QR codes, or add subscription URLs with automatic updates, per-subscription headers and download proxy, WebDAV backup, and validation before replacing an active profile.
-- **Native dashboard:** switch nodes, test latency, apply runtime overrides, monitor live traffic charts, inspect or close active connections, view rules, and filter logs.
+- **Native dashboard:** switch nodes, test latency, apply runtime overrides, monitor live traffic charts, inspect or close active connections, change dialer hops, edit dynamic routing rules, see inbound users' traffic and quota, and filter logs.
 - **Capture and statistics:** built-in HTTP/HTTPS capture inspection (overview/headers, body, rewrite diff, frames) and traffic statistics views.
 - **Android integration:** control the service from the app, notification, Quick Settings tile, or home-screen widget; includes STUN and exit IP checks. UI is available in Simplified Chinese and English.
 

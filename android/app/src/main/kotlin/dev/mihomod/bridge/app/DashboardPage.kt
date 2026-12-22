@@ -6,7 +6,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import dev.mihomod.bridge.R
 import dev.mihomod.bridge.app.Ui.SegmentListener
-import dev.mihomod.bridge.app.Ui.Segmented
+import dev.mihomod.bridge.app.Ui.TabStrip
 import java.util.*
 import kotlin.math.max
 
@@ -21,7 +21,7 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
     val stats: StatsPage
     private val children: Array<Page>
     private var selected: Int
-    private var bar: Segmented? = null
+    private var bar: TabStrip? = null
     private var content: FrameLayout? = null
 
     init {
@@ -30,8 +30,8 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         capture = CapturePage(activity)
         stats = StatsPage(activity)
         children = arrayOf<Page>(
-            ProxiesPage(activity), profile, connections, capture, stats,
-            LogsPage(activity), RulesPage(activity)
+            ProxiesPage(activity), profile, DialersPage(activity), RulesPage(activity), connections,
+            stats, capture, UsersPage(activity), LogsPage(activity)
         )
         val saved = Arrays.asList<String?>(*TABS).indexOf(
             Prefs.get(activity).getString(Prefs.DASHBOARD_TAB, PROXIES)
@@ -63,24 +63,25 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
 
     override fun build(): View {
         val a = activity
-        bar = Segmented(a).options(
+        bar = TabStrip(a).options(
             TABS, arrayOf<String?>(
                 a.getString(R.string.nav_proxies), a.getString(R.string.settings_profile),
-                a.getString(R.string.nav_connections), a.getString(R.string.nav_capture),
-                a.getString(R.string.nav_stats), a.getString(R.string.nav_logs),
-                a.getString(R.string.nav_rules)
-            )
-        ).icons(
+                a.getString(R.string.nav_dialers), a.getString(R.string.nav_rules),
+                a.getString(R.string.nav_connections), a.getString(R.string.nav_stats),
+                a.getString(R.string.nav_capture), a.getString(R.string.nav_users),
+                a.getString(R.string.nav_logs)
+            ),
             intArrayOf(
-                R.drawable.ic_nav_proxies, R.drawable.ic_cloud_download, R.drawable.ic_nav_connections,
-                R.drawable.ic_capture, R.drawable.ic_stats, R.drawable.ic_nav_logs, R.drawable.ic_rule
+                R.drawable.ic_nav_proxies, R.drawable.ic_cloud_download, R.drawable.ic_link,
+                R.drawable.ic_rule, R.drawable.ic_nav_connections, R.drawable.ic_stats,
+                R.drawable.ic_capture, R.drawable.ic_users, R.drawable.ic_nav_logs
             )
-        )
-            .listener(SegmentListener { tab: String? -> this.show(tab) })
+        ).listener(SegmentListener { tab: String? -> this.show(tab) })
+        bar!!.setPadding(Ui.dp(a, 16f), 0, Ui.dp(a, 16f), 0)
         bar!!.select(TABS[selected])
         content = FrameLayout(a)
         val page = Ui.vertical(a)
-        page.addView(bar, Ui.margins(Ui.matchWidth(), a, 16f, 4f, 16f, 8f))
+        page.addView(bar, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 8f))
         page.addView(
             content, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -161,6 +162,11 @@ internal class DashboardPage(activity: MainActivity) : Page(activity) {
         const val STATS: String = "stats"
         const val LOGS: String = "logs"
         const val RULES: String = "rules"
-        private val TABS = arrayOf<String?>(PROXIES, PROFILE, CONNECTIONS, CAPTURE, STATS, LOGS, RULES)
+        const val DIALERS: String = "dialers"
+        const val USERS: String = "users"
+
+        // The order of the dashboard's sidebar; the profile is the app's own.
+        private val TABS =
+            arrayOf<String?>(PROXIES, PROFILE, DIALERS, RULES, CONNECTIONS, STATS, CAPTURE, USERS, LOGS)
     }
 }

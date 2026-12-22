@@ -83,6 +83,17 @@ internal object Palette {
         return best
     }
 
+    /** A colour laid over an opaque one, like CSS color-mix with transparent.  */
+    fun blend(over: Int, under: Int, amount: Float): Int {
+        var color = 0xFF shl 24
+        for (shift in intArrayOf(16, 8, 0)) {
+            val a = (over shr shift) and 0xFF
+            val b = (under shr shift) and 0xFF
+            color = color or (Math.round(a * amount + b * (1 - amount)) shl shift)
+        }
+        return color
+    }
+
     private const val XN = 0.95047
     private const val YN = 1.0
     private const val ZN = 1.08883

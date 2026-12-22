@@ -19,7 +19,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.OffsetDateTime
 
-/** The running core's rules and rule providers, read-only and searchable.  */
+/** Dynamic rules, which can be edited here, then the running core's own rules and rule providers.  */
 internal class RulesPage(activity: MainActivity) : Page(activity) {
     private class Rule(val index: Int, val type: String, val payload: String, val proxy: String, val size: Int)
     private class Provider(
@@ -28,6 +28,9 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
 
     private val rules = ArrayList<Rule>()
     private val providers = ArrayList<Provider>()
+    private val dynamic = ArrayList<RouteRule>()
+    private var slots: List<String> = emptyList()
+    private var dynamicSupported = false
     private val visibleRows = ArrayList<Any>()
     private val adapter = Adapter()
     private var filter = QueryFilter.parse("")
@@ -62,12 +65,19 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         list.setOnItemClickListener { _, _, position, _ ->
             val row = visibleRows[position]
             if (row is Provider) confirmUpdate(row)
+            if (row is RouteRule) RouteRuleDialog.show(activity, row, slots) { load() }
         }
         column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         return column
     }
 
     override fun addActions(bar: LinearLayout) {
+        if (dynamicSupported) {
+            val add = Ui.button(activity, activity.getString(R.string.route_add), false)
+            add.setMinHeight(Ui.dp(activity, 36f))
+            add.setOnClickListener { RouteRuleDialog.show(activity, null, slots) { load() } }
+            bar.addView(add)
+        }
         val refresh = Ui.iconButton(activity, R.drawable.ic_refresh, activity.getString(R.string.refresh))
         refresh.setOnClickListener { load() }
         bar.addView(refresh)
@@ -82,6 +92,7 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         loading = false
         rules.clear()
         providers.clear()
+        dynamic.clear()
         if (activity.isActive(this)) load()
     }
 
@@ -91,17 +102,19 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         val current = ++version
         val api = activity.api()
         activity.async<Array<JSONObject>>(Work {
-            arrayOf(api.json("/rules"), providersOrEmpty(api))
+            arrayOf(api.json("/rules"), providersOrEmpty(api), dynamicOrEmpty(api))
         }, Done { values: Array<JSONObject> ->
             if (current != version) return@Done
             loading = false
             parse(values[0], values[1])
+            parseDynamic(values[2])
             apply()
         }, Done { e: Exception ->
             if (current != version) return@Done
             loading = false
             rules.clear()
             providers.clear()
+            dynamic.clear()
             apply()
             empty?.setText(activity.getString(R.string.rules_read_failed, MainActivity.message(e)))
         })
@@ -133,8 +146,42 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         providers.sortBy { it.name.lowercase() }
     }
 
+    private fun parseDynamic(json: JSONObject) {
+        dynamic.clear()
+        val list = json.optJSONArray("rules")
+        val slotList = json.optJSONArray("slots")
+        slots = if (slotList == null) emptyList() else (0 until slotList.length()).map { slotList.optString(it) }
+        val inactive = HashMap<Long, String>()
+        val skipped = json.optJSONArray("inactive")
+        if (skipped != null) for (i in 0 until skipped.length()) {
+            val item = skipped.optJSONObject(i) ?: continue
+            inactive[item.optLong("id")] = item.optString("reason")
+        }
+        if (list != null) for (i in 0 until list.length()) {
+            val item = list.optJSONObject(i) ?: continue
+            val id = item.optLong("id")
+            dynamic.add(
+                RouteRule(
+                    id, item.optString("rule"), item.optBoolean("enabled"), item.optInt("priority"),
+                    item.optString("slot"), if (item.isNull("note")) "" else item.optString("note"), inactive[id]
+                )
+            )
+        }
+        if (dynamicSupported != (list != null)) {
+            dynamicSupported = list != null
+            if (activity.isActive(this)) activity.refreshDashboardChrome()
+        }
+    }
+
     private fun apply() {
         visibleRows.clear()
+        val shownDynamic = dynamic.filter {
+            filter.matches(mapOf("rule" to it.rule, "payload" to it.rule, "slot" to it.slot, "note" to it.note))
+        }
+        if (shownDynamic.isNotEmpty()) {
+            visibleRows.add(activity.getString(R.string.route_count, shownDynamic.size))
+            visibleRows.addAll(shownDynamic)
+        }
         val shownProviders = providers.filter {
             filter.matches(mapOf("provider" to it.name, "name" to it.name, "behavior" to it.behavior, "type" to it.vehicle))
         }
@@ -154,7 +201,7 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
             it.setText(
                 when {
                     loading -> R.string.loading
-                    rules.isEmpty() && providers.isEmpty() -> R.string.rules_none
+                    rules.isEmpty() && providers.isEmpty() && dynamic.isEmpty() -> R.string.rules_none
                     else -> R.string.rules_no_match
                 }
             )
@@ -204,7 +251,7 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         override fun getItemId(position: Int): Long = position.toLong()
         override fun getViewTypeCount(): Int = 2
         override fun getItemViewType(position: Int): Int = if (visibleRows[position] is String) 0 else 1
-        override fun isEnabled(position: Int): Boolean = visibleRows[position] is Provider
+        override fun isEnabled(position: Int): Boolean = visibleRows[position].let { it is Provider || it is RouteRule }
 
         override fun getView(position: Int, convert: View?, parent: ViewGroup?): View {
             val row = visibleRows[position]
@@ -236,6 +283,25 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
                     text.setSpan(ForegroundColorSpan(muted), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
 
+                is RouteRule -> {
+                    text.append(row.rule)
+                    text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (!row.enabled) text.setSpan(ForegroundColorSpan(muted), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val start = text.length
+                    text.append("\n").append(row.slot).append(" · P").append(row.priority.toString())
+                    if (!row.enabled) text.append(" · ").append(activity.getString(R.string.route_off))
+                    if (row.note.isNotEmpty()) text.append(" · ").append(row.note)
+                    text.setSpan(ForegroundColorSpan(muted), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (row.inactive != null) {
+                        val at = text.length
+                        text.append(" · ").append(activity.getString(R.string.route_inactive))
+                        text.setSpan(
+                            ForegroundColorSpan(Ui.color(activity, R.color.app_warn)), at, text.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+
                 is Rule -> {
                     text.append((row.index + 1).toString()).append("  ")
                     text.setSpan(ForegroundColorSpan(muted), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -262,6 +328,15 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
     }
 
     companion object {
+        // Older cores have no dynamic rules; the page then shows only the profile's.
+        private fun dynamicOrEmpty(api: Controller): JSONObject {
+            return try {
+                api.json("/route/rules")
+            } catch (e: Exception) {
+                JSONObject()
+            }
+        }
+
         // Cores without rule providers answer 404; that is not an error for this page.
         private fun providersOrEmpty(api: Controller): JSONObject {
             return try {

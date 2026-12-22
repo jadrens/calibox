@@ -531,10 +531,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
                 val pad = Ui.dp(activity, 12f)
                 card.setPadding(Ui.dp(activity, 14f), pad, Ui.dp(activity, 4f), pad)
                 card.setBackground(
-                    Ui.rounded(
-                        Ui.color(activity, R.color.app_surface),
-                        Ui.dp(activity, 20f).toFloat()
-                    )
+                    Ui.surface(activity)
                 )
                 val first = Ui.horizontal(activity)
                 holder.host = Ui.single(Ui.text(activity, "", 14f, R.color.app_on_surface))

@@ -80,6 +80,7 @@ internal object RuntimeOverridesControl {
         "find-process-mode" to ("find-process-mode" to "general"),
         "sniffing" to ("sniffing" to "general"),
         "unified-delay" to ("unified-delay" to "general"),
+        "allow-lan" to ("allow-lan" to "general"),
         "tun-enable" to ("tun.enable" to "tun"),
         "stats-persist" to ("stats.persist" to "stats"),
         "stats-connections" to ("stats.connections" to "stats"),
@@ -478,6 +479,7 @@ internal object RuntimeOverridesControl {
         "find-process-mode" -> context.getString(R.string.core_find_process_mode)
         "sniffing" -> context.getString(R.string.core_sniffing)
         "unified-delay" -> "Unified Delay"
+        "allow-lan" -> context.getString(R.string.core_allow_lan)
         "tun.enable" -> context.getString(R.string.core_tun_enable)
         "tun.stack" -> context.getString(R.string.core_tun_stack)
         "tun.mtu" -> "TUN MTU"

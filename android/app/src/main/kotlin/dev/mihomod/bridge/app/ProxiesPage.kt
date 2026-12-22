@@ -45,6 +45,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
 
         // Empty unless the node dials out through another proxy.
         var dialer: String = ""
+        var switchBehavior: String = ""
         var all: MutableList<String>? = null
         var udp: Boolean = false
         var hidden: Boolean = false
@@ -1075,6 +1076,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     }
 
     private class HeaderHolder {
+        var behavior: TextView? = null
         var root: LinearLayout? = null
         var brand: ImageView? = null
         var name: TextView? = null
@@ -1101,12 +1103,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             )
             val card = Ui.horizontal(activity)
             card.setBackground(
-                Ui.rounded(
-                    Ui.color(activity, R.color.app_surface),
-                    Ui.dp(activity, 22f).toFloat()
-                )
+                Ui.surface(activity)
             )
-            Ui.clickable(card, 22f)
+            Ui.clickable(card, Ui.LIST_RADIUS)
             Ui.press(card)
             card.setPadding(
                 Ui.dp(activity, 14f), Ui.dp(activity, 10f), Ui.dp(activity, 4f),
@@ -1130,19 +1129,19 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 )
             )
             holder.type = Ui.chip(
-                activity, "", Ui.color(activity, R.color.app_on_primary_container),
-                Ui.color(activity, R.color.app_primary_container)
+                activity, "", Ui.color(activity, R.color.app_on_surface_variant),
+                Ui.color(activity, R.color.app_badge)
             )
             titleRow.addView(holder.type, Ui.margins(Ui.wrap(), activity, 8f, 0f, 0f, 0f))
             holder.typeIcon = Ui.icon(
                 activity, R.drawable.ic_speed,
-                R.color.app_on_primary_container, 14f
+                R.color.app_on_surface_variant, 14f
             )
             val chipPad = Ui.dp(activity, 4f)
             holder.typeIcon!!.setPadding(chipPad, chipPad, chipPad, chipPad)
             holder.typeIcon!!.setBackground(
                 Ui.rounded(
-                    Ui.color(activity, R.color.app_primary_container),
+                    Ui.color(activity, R.color.app_badge),
                     Ui.dp(activity, 8f).toFloat()
                 )
             )
@@ -1153,6 +1152,10 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                     ), activity, 8f, 0f, 0f, 0f
                 )
             )
+            holder.behavior = Ui.chip(activity, "", 0, 0)
+            holder.behavior!!.setTypeface(Typeface.MONOSPACE)
+            holder.behavior!!.setTextSize(10f)
+            titleRow.addView(holder.behavior, Ui.margins(Ui.wrap(), activity, 6f, 0f, 0f, 0f))
             texts.addView(titleRow, Ui.matchWidth())
             holder.detail = Ui.single(Ui.text(activity, "", 12f, R.color.app_on_surface_variant))
             holder.detail!!.setPadding(0, Ui.dp(activity, 2f), 0, 0)
@@ -1209,6 +1212,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             )
             holder.type!!.setVisibility(View.VISIBLE)
             holder.typeIcon!!.setVisibility(View.GONE)
+            holder.behavior!!.setVisibility(View.GONE)
             holder.detail!!.setVisibility(View.GONE)
             holder.latency!!.setText("")
         } else {
@@ -1223,6 +1227,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 holder.typeIcon!!.setContentDescription(group.type)
                 holder.typeIcon!!.setTooltipText(group.type)
             }
+            bindBehavior(checkNotNull(holder.behavior), group.switchBehavior)
             var chain = nowChain(row.key)
             if (!group.fixed.isEmpty() && group.type != "Selector") chain =
                 activity.getString(R.string.proxies_fixed, chain)
@@ -1238,6 +1243,26 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         }
         holder.expand!!.setRotation((if (row.open) 180 else 0).toFloat())
         return convert
+    }
+
+    /** What happens to open connections when the group switches node; long press explains it.  */
+    private fun bindBehavior(view: TextView, behavior: String) {
+        val (fg, bg, tip) = when (behavior) {
+            "trans-conn" -> Triple(R.color.app_good, R.color.app_good_soft, R.string.proxies_switch_trans)
+            "keep-conn" -> Triple(
+                R.color.app_on_secondary_container, R.color.app_secondary_container, R.string.proxies_switch_keep
+            )
+            "reset-conn" -> Triple(R.color.app_on_surface_variant, R.color.app_badge, R.string.proxies_switch_reset)
+            else -> {
+                view.setVisibility(View.GONE)
+                return
+            }
+        }
+        view.setVisibility(View.VISIBLE)
+        view.setText(behavior)
+        view.setTextColor(Ui.color(activity, fg))
+        view.setBackground(Ui.rounded(Ui.color(activity, bg), Ui.dp(activity, 6f).toFloat()))
+        view.setTooltipText(activity.getString(tip))
     }
 
     private class Cell {
@@ -1261,8 +1286,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         cell.name!!.setMinLines(2)
         top.addView(cell.name, Ui.weight(1f))
         cell.badge = Ui.chip(
-            activity, "", Ui.color(activity, R.color.app_on_primary_container),
-            Ui.color(activity, R.color.app_primary_container)
+            activity, "", Ui.color(activity, R.color.app_on_surface_variant),
+            Ui.color(activity, R.color.app_badge)
         )
         cell.badge!!.setVisibility(View.GONE)
         top.addView(cell.badge, Ui.margins(Ui.wrap(), activity, 6f, 0f, 0f, 0f))
@@ -1329,19 +1354,18 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun styleCell(cell: Cell, selected: Boolean) {
-        val shape = Ui.rounded(
-            Ui.color(
-                activity, if (selected)
-                    R.color.app_primary_container
-                else
-                    R.color.app_surface
-            ), Ui.dp(activity, 16f).toFloat()
-        )
-        cell.root!!.setBackground(Ui.ripple(activity, shape, Ui.dp(activity, 16f).toFloat()))
+        val shape = if (selected)
+            Ui.outlined(activity, Theme.nodeActive(activity), Ui.NODE_RADIUS, Ui.color(activity, R.color.app_primary), 2f)
+        else
+            Ui.outlined(
+                activity, Ui.color(activity, R.color.app_nested), Ui.NODE_RADIUS,
+                Ui.color(activity, R.color.app_nested_outline)
+            )
+        cell.root!!.setBackground(Ui.ripple(activity, shape, Ui.dp(activity, Ui.NODE_RADIUS).toFloat()))
         cell.name!!.setTextColor(
             Ui.color(
                 activity,
-                if (selected) R.color.app_on_primary_container else R.color.app_on_surface
+                R.color.app_on_surface
             )
         )
         cell.name!!.setTypeface(if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
@@ -1410,7 +1434,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                     activity, if (now != null)
                         R.color.app_surface
                     else
-                        R.color.app_primary_container
+                        R.color.app_badge
                 ), Ui.dp(activity, 8f).toFloat()
             )
         )
@@ -1596,12 +1620,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             )
             val card = Ui.vertical(activity)
             card.setBackground(
-                Ui.rounded(
-                    Ui.color(activity, R.color.app_surface),
-                    Ui.dp(activity, 22f).toFloat()
-                )
+                Ui.surface(activity)
             )
-            Ui.clickable(card, 22f)
+            Ui.clickable(card, Ui.LIST_RADIUS)
             Ui.press(card)
             card.setPadding(
                 Ui.dp(activity, 14f), Ui.dp(activity, 10f), Ui.dp(activity, 4f),
@@ -1761,6 +1782,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             proxy.udp = value.optBoolean("udp")
             proxy.hidden = value.optBoolean("hidden")
             proxy.dialer = value.optString("dialer-proxy", "")
+            proxy.switchBehavior = value.optString("switch-behavior", "")
             val all = value.optJSONArray("all")
             if (all != null) {
                 proxy.all = ArrayList<String>()

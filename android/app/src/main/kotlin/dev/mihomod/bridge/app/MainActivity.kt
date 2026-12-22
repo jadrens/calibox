@@ -69,6 +69,9 @@ class MainActivity : Activity() {
     private var nav: FrameLayout? = null
     private lateinit var navIcons: Array<ImageView?>
     private lateinit var navButtons: Array<View?>
+    private lateinit var navLabels: Array<TextView?>
+    private var navPosition = 0f
+    private var navInset = 0
     private var navIndicator: View? = null
     private val navColors = ArgbEvaluator()
     internal var settings: SettingsPage? = null
@@ -96,6 +99,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         night = Theme.night(this)
+        getWindow().setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ui.color(this, R.color.app_background)))
         getWindow().getDecorView().setAlpha(1f)
         endpoint = Endpoint.initial(this)
         settings = SettingsPage(this)
@@ -421,15 +425,19 @@ class MainActivity : Activity() {
     /** The same fractional position renders the page and the floating navigation pill.  */
     private fun updateNavigation(position: Float) {
         if (navIndicator == null) return
-        navIndicator!!.setTranslationX(Ui.dp(this, 72f) * position)
+        navPosition = position
+        val slot = nav!!.getWidth() / pages.size.toFloat()
+        navIndicator!!.setTranslationX(slot * position + (slot - Ui.dp(this, NAV_PILL)) / 2)
         val inactive = Ui.color(this, R.color.app_on_surface_variant)
-        val active = Ui.color(this, R.color.app_on_primary_container)
+        val active = Ui.color(this, R.color.app_on_secondary_container)
+        val activeLabel = Ui.color(this, R.color.app_on_surface)
         for (i in navIcons.indices) {
             val weight = PagerMotion.weight(position, i)
             val color = navColors.evaluate(weight, inactive, active) as Int
             navIcons[i]!!.setImageTintList(ColorStateList.valueOf(color))
             navIcons[i]!!.setScaleX(.94f + .06f * weight)
             navIcons[i]!!.setScaleY(.94f + .06f * weight)
+            navLabels[i]!!.setTextColor(navColors.evaluate(weight, inactive, activeLabel) as Int)
         }
         if (content!!.isMoving) setNavHidden(false)
     }
@@ -440,6 +448,11 @@ class MainActivity : Activity() {
         setTitleAnimated(checkNotNull(page.title()))
         actions!!.removeAllViews()
         page.addActions(checkNotNull(actions))
+    }
+
+    /** A dashboard part's toolbar depends on what it loaded.  */
+    internal fun refreshDashboardChrome() {
+        dashboard?.let { refreshChrome(it) }
     }
 
     /** LibChecker-style text switch: the old title slides up and out, the new one rises in.  */
@@ -501,7 +514,7 @@ class MainActivity : Activity() {
             .start()
         // The floating action stays, dropping into the space the navigation leaves.
         fabSlot!!.animate().cancel()
-        fabSlot!!.animate().translationY(if (hidden) (nav!!.getHeight() + Ui.dp(this, 12f)).toFloat() else 0f)
+        fabSlot!!.animate().translationY(if (hidden) (nav!!.getHeight() - navInset).toFloat() else 0f)
             .setDuration((if (hidden) 200 else 260).toLong())
             .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
             .start()
@@ -510,8 +523,8 @@ class MainActivity : Activity() {
     private fun setHeaderLifted(lifted: Boolean) {
         if (lifted == headerLifted) return
         headerLifted = lifted
-        val from = Ui.color(this, if (lifted) R.color.app_background else R.color.app_surface)
-        val to = Ui.color(this, if (lifted) R.color.app_surface else R.color.app_background)
+        val from = Ui.color(this, if (lifted) R.color.app_background else R.color.app_nav)
+        val to = Ui.color(this, if (lifted) R.color.app_nav else R.color.app_background)
         val fade = ValueAnimator.ofArgb(from, to)
         fade.setDuration(200)
         fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? -> header!!.setBackgroundColor(a!!.getAnimatedValue() as Int) })
@@ -773,8 +786,7 @@ class MainActivity : Activity() {
         header!!.setBackgroundColor(Ui.color(this, R.color.app_background))
         header!!.setPadding(Ui.dp(this, 20f), Ui.dp(this, 8f), Ui.dp(this, 8f), Ui.dp(this, 8f))
         val titles = Ui.vertical(this)
-        titleView = Ui.text(this, "", 24f, R.color.app_on_surface)
-        titleView!!.setTypeface(Typeface.DEFAULT_BOLD)
+        titleView = Ui.text(this, "", 22f, R.color.app_on_surface)
         subtitleView = Ui.single(Ui.text(this, "", 12f, R.color.app_on_surface_variant))
         titles.addView(titleView)
         titles.addView(subtitleView)
@@ -824,64 +836,60 @@ class MainActivity : Activity() {
             )
         )
 
+        // The dashboard's phone navigation: a full-width bar with a pill behind the icon and a label.
         nav = FrameLayout(this)
-        nav!!.setBackground(Ui.rounded(Ui.color(this, R.color.app_surface_variant), Ui.dp(this, 32f).toFloat()))
-        Ui.elevate(checkNotNull(nav), 2f)
-        val navPad = Ui.dp(this, 6f)
-        nav!!.setPadding(navPad, navPad, navPad, navPad)
-        nav!!.addOnLayoutChangeListener(OnLayoutChangeListener { v: View?, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int -> updateNavSpace() })
+        nav!!.setBackgroundColor(Ui.color(this, R.color.app_nav))
+        // Taps between the items must not reach the page underneath.
+        nav!!.setClickable(true)
+        nav!!.addOnLayoutChangeListener(OnLayoutChangeListener { v: View?, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int ->
+            if (r - l != or - ol) updateNavigation(navPosition)
+            updateNavSpace()
+        })
         navIcons = arrayOfNulls<ImageView>(pages.size)
         navButtons = arrayOfNulls<View>(pages.size)
+        navLabels = arrayOfNulls<TextView>(pages.size)
         navIndicator = View(this)
         navIndicator!!.setBackground(
-            Ui.rounded(
-                Ui.color(this, R.color.app_primary_container),
-                Ui.dp(this, 20f).toFloat()
-            )
+            Ui.rounded(Ui.color(this, R.color.app_secondary_container), Ui.dp(this, 15f).toFloat())
         )
-        val pill = FrameLayout.LayoutParams(Ui.dp(this, 64f), Ui.dp(this, 40f))
-        pill.leftMargin = Ui.dp(this, 4f)
-        pill.topMargin = Ui.dp(this, 4f)
+        val pill = FrameLayout.LayoutParams(Ui.dp(this, NAV_PILL), Ui.dp(this, 30f))
+        pill.topMargin = Ui.dp(this, 8f)
         nav!!.addView(navIndicator, pill)
         val navRow = Ui.horizontal(this)
         for (i in pages.indices) {
             val index = i
             val item = Ui.vertical(this)
-            item.setGravity(Gravity.CENTER)
+            item.setGravity(Gravity.CENTER_HORIZONTAL)
+            item.setPadding(0, Ui.dp(this, 8f), 0, Ui.dp(this, 8f))
             val iconBox = FrameLayout(this)
-            val icon = Ui.icon(this, pages[i].icon(), R.color.app_on_surface_variant, 24f)
+            val icon = Ui.icon(this, pages[i].icon(), R.color.app_on_surface_variant, 22f)
             iconBox.addView(
-                icon, FrameLayout.LayoutParams(
-                    Ui.dp(this, 24f), Ui.dp(this, 24f),
-                    Gravity.CENTER
-                )
+                icon, FrameLayout.LayoutParams(Ui.dp(this, 22f), Ui.dp(this, 22f), Gravity.CENTER)
             )
-            // Icons only: the names stay as the description and the long-press tooltip.
-            item.addView(iconBox, LinearLayout.LayoutParams(Ui.dp(this, 64f), Ui.dp(this, 40f)))
-            item.setMinimumHeight(Ui.dp(this, 48f))
+            item.addView(iconBox, LinearLayout.LayoutParams(Ui.dp(this, NAV_PILL), Ui.dp(this, 30f)))
+            val label = Ui.single(Ui.text(this, pages[i].navTitle(), 11f, R.color.app_on_surface_variant))
+            label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            item.addView(label, Ui.margins(Ui.wrap(), this, 0f, 3f, 0f, 0f))
             item.setOnClickListener(View.OnClickListener { v: View? -> select(index) })
-            Ui.press(item)
             item.setContentDescription(pages[i].navTitle())
-            item.setTooltipText(pages[i].navTitle())
             navIcons[i] = icon
             navButtons[i] = item
-            navRow.addView(
-                item, LinearLayout.LayoutParams(
-                    Ui.dp(this, 72f),
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
+            navLabels[i] = label
+            navRow.addView(item, Ui.weight(1f))
         }
         nav!!.addView(
             navRow, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
+        val divider = View(this)
+        divider.setBackgroundColor(Ui.color(this, R.color.app_outline))
+        nav!!.addView(divider, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, max(1, Ui.dp(this, 1f))))
         body.addView(
             nav, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
             )
         )
         fabSlot = FrameLayout(this)
@@ -952,8 +960,8 @@ class MainActivity : Activity() {
         // The keyboard covers the navigation bar, so it replaces that padding instead of adding.
         val typing = ime > bottom
         nav!!.setVisibility(if (typing) View.GONE else View.VISIBLE)
-        (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin = bottom + Ui.dp(this, 12f)
-        nav!!.requestLayout()
+        navInset = bottom
+        nav!!.setPadding(0, 0, 0, bottom)
         content!!.setPadding(0, 0, 0, if (typing) ime else 0)
         updateNavSpace()
         return insets
@@ -1016,11 +1024,7 @@ class MainActivity : Activity() {
     /** The floating action sits above the navigation, at its end.  */
     private fun placeFloatingAction() {
         val params = fabSlot!!.getLayoutParams() as FrameLayout.LayoutParams
-        val navBottom = (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin
-        val bottom = if (nav!!.getVisibility() == View.VISIBLE)
-            navBottom + nav!!.getHeight() + Ui.dp(this, 12f)
-        else
-            navBottom
+        val bottom = Ui.dp(this, 12f) + if (nav!!.getVisibility() == View.VISIBLE) nav!!.getHeight() else navInset
         if (params.bottomMargin == bottom && params.rightMargin == Ui.dp(this, 16f)) return
         params.bottomMargin = bottom
         params.rightMargin = Ui.dp(this, 16f)
@@ -1063,6 +1067,7 @@ class MainActivity : Activity() {
         private const val REQUEST_NOTIFICATIONS = 45
         const val REQUEST_TEXT_EXPORT: Int = 46
         private const val STATE_TAB = "tab"
+        private const val NAV_PILL = 56f
 
         /** For the launcher shortcut, which opens the panel without going through this activity.  */
         fun webPanelUrl(context: Context): String {
