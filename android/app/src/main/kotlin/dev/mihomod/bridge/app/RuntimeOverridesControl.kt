@@ -55,12 +55,12 @@ internal object RuntimeOverridesControl {
         "prefer" to "dns.prefer",
         "dns_hijack" to "dns.dns-hijack",
         "ns" to "dns.ns",
-        "core_ns" to "dns.core-ns",
+        "base_ns" to "dns.base-ns",
         "proxy_ns" to "dns.proxy-ns",
         "update_ns" to "dns.update-ns",
         "cache_algorithm" to "dns.cache.algorithm",
-        "fake_ip_v4" to "dns.fake-ip.ipv4",
-        "fake_ip_v6" to "dns.fake-ip.ipv6",
+        "fake_ip_v4" to "dns.fake-ip.ipv4-range",
+        "fake_ip_v6" to "dns.fake-ip.ipv6-range",
         "fake_ip_mode" to "dns.fake-ip.mode"
     )
 
@@ -77,7 +77,7 @@ internal object RuntimeOverridesControl {
     private val DIRECT_DB_TO_KEY = linkedMapOf(
         "mode" to ("mode" to "general"),
         "log-level" to ("log-level" to "general"),
-        "find-process-mode" to ("find-process-mode" to "general"),
+        "find-process" to ("find-process" to "general"),
         "sniffing" to ("sniffing" to "general"),
         "unified-delay" to ("unified-delay" to "general"),
         "allow-lan" to ("allow-lan" to "general"),
@@ -476,7 +476,7 @@ internal object RuntimeOverridesControl {
     fun keyDisplayName(context: Context, key: String): String = when (key) {
         "mode" -> "Mode"
         "log-level" -> "Log Level"
-        "find-process-mode" -> context.getString(R.string.core_find_process_mode)
+        "find-process" -> context.getString(R.string.core_find_process_mode)
         "sniffing" -> context.getString(R.string.core_sniffing)
         "unified-delay" -> "Unified Delay"
         "allow-lan" -> context.getString(R.string.core_allow_lan)
@@ -498,12 +498,12 @@ internal object RuntimeOverridesControl {
         "dns.prefer" -> "DNS Prefer"
         "dns.dns-hijack" -> context.getString(R.string.vpn_dns_hijack)
         "dns.ns" -> "DNS Nameservers"
-        "dns.core-ns" -> "Bootstrap / Core NS"
+        "dns.base-ns" -> "Base NS"
         "dns.proxy-ns" -> "Proxy NS"
         "dns.update-ns" -> "Update NS"
         "dns.cache.algorithm" -> "DNS Cache Algorithm"
-        "dns.fake-ip.ipv4" -> "Fake-IP IPv4"
-        "dns.fake-ip.ipv6" -> "Fake-IP IPv6"
+        "dns.fake-ip.ipv4-range" -> "Fake-IP IPv4"
+        "dns.fake-ip.ipv6-range" -> "Fake-IP IPv6"
         "dns.fake-ip.mode" -> "Fake-IP Allocation"
         else -> key
     }
