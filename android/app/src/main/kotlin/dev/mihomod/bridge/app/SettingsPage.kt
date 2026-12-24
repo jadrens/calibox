@@ -765,10 +765,10 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         sniffing = coreSwitch(a.getString(R.string.core_sniffing), "sniffing", true)
         coreCard!!.addView(Ui.label(a, a.getString(R.string.core_find_process_mode)))
         findProcessMode = Segmented(a).options(
-            arrayOf<String>("strict", "always", "off"),
-            arrayOf<String>("Strict", "Always", "Off")
+            arrayOf<String>("on-demand", "always", "off"),
+            arrayOf<String>("On demand", "Always", "Off")
         )
-            .listener(SegmentListener { value: String? -> patch(jsonOf("find-process-mode", value)) })
+            .listener(SegmentListener { value: String? -> patch(jsonOf("find-process", value)) })
         coreCard!!.addView(findProcessMode, Ui.matchWidth())
         coreCard!!.addView(Ui.label(a, "TUN"))
         tunSwitch = Ui.switchRow(a, a.getString(R.string.core_tun_enable))
@@ -950,7 +950,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         if (config.has("unified-delay")) {
             Prefs.get(activity).edit().putBoolean(Prefs.UNIFIED_DELAY, unified).apply()
         }
-        findProcessMode!!.select(config.optString("find-process-mode", "strict").lowercase())
+        findProcessMode!!.select(config.optString("find-process", "on-demand"))
         val tun = config.optJSONObject("tun")
         val vpnMode = VpnCore.vpnMode(activity)
         tunSwitch!!.setChecked(tun != null && tun.optBoolean("enable"))
