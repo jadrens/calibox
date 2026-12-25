@@ -21,11 +21,13 @@ fn labels(zh: bool) -> TrayLabels {
             stop_core: "停止内核",
             restart_core: "重启内核",
             mode: "出站模式",
-            mode_rule: "规则模式 (Rule)",
-            mode_global: "全局模式 (Global)",
-            mode_direct: "直连模式 (Direct)",
+            mode_rule: "规则模式",
+            mode_global: "全局模式",
+            mode_direct: "直连模式",
             sys_proxy: "系统代理",
-            tun_mode: "TUN 虚拟网卡",
+            sys_proxy_pending: "系统代理（启动后生效）",
+            tun_mode: "虚拟网卡 (TUN)",
+            tun_mode_pending: "虚拟网卡（启动后生效）",
             profiles: "配置文件",
             proxies: "策略组快切",
             copy_env: "复制终端代理命令",
@@ -43,7 +45,9 @@ fn labels(zh: bool) -> TrayLabels {
             mode_global: "Global Mode",
             mode_direct: "Direct Mode",
             sys_proxy: "System Proxy",
+            sys_proxy_pending: "System Proxy (on start)",
             tun_mode: "TUN Mode",
+            tun_mode_pending: "TUN Mode (on start)",
             profiles: "Profiles",
             proxies: "Proxy Groups",
             copy_env: "Copy Proxy Env Command",
@@ -63,7 +67,9 @@ struct TrayLabels {
     mode_global: &'static str,
     mode_direct: &'static str,
     sys_proxy: &'static str,
+    sys_proxy_pending: &'static str,
     tun_mode: &'static str,
+    tun_mode_pending: &'static str,
     profiles: &'static str,
     proxies: &'static str,
     copy_env: &'static str,
@@ -195,8 +201,10 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     let zh = settings.language.starts_with("zh");
     let l = labels(zh);
     let core_running = state.core_status.lock().await.state == CoreRunState::Running;
-    let sys_enabled = *state.system_proxy_managed.lock().await;
-    let tun_enabled = settings.tun_enabled.unwrap_or(false);
+    let sys_pref = settings.system_proxy_enabled;
+    let sys_active = core_running && *state.system_proxy_managed.lock().await;
+    let tun_pref = settings.tun_enabled.unwrap_or(false);
+    let tun_active = core_running && tun_pref;
     let profiles = profile_store::list_profiles(&state.paths)
         .await
         .unwrap_or_default();
@@ -248,17 +256,25 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     menu.append(&CheckMenuItem::with_id(
         app,
         "toggle:sysproxy",
-        l.sys_proxy,
+        if sys_pref && !core_running {
+            l.sys_proxy_pending
+        } else {
+            l.sys_proxy
+        },
         true,
-        sys_enabled,
+        sys_active || sys_pref,
         None::<&str>,
     )?)?;
     menu.append(&CheckMenuItem::with_id(
         app,
         "toggle:tun",
-        l.tun_mode,
-        cfg!(target_os = "linux"),
-        tun_enabled,
+        if tun_pref && !core_running {
+            l.tun_mode_pending
+        } else {
+            l.tun_mode
+        },
+        cfg!(any(target_os = "linux", target_os = "windows")),
+        tun_active || tun_pref,
         None::<&str>,
     )?)?;
 
@@ -376,7 +392,7 @@ async fn handle_tray_menu_event(app: &AppHandle, id: &str) {
             let _ = manager::restart_core(app, &state).await;
         }
         "toggle:sysproxy" => {
-            let cur = *state.system_proxy_managed.lock().await;
+            let cur = state.settings.lock().await.system_proxy_enabled;
             let _ = sysproxy::set_system_proxy(app, &state, !cur).await;
         }
         "toggle:tun" => {

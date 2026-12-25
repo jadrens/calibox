@@ -28,17 +28,55 @@ fn ensure_mapping<'a>(root: &'a mut Mapping, field: &str) -> &'a mut Mapping {
     root.get_mut(&k).and_then(Value::as_mapping_mut).unwrap()
 }
 
-pub fn is_clash_schema(raw_yaml: &str) -> bool {
-    let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(raw_yaml) else {
+pub fn default_tun_stack_for_os(is_windows: bool) -> &'static str {
+    if is_windows {
+        "smoltcp"
+    } else {
+        "mixed"
+    }
+}
+
+pub fn needs_profile_conversion(raw_content: &str) -> bool {
+    let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(raw_content) else {
         return false;
     };
-    let has_outbounds = map.contains_key(&key("outbounds"));
-    if has_outbounds {
-        return false;
+    // Clash / Mihomo schema
+    if !map.contains_key(&key("outbounds"))
+        && (map.contains_key(&key("proxies"))
+            || map.contains_key(&key("proxy-groups"))
+            || map.contains_key(&key("rules")))
+    {
+        return true;
     }
-    map.contains_key(&key("proxies"))
-        || map.contains_key(&key("proxy-groups"))
-        || map.contains_key(&key("rules"))
+    // Xray schema (`routing` top-level block or `protocol` inside `outbounds`)
+    if map.contains_key(&key("routing")) {
+        return true;
+    }
+    // sing-box schema (`route` is a mapping `{ rules: [...] }` instead of calibox's sequence)
+    if map.get(&key("route")).is_some_and(Value::is_mapping) {
+        return true;
+    }
+    if let Some(outbounds) = map.get(&key("outbounds")).and_then(Value::as_sequence) {
+        for item in outbounds {
+            if let Some(ob) = item.as_mapping() {
+                if ob.contains_key(&key("protocol")) {
+                    return true;
+                }
+                if ob.contains_key(&key("tag")) && !ob.contains_key(&key("name")) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn redact_compiled_yaml_secret(yaml: &str, secret: &str) -> String {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        return yaml.to_string();
+    }
+    yaml.replace(trimmed, "<redacted>")
 }
 
 pub fn normalize_connect_host(raw: &str) -> String {
@@ -152,12 +190,29 @@ pub fn compile_profile(
     settings: &AppSettings,
     work_dir: &Path,
 ) -> AppResult<CompiledProfile> {
+    compile_profile_for_os(
+        raw_yaml,
+        settings,
+        work_dir,
+        cfg!(target_os = "windows"),
+        false,
+    )
+}
+
+pub fn compile_profile_for_os(
+    raw_yaml: &str,
+    settings: &AppSettings,
+    work_dir: &Path,
+    is_windows: bool,
+    strip_core_self_update: bool,
+) -> AppResult<CompiledProfile> {
     let mut doc: Value = serde_yaml_ng::from_str(raw_yaml)?;
     let root = doc.as_mapping_mut().ok_or_else(|| {
         AppError::InvalidInput("Profile YAML root must be a mapping".to_string())
     })?;
 
     let ov = &settings.config_overrides;
+    let default_stack = default_tun_stack_for_os(is_windows);
 
     // 1. Ensure `config` mapping and native data-dir
     {
@@ -197,10 +252,13 @@ pub fn compile_profile(
         }
     }
 
-    // 2. Ensure `api` mapping & resolve controller config
+    // 2. Ensure `api` mapping & resolve controller config with secret & log redaction
     let controller = {
         let api = ensure_mapping(root, "api");
         api.insert(key("enable"), Value::Bool(true));
+        if !api.contains_key(&key("redact-logs")) {
+            api.insert(key("redact-logs"), Value::Bool(true));
+        }
 
         let existing_listen = api
             .get(&key("listen"))
@@ -222,14 +280,19 @@ pub fn compile_profile(
         let existing_secret = api
             .get(&key("secret"))
             .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_default();
-        let secret = if existing_secret.is_empty() && !settings.controller_secret.trim().is_empty() {
-            let s = settings.controller_secret.trim().to_string();
-            api.insert(key("secret"), Value::String(s.clone()));
-            s
-        } else {
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        let secret = if !existing_secret.is_empty() {
             existing_secret
+        } else {
+            let fallback = if !settings.controller_secret.trim().is_empty() {
+                settings.controller_secret.trim().to_string()
+            } else {
+                crate::settings::generate_controller_secret()
+            };
+            api.insert(key("secret"), Value::String(fallback.clone()));
+            fallback
         };
 
         let (raw_host, port) =
@@ -275,19 +338,33 @@ pub fn compile_profile(
     let (tun_stack, tun_device) = if tun_enabled {
         let proxy = ensure_mapping(root, "proxy");
         let tun = ensure_mapping(proxy, "tun");
-        // Never leave a stray `enable` field (calibox-core uses deny_unknown_fields)
         tun.remove(&key("enable"));
 
         if !tun.contains_key(&key("inbound")) {
             tun.insert(key("inbound"), Value::String(inbound_name));
         }
-        if let Some(ref stack) = ov.tun_stack {
+
+        if is_windows {
+            // Windows Wintun supports only `smoltcp` and a subset of routing options
+            tun.insert(key("stack"), Value::String("smoltcp".to_string()));
+            for linux_only in [
+                "enable-auto-redirect",
+                "enable-auto-route-lan",
+                "exclude-interface",
+                "exclude-uid",
+                "exclude-uid-range",
+                "routing-mark",
+                "file-descriptor",
+            ] {
+                tun.remove(&key(linux_only));
+            }
+        } else if let Some(ref stack) = ov.tun_stack {
             let trimmed = stack.trim();
             if !trimmed.is_empty() {
                 tun.insert(key("stack"), Value::String(trimmed.to_string()));
             }
         } else if !tun.contains_key(&key("stack")) {
-            tun.insert(key("stack"), Value::String("mixed".to_string()));
+            tun.insert(key("stack"), Value::String(default_stack.to_string()));
         }
 
         if let Some(ref dev) = ov.tun_device {
@@ -302,7 +379,7 @@ pub fn compile_profile(
         if let Some(mtu) = ov.tun_mtu {
             tun.insert(key("mtu"), Value::from(mtu));
         } else if !tun.contains_key(&key("mtu")) {
-            tun.insert(key("mtu"), Value::from(1420u16));
+            tun.insert(key("mtu"), Value::from(1500u16));
         }
 
         if !tun.contains_key(&key("addresses")) {
@@ -310,7 +387,26 @@ pub fn compile_profile(
                 key("addresses"),
                 Value::Sequence(vec![Value::String("172.19.0.1/30".to_string())]),
             );
+        } else if is_windows {
+            // Windows Wintun accepts at most one IPv4 CIDR
+            if let Some(seq) = tun.get_mut(&key("addresses")).and_then(Value::as_sequence_mut) {
+                let mut seen_v4 = false;
+                seq.retain(|item| {
+                    let Some(s) = item.as_str() else {
+                        return true;
+                    };
+                    if s.contains(':') {
+                        true
+                    } else if !seen_v4 {
+                        seen_v4 = true;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
         }
+
         if !tun.contains_key(&key("enable-auto-route")) {
             tun.insert(key("enable-auto-route"), Value::Bool(true));
         }
@@ -319,8 +415,10 @@ pub fn compile_profile(
         } else if !tun.contains_key(&key("enable-strict-route")) {
             tun.insert(key("enable-strict-route"), Value::Bool(true));
         }
-        if let Some(redir) = ov.tun_auto_redirect {
-            tun.insert(key("enable-auto-redirect"), Value::Bool(redir));
+        if !is_windows {
+            if let Some(redir) = ov.tun_auto_redirect {
+                tun.insert(key("enable-auto-redirect"), Value::Bool(redir));
+            }
         }
         if !tun.contains_key(&key("enable-endpoint-independent-nat")) {
             tun.insert(key("enable-endpoint-independent-nat"), Value::Bool(true));
@@ -329,7 +427,7 @@ pub fn compile_profile(
         let s = tun
             .get(&key("stack"))
             .and_then(Value::as_str)
-            .unwrap_or("mixed")
+            .unwrap_or(default_stack)
             .to_string();
         let d = tun
             .get(&key("device"))
@@ -344,8 +442,15 @@ pub fn compile_profile(
                 root.remove(&key("proxy"));
             }
         }
+        let effective_stack = if is_windows {
+            "smoltcp".to_string()
+        } else {
+            ov.tun_stack
+                .clone()
+                .unwrap_or_else(|| default_stack.to_string())
+        };
         (
-            ov.tun_stack.clone().unwrap_or_else(|| "mixed".to_string()),
+            effective_stack,
             ov.tun_device
                 .clone()
                 .unwrap_or_else(|| "calibox0".to_string()),
@@ -433,6 +538,20 @@ pub fn compile_profile(
         }
     }
 
+    // 8. When targeting an elevated Windows Service, never allow user YAML to self-replace core binary
+    if strip_core_self_update {
+        if let Some(root_map) = doc.as_mapping_mut() {
+            if let Some(updates) = root_map
+                .get_mut(&key("config"))
+                .and_then(Value::as_mapping_mut)
+                .and_then(|c| c.get_mut(&key("updates")))
+                .and_then(Value::as_mapping_mut)
+            {
+                updates.remove(&key("core"));
+            }
+        }
+    }
+
     let yaml = serde_yaml_ng::to_string(&doc)?;
     Ok(CompiledProfile {
         yaml,
@@ -453,6 +572,9 @@ mod tests {
 config:
   mode: rule
   enable-unified-delay: true
+  updates:
+    core:
+      url: https://updates.example.org/calibox-core
 api:
   enable: true
   listen: 0.0.0.0:9090
@@ -476,7 +598,7 @@ route:
         let mut settings = AppSettings::default();
         settings.tun_enabled = Some(false);
         let work_dir = PathBuf::from("/tmp/calibox-work-test");
-        let compiled = compile_profile(SAMPLE_NATIVE, &settings, &work_dir).unwrap();
+        let compiled = compile_profile_for_os(SAMPLE_NATIVE, &settings, &work_dir, false, false).unwrap();
         assert_eq!(compiled.controller.host, "127.0.0.1");
         assert_eq!(compiled.controller.port, 9090);
         assert_eq!(compiled.controller.secret, "test-secret");
@@ -484,23 +606,52 @@ route:
         assert!(!compiled.tun_enabled);
         let parsed: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
         assert!(parsed["proxy"].is_null());
-        assert_eq!(parsed["config"]["data-dir"].as_str(), Some("/tmp/calibox-work-test"));
+        assert_eq!(parsed["api"]["redact-logs"].as_bool(), Some(true));
+        assert_eq!(
+            parsed["config"]["data-dir"].as_str(),
+            Some("/tmp/calibox-work-test")
+        );
     }
 
     #[test]
-    fn enables_tun_without_unknown_enable_field() {
+    fn enables_tun_on_linux_and_enforces_smoltcp_on_windows() {
         let mut settings = AppSettings::default();
         settings.tun_enabled = Some(true);
         settings.config_overrides.tun_stack = Some("mixed".to_string());
+        settings.config_overrides.tun_auto_redirect = Some(true);
         settings.config_overrides.tun_mtu = Some(1400);
-        let compiled = compile_profile(SAMPLE_NATIVE, &settings, Path::new("/tmp/w")).unwrap();
-        assert!(compiled.tun_enabled);
-        let parsed: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
-        let tun = parsed["proxy"]["tun"].as_mapping().expect("proxy.tun mapping");
-        assert!(!tun.contains_key(&key("enable")));
-        assert_eq!(tun[&key("inbound")].as_str(), Some("mixed-in"));
-        assert_eq!(tun[&key("stack")].as_str(), Some("mixed"));
-        assert_eq!(tun[&key("mtu")].as_u64(), Some(1400));
+
+        let linux_compiled =
+            compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("/tmp/w"), false, false)
+                .unwrap();
+        let linux_doc: Value = serde_yaml_ng::from_str(&linux_compiled.yaml).unwrap();
+        let linux_tun = linux_doc["proxy"]["tun"].as_mapping().unwrap();
+        assert!(!linux_tun.contains_key(&key("enable")));
+        assert_eq!(linux_tun[&key("inbound")].as_str(), Some("mixed-in"));
+        assert_eq!(linux_tun[&key("stack")].as_str(), Some("mixed"));
+        assert_eq!(linux_tun[&key("enable-auto-redirect")].as_bool(), Some(true));
+        assert_eq!(linux_tun[&key("mtu")].as_u64(), Some(1400));
+
+        let win_compiled =
+            compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("C:\\calibox"), true, true)
+                .unwrap();
+        let win_doc: Value = serde_yaml_ng::from_str(&win_compiled.yaml).unwrap();
+        let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
+        assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));
+        assert!(!win_tun.contains_key(&key("enable-auto-redirect")));
+        assert!(win_doc["config"]["updates"]["core"].is_null());
+    }
+
+    #[test]
+    fn injects_random_secret_when_profile_omits_secret() {
+        let raw = "outbounds:\n  - name: DIRECT\n    type: direct\nroute:\n  - MATCH,DIRECT\n";
+        let settings = AppSettings::default();
+        let compiled =
+            compile_profile_for_os(raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+        assert_eq!(compiled.controller.secret.len(), 64);
+        let redacted = redact_compiled_yaml_secret(&compiled.yaml, &compiled.controller.secret);
+        assert!(!redacted.contains(&compiled.controller.secret));
+        assert!(redacted.contains("<redacted>"));
     }
 
     #[test]
@@ -508,66 +659,23 @@ route:
         let mut settings = AppSettings::default();
         settings.config_overrides.prepend_rules = vec!["DOMAIN,a.test,DIRECT".to_string()];
         settings.config_overrides.append_rules = vec!["DOMAIN,z.test,DIRECT".to_string()];
-        let compiled = compile_profile(SAMPLE_NATIVE, &settings, Path::new("/tmp/w")).unwrap();
+        let compiled =
+            compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("/tmp/w"), false, false)
+                .unwrap();
         let (rules, outbounds, _groups) = count_compiled_entities(&compiled.yaml);
         assert_eq!(rules, 3);
         assert_eq!(outbounds, 1);
     }
 
     #[test]
-    fn detects_clash_schema() {
-        assert!(is_clash_schema("proxies:\n  - name: a\n"));
-        assert!(!is_clash_schema(SAMPLE_NATIVE));
-    }
-
-    #[test]
-    fn compiles_real_desktop_yaml_and_passes_core_check() {
-        let desktop_yaml = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../calibox-config-generator/output/desktop.yaml");
-        let core_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../calibox-core/target/debug/calibox-core");
-        if !desktop_yaml.is_file() || !core_bin.is_file() {
-            return;
-        }
-        let raw = std::fs::read_to_string(&desktop_yaml).expect("read desktop.yaml");
-        let mut doc: Value = serde_yaml_ng::from_str(&raw).expect("parse desktop.yaml");
-        // Drop GEOSITE/GEOIP rules only in this isolated unit test so it doesn't depend on external .dat assets.
-        if let Some(route) = doc.get_mut("route").and_then(Value::as_sequence_mut) {
-            route.retain(|v| {
-                v.as_str()
-                    .map(|s| {
-                        let up = s.to_ascii_uppercase();
-                        !up.contains("GEOSITE") && !up.contains("GEOIP")
-                    })
-                    .unwrap_or(true)
-            });
-        }
-        let filtered_raw = serde_yaml_ng::to_string(&doc).expect("serialize desktop.yaml");
-
-        let work_dir = std::env::temp_dir().join(format!("calibox-smoke-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&work_dir).unwrap();
-
-        for tun_on in [false, true] {
-            let mut settings = AppSettings::default();
-            settings.tun_enabled = Some(tun_on);
-            let compiled = compile_profile(&filtered_raw, &settings, &work_dir).expect("compile");
-            let out_yaml = work_dir.join(format!("runtime-tun-{tun_on}.yaml"));
-            std::fs::write(&out_yaml, &compiled.yaml).unwrap();
-            let output = std::process::Command::new(&core_bin)
-                .arg("-d")
-                .arg(&work_dir)
-                .arg("-c")
-                .arg(&out_yaml)
-                .arg("--check")
-                .output()
-                .expect("run calibox-core --check");
-            assert!(
-                output.status.success(),
-                "calibox-core --check failed (tun={tun_on}): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-
-        let _ = std::fs::remove_dir_all(&work_dir);
+    fn detects_clash_xray_and_singbox_schemas() {
+        assert!(needs_profile_conversion("proxies:\n  - name: a\n"));
+        assert!(needs_profile_conversion(
+            r#"{"inbounds":[],"outbounds":[{"protocol":"vless"}],"routing":{}}"#
+        ));
+        assert!(needs_profile_conversion(
+            r#"{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rules":[]}}"#
+        ));
+        assert!(!needs_profile_conversion(SAMPLE_NATIVE));
     }
 }

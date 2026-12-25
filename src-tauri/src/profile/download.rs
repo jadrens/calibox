@@ -129,7 +129,10 @@ pub async fn download_subscription(
 
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
-        .user_agent("calibox-desktop/0.1.0");
+        .user_agent(concat!(
+            "calibox-desktop/",
+            env!("CALIBOX_DESKTOP_VERSION")
+        ));
 
     match download_proxy.mode {
         DownloadProxyMode::Direct => {
@@ -162,8 +165,9 @@ pub async fn download_subscription(
     }
 
     let resp = req.send().await.map_err(|e| {
-        emit_progress(app, profile_id, "error", 0, None, Some(e.to_string()));
-        AppError::Http(e)
+        let safe = e.without_url();
+        emit_progress(app, profile_id, "error", 0, None, Some(safe.to_string()));
+        AppError::Http(safe)
     })?;
 
     if !resp.status().is_success() {

@@ -32,24 +32,25 @@ pub async fn list_profiles(paths: &AppPaths) -> AppResult<Vec<ProfileMeta>> {
 }
 
 pub async fn save_profiles_index(paths: &AppPaths, list: &[ProfileMeta]) -> AppResult<()> {
-    tokio::fs::create_dir_all(&paths.profiles_dir).await?;
-    let index = paths.profiles_index_file();
-    let tmp = index.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(list)?;
-    tokio::fs::write(&tmp, json.as_bytes()).await?;
-    tokio::fs::rename(&tmp, &index).await?;
+    let index = paths.profiles_index_file();
+    tokio::task::spawn_blocking(move || {
+        crate::settings::write_private_file_sync(&index, json.as_bytes())
+    })
+    .await
+    .map_err(|e| AppError::Profile(format!("Failed to write profiles index: {e}")))??;
     Ok(())
 }
 
 pub async fn write_profile_file_atomic(paths: &AppPaths, id: &str, yaml: &str) -> AppResult<u64> {
     validate_profile_id(id)?;
-    tokio::fs::create_dir_all(&paths.profiles_dir).await?;
     let file = paths.profile_yaml_file(id);
-    let tmp = file.with_extension("yaml.tmp");
-    let bytes = yaml.as_bytes();
-    tokio::fs::write(&tmp, bytes).await?;
-    tokio::fs::rename(&tmp, &file).await?;
-    Ok(bytes.len() as u64)
+    let owned = yaml.as_bytes().to_vec();
+    let len = owned.len() as u64;
+    tokio::task::spawn_blocking(move || crate::settings::write_private_file_sync(&file, &owned))
+        .await
+        .map_err(|e| AppError::Profile(format!("Failed to write profile file: {e}")))??;
+    Ok(len)
 }
 
 pub async fn read_profile_yaml(paths: &AppPaths, id: &str) -> AppResult<String> {

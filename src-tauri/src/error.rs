@@ -13,7 +13,7 @@ pub enum AppError {
     Json(#[from] serde_json::Error),
 
     #[error("HTTP error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
 
     #[error("Core error: {0}")]
     Core(String),
@@ -31,6 +31,12 @@ pub enum AppError {
     SysProxy(String),
 }
 
+impl From<reqwest::Error> for AppError {
+    fn from(err: reqwest::Error) -> Self {
+        Self::Http(err.without_url())
+    }
+}
+
 impl Serialize for AppError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -41,3 +47,26 @@ impl Serialize for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn strips_sensitive_urls_from_http_errors() {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(50))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let err = client
+            .get("http://127.0.0.1:1/subscribe?token=super-secret-sub-token")
+            .send()
+            .await
+            .expect_err("port 1 should refuse connection");
+        let app_err = AppError::from(err);
+        let msg = app_err.to_string();
+        assert!(!msg.contains("super-secret-sub-token"), "leaked token in error: {msg}");
+        assert!(!msg.contains("/subscribe"), "leaked path in error: {msg}");
+    }
+}

@@ -9,12 +9,41 @@ mod sysproxy;
 mod tray;
 mod tun;
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use state::{AppPaths, AppState, DeepLinkImportPayload, WindowGeometry};
+
+pub fn handle_early_cli_args() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first().map(String::as_str)?;
+    match first {
+        "--sysproxy-guard" => {
+            if args.len() >= 3 {
+                sysproxy::run_sysproxy_guard_process(Path::new(&args[1]), Path::new(&args[2]));
+            }
+            Some(0)
+        }
+        #[cfg(target_os = "windows")]
+        "--windows-setup-service" => {
+            match platform::windows::run_windows_setup_service_elevated(&args[1..]) {
+                Ok(()) => Some(0),
+                Err(_) => Some(1),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        "--windows-ctrl-break" => {
+            if let Some(pid) = args.get(1).and_then(|s| s.parse::<u32>().ok()) {
+                let _ = platform::windows::send_ctrl_break_in_helper_process(pid);
+            }
+            Some(0)
+        }
+        _ => None,
+    }
+}
 
 fn parse_deep_link_url(raw: &str) -> Option<DeepLinkImportPayload> {
     let parsed = url::Url::parse(raw.trim()).ok()?;
@@ -26,15 +55,19 @@ fn parse_deep_link_url(raw: &str) -> Option<DeepLinkImportPayload> {
     let mut name = None;
     for (k, v) in parsed.query_pairs() {
         match k.as_ref() {
-            "url" if !v.trim().is_empty() => target_url = Some(v.into_owned()),
-            "name" if !v.trim().is_empty() => name = Some(v.into_owned()),
+            "url" if !v.trim().is_empty() => target_url = Some(v.trim().to_string()),
+            "name" if !v.trim().is_empty() => name = Some(v.trim().to_string()),
             _ => {}
         }
     }
-    let url = target_url?;
+    let url_str = target_url?;
+    let target_parsed = url::Url::parse(&url_str).ok()?;
+    if !matches!(target_parsed.scheme(), "http" | "https") || target_parsed.host_str().is_none() {
+        return None;
+    }
     Some(DeepLinkImportPayload {
-        raw_url: raw.to_string(),
-        url,
+        raw_url: format!("{scheme}://import"),
+        url: url_str,
         name,
     })
 }
@@ -46,9 +79,14 @@ fn dispatch_deep_link(app: &AppHandle, raw: &str) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = handle.state::<AppState>();
-        state.pending_deep_links.lock().await.push(payload.clone());
-        let _ = handle.emit("deep-link-import", payload);
+        {
+            let mut pending = state.pending_deep_links.lock().await;
+            if !pending.iter().any(|p| p.url == payload.url) {
+                pending.push(payload.clone());
+            }
+        }
         show_or_recreate_main_window(&handle);
+        let _ = handle.emit("deep-link-import", payload);
     });
 }
 
@@ -61,7 +99,11 @@ pub fn hide_main_window_to_tray(app: &AppHandle) {
 pub fn enter_lightweight_mode_now(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         save_window_geometry(app, &window);
-        let _ = window.close();
+        if let Some(state) = app.try_state::<AppState>() {
+            let prev = state.minimize_to_tray_flag.swap(false, Ordering::SeqCst);
+            let _ = window.destroy();
+            state.minimize_to_tray_flag.store(prev, Ordering::SeqCst);
+        }
     }
 }
 
@@ -73,9 +115,9 @@ pub fn show_or_recreate_main_window(app: &AppHandle) {
         return;
     }
 
-    let geometry = app
-        .try_state::<AppState>()
-        .and_then(|s| tauri::async_runtime::block_on(async { s.settings.lock().await.window_geometry.clone() }));
+    let geometry = app.try_state::<AppState>().and_then(|s| {
+        tauri::async_runtime::block_on(async { s.settings.lock().await.window_geometry.clone() })
+    });
 
     let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Calibox")
@@ -114,9 +156,8 @@ fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
         maximized,
     };
 
-    if let Some(state) = app.try_state::<AppState>() {
+    if app.try_state::<AppState>().is_some() {
         let handle = app.clone();
-        let _ = state;
         tauri::async_runtime::spawn(async move {
             let s = handle.state::<AppState>();
             let mut guard = s.settings.lock().await;
@@ -130,9 +171,14 @@ pub fn quit_app_cleanly(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = handle.state::<AppState>();
-        state.quitting_flag.store(true, Ordering::SeqCst);
-        if *state.system_proxy_managed.lock().await {
-            let _ = sysproxy::set_system_proxy(&handle, &state, false).await;
+        if state.quitting_flag.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(window) = handle.get_webview_window("main") {
+            save_window_geometry(&handle, &window);
+        }
+        if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file() {
+            sysproxy::sync_system_proxy_with_core(&handle, &state, false).await;
         }
         let _ = core::manager::stop_core(&handle, &state).await;
         handle.exit(0);
@@ -150,11 +196,16 @@ pub fn run() {
 
     let paths = AppPaths::resolve();
     let _ = paths.ensure_dirs();
+    // Recover any stale system proxy left behind by an earlier crash or power loss
+    sysproxy::recover_stale_system_proxy(&paths);
+    #[cfg(target_os = "linux")]
+    platform::linux::fix_appimage_autostart_entry();
+
     let loaded_settings = settings::load_settings(&paths);
     let start_on_launch = loaded_settings.start_core_on_launch;
     let state = AppState::new(paths, loaded_settings);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_or_recreate_main_window(app);
             for arg in args {
@@ -170,7 +221,6 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_shell::init())
         .manage(state)
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -179,11 +229,16 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 if let Some(state) = app.try_state::<AppState>() {
-                    if !state.quitting_flag.load(Ordering::SeqCst)
-                        && state.minimize_to_tray_flag.load(Ordering::SeqCst)
-                    {
+                    if !state.quitting_flag.load(Ordering::SeqCst) {
                         api.prevent_close();
-                        let _ = window.hide();
+                        if state.minimize_to_tray_flag.load(Ordering::SeqCst) {
+                            if let Some(wv) = app.get_webview_window("main") {
+                                save_window_geometry(app, &wv);
+                            }
+                            let _ = window.hide();
+                        } else {
+                            quit_app_cleanly(app);
+                        }
                     }
                 }
             }
@@ -191,7 +246,6 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Register deep link handler
             let dl_handle = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
@@ -199,13 +253,11 @@ pub fn run() {
                 }
             });
 
-            // Initialize system tray
             let tray_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = tray::init_tray(&tray_handle).await;
             });
 
-            // Auto-start core if configured
             if start_on_launch {
                 let start_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
@@ -214,7 +266,6 @@ pub fn run() {
                 });
             }
 
-            // Periodic subscription auto-update scheduler (every 30 min)
             let upd_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
@@ -264,6 +315,7 @@ pub fn run() {
             commands::system::update_app_settings,
             commands::system::sync_outbound_mode,
             commands::system::sync_tray_proxies,
+            commands::system::sync_autostart_entry,
             commands::system::hide_to_tray,
             commands::system::enter_lightweight_mode,
             commands::system::quit_app,
@@ -280,6 +332,34 @@ pub fn run() {
             commands::system::webdav_upload_backup,
             commands::system::webdav_restore_backup,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Calibox desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Calibox desktop application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                sysproxy::recover_stale_system_proxy(&state.paths);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_deep_link_schemes_and_rejects_unsafe_target_urls() {
+        let valid = parse_deep_link_url(
+            "calibox://install-config?url=https%3A%2F%2Fexample.com%2Fsub.yaml&name=Main",
+        )
+        .expect("valid https subscription deep link");
+        assert_eq!(valid.url, "https://example.com/sub.yaml");
+        assert_eq!(valid.name.as_deref(), Some("Main"));
+        assert_eq!(valid.raw_url, "calibox://import");
+
+        assert!(parse_deep_link_url("clash://install-config?url=file:///etc/passwd").is_none());
+        assert!(parse_deep_link_url("calibox://install-config?url=javascript:alert(1)").is_none());
+        assert!(parse_deep_link_url("https://example.com/?url=https://a.test/s").is_none());
+    }
 }

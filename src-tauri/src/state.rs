@@ -33,11 +33,19 @@ impl AppPaths {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.config_dir)?;
-        std::fs::create_dir_all(&self.data_dir)?;
-        std::fs::create_dir_all(&self.profiles_dir)?;
-        std::fs::create_dir_all(&self.work_dir)?;
+        for dir in [&self.config_dir, &self.data_dir, &self.profiles_dir, &self.work_dir] {
+            std::fs::create_dir_all(dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+        }
         Ok(())
+    }
+
+    pub fn sysproxy_backup_file(&self) -> PathBuf {
+        self.work_dir.join(".desktop-sysproxy-backup.json")
     }
 
     pub fn settings_file(&self) -> PathBuf {
@@ -171,6 +179,8 @@ pub struct PlatformInfo {
 #[serde(rename_all = "camelCase")]
 pub struct SystemProxyStatus {
     pub enabled: bool,
+    #[serde(default)]
+    pub active: bool,
     pub host: String,
     pub port: u16,
     pub mode: String,
@@ -183,6 +193,7 @@ impl Default for SystemProxyStatus {
     fn default() -> Self {
         Self {
             enabled: false,
+            active: false,
             host: "127.0.0.1".to_string(),
             port: 7890,
             mode: "manual".to_string(),
@@ -209,9 +220,13 @@ impl Default for TunStatus {
     fn default() -> Self {
         Self {
             enabled: false,
-            supported: cfg!(target_os = "linux"),
+            supported: cfg!(any(target_os = "linux", target_os = "windows")),
             privilege_ready: false,
-            stack: "mixed".to_string(),
+            stack: if cfg!(target_os = "windows") {
+                "smoltcp".to_string()
+            } else {
+                "mixed".to_string()
+            },
             device: "calibox0".to_string(),
             capabilities: Vec::new(),
             hint: String::new(),
@@ -288,6 +303,7 @@ pub struct AppSettings {
     pub controller_port: u16,
     pub controller_secret: String,
     pub manual_controller: Option<ControllerConfig>,
+    pub system_proxy_enabled: bool,
     pub system_proxy_mode: String,
     pub system_proxy_bypass: String,
     pub pac_script: Option<String>,
@@ -314,8 +330,9 @@ impl Default for AppSettings {
             core_binary_path: None,
             controller_host: "127.0.0.1".to_string(),
             controller_port: 9090,
-            controller_secret: String::new(),
+            controller_secret: crate::settings::generate_controller_secret(),
             manual_controller: None,
+            system_proxy_enabled: false,
             system_proxy_mode: "manual".to_string(),
             system_proxy_bypass:
                 "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".to_string(),
@@ -519,6 +536,8 @@ pub struct AppState {
     pub profile_lock: Mutex<()>,
     pub active_proxy_port: Mutex<u16>,
     pub system_proxy_managed: Mutex<bool>,
+    pub sysproxy_guard_stdin: Mutex<Option<std::process::ChildStdin>>,
+    pub windows_service_managed: Mutex<bool>,
     pub pac_server_url: Mutex<Option<String>>,
     pub pac_shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
@@ -553,6 +572,8 @@ impl AppState {
             profile_lock: Mutex::new(()),
             active_proxy_port: Mutex::new(7890),
             system_proxy_managed: Mutex::new(false),
+            sysproxy_guard_stdin: Mutex::new(None),
+            windows_service_managed: Mutex::new(false),
             pac_server_url: Mutex::new(None),
             pac_shutdown_tx: Mutex::new(None),
             pending_deep_links: Mutex::new(Vec::new()),

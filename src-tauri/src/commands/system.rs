@@ -85,6 +85,7 @@ pub async fn update_app_settings(
     let (should_reload, proxy_changed, language_changed) = {
         let prev = state.settings.lock().await;
         settings.tun_enabled = prev.tun_enabled;
+        settings.system_proxy_enabled = prev.system_proxy_enabled;
         if settings.window_geometry.is_none() {
             settings.window_geometry = prev.window_geometry.clone();
         }
@@ -108,7 +109,8 @@ pub async fn update_app_settings(
         let _ = manager::reload_core_config(&app, &state).await;
     }
     if proxy_changed && *state.system_proxy_managed.lock().await {
-        let _ = sysproxy::set_system_proxy(&app, &state, true).await;
+        let core_running = state.core_status.lock().await.state == CoreRunState::Running;
+        sysproxy::sync_system_proxy_with_core(&app, &state, core_running).await;
     }
     if language_changed {
         crate::tray::rebuild_or_sync_tray(&app).await;
@@ -332,12 +334,15 @@ pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<Res
     const FILES: &[&str] = &[
         "geoip.dat",
         "geosite.dat",
+        "ASN.mmdb",
         "select.db",
-        "config.db",
-        "stats.db",
         "route.db",
+        "config.db",
+        "history.db",
+        "stat.db",
         "mitm.db",
         "cert.db",
+        "capture.db",
     ];
     let mut results = Vec::with_capacity(FILES.len());
     for name in FILES {
@@ -641,7 +646,14 @@ pub async fn webdav_upload_backup(
             resp.status()
         )));
     }
-    Ok(file_url)
+    Ok("ok".to_string())
+}
+
+#[tauri::command]
+pub async fn sync_autostart_entry() -> AppResult<()> {
+    #[cfg(target_os = "linux")]
+    crate::platform::linux::fix_appimage_autostart_entry();
+    Ok(())
 }
 
 #[tauri::command]

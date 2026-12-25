@@ -2,7 +2,9 @@ use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::core::compiler::{compile_profile, controller_base_url, count_compiled_entities};
+use crate::core::compiler::{
+    compile_profile, controller_base_url, count_compiled_entities, redact_compiled_yaml_secret,
+};
 use crate::core::manager;
 use crate::error::{AppError, AppResult};
 use crate::profile::{download, store};
@@ -416,9 +418,10 @@ pub async fn preview_compiled_profile(
     };
     let controller_url = controller_base_url(&controller);
     let (rules_count, outbounds_count, groups_count) = count_compiled_entities(&compiled.yaml);
+    let safe_yaml = redact_compiled_yaml_secret(&compiled.yaml, &compiled.controller.secret);
 
     Ok(CompiledProfilePreview {
-        yaml: compiled.yaml,
+        yaml: safe_yaml,
         proxy_port: compiled.proxy_port,
         controller_url,
         tun_enabled: compiled.tun_enabled,

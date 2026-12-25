@@ -67,7 +67,7 @@ pub async fn get_platform_info(state: State<'_, AppState>) -> AppResult<Platform
         Some(ref bin) => platform::check_core_privileges(bin),
         None => platform::PlatformCapabilities {
             platform: platform::PLATFORM_NAME,
-            tun_supported: cfg!(target_os = "linux"),
+            tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
             privilege_ready: false,
             capabilities_summary: Vec::new(),
             hint: format!("{} binary not located yet.", platform::CORE_BINARY_NAME),
