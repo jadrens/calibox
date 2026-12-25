@@ -23,7 +23,7 @@ concurrency:
 
 env:
   CALIBOX_CORE_REPO: jadrens/calibox-core
-  CALIBOX_CORE_REF: fd70248d4b7ddf0a9e12dd0dcbbfce2da862c7e8
+  CALIBOX_CORE_REF: 5a6881b05b305db02960de3744fa7e419e76eb87
   RUST_VERSION: 1.96.0
   CARGO_TERM_COLOR: never
 
