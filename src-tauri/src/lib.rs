@@ -8,6 +8,7 @@ mod state;
 mod sysproxy;
 mod tray;
 mod tun;
+mod window_placement;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -99,6 +100,7 @@ fn dispatch_deep_link(app: &AppHandle, raw: &str) {
 
 pub fn hide_main_window_to_tray(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        save_window_geometry(app, &window);
         let _ = window.hide();
     }
 }
@@ -117,6 +119,7 @@ pub fn enter_lightweight_mode_now(app: &AppHandle) {
 pub fn show_or_recreate_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        window_placement::clamp_existing_window_to_work_area(&window);
         let _ = window.show();
         let _ = window.set_focus();
         return;
@@ -126,27 +129,30 @@ pub fn show_or_recreate_main_window(app: &AppHandle) {
         tauri::async_runtime::block_on(async { s.settings.lock().await.window_geometry.clone() })
     });
 
-    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Calibox")
-        .min_inner_size(860.0, 620.0)
-        .resizable(true);
-
-    if let Some(geo) = geometry {
-        builder = builder.inner_size(geo.width.max(860) as f64, geo.height.max(620) as f64);
-        if let (Some(x), Some(y)) = (geo.x, geo.y) {
-            builder = builder.position(x as f64, y as f64);
-        }
-    } else {
-        builder = builder.inner_size(1180.0, 780.0).center();
-    }
+        .inner_size(
+            window_placement::DEFAULT_LOGICAL_WIDTH as f64,
+            window_placement::DEFAULT_LOGICAL_HEIGHT as f64,
+        )
+        .min_inner_size(
+            window_placement::MIN_LOGICAL_WIDTH as f64,
+            window_placement::MIN_LOGICAL_HEIGHT as f64,
+        )
+        .resizable(true)
+        .visible(false);
 
     if let Ok(window) = builder.build() {
+        window_placement::apply_initial_window_placement(&window, geometry.as_ref());
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
 fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
     let Ok(size) = window.inner_size() else {
         return;
     };
@@ -155,19 +161,36 @@ fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
     let height = (size.height as f64 / scale).round() as u32;
     let pos = window.outer_position().ok();
     let maximized = window.is_maximized().unwrap_or(false);
-    let geo = WindowGeometry {
-        width: width.max(860),
-        height: height.max(620),
-        x: pos.map(|p| (p.x as f64 / scale).round() as i32),
-        y: pos.map(|p| (p.y as f64 / scale).round() as i32),
-        maximized,
-    };
 
     if app.try_state::<AppState>().is_some() {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             let s = handle.state::<AppState>();
             let mut guard = s.settings.lock().await;
+            let geo = if maximized {
+                if let Some(prev) = guard.window_geometry.clone() {
+                    WindowGeometry {
+                        maximized: true,
+                        ..prev
+                    }
+                } else {
+                    WindowGeometry {
+                        width: window_placement::DEFAULT_LOGICAL_WIDTH,
+                        height: window_placement::DEFAULT_LOGICAL_HEIGHT,
+                        x: None,
+                        y: None,
+                        maximized: true,
+                    }
+                }
+            } else {
+                WindowGeometry {
+                    width: width.max(window_placement::MIN_LOGICAL_WIDTH),
+                    height: height.max(window_placement::MIN_LOGICAL_HEIGHT),
+                    x: pos.map(|p| (p.x as f64 / scale).round() as i32),
+                    y: pos.map(|p| (p.y as f64 / scale).round() as i32),
+                    maximized: false,
+                }
+            };
             guard.window_geometry = Some(geo);
             let _ = settings::save_settings(&s.paths, &guard);
         });
@@ -211,6 +234,7 @@ pub fn run() {
 
     let loaded_settings = settings::load_settings(&paths);
     let start_on_launch = loaded_settings.start_core_on_launch;
+    let initial_window_geometry = loaded_settings.window_geometry.clone();
     let state = AppState::new(paths, loaded_settings);
 
     let app = tauri::Builder::default()
@@ -253,6 +277,15 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
+
+            if let Some(main_window) = app.get_webview_window("main") {
+                window_placement::apply_initial_window_placement(
+                    &main_window,
+                    initial_window_geometry.as_ref(),
+                );
+                let _ = main_window.show();
+                let _ = main_window.set_focus();
+            }
 
             let dl_handle = handle.clone();
             app.deep_link().on_open_url(move |event| {
