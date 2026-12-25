@@ -1,9 +1,9 @@
+use chrono::Utc;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use chrono::Utc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
 use tokio::process::Command as AsyncCommand;
@@ -306,8 +306,8 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
     }
 
     let settings = state.settings.lock().await.clone();
-    let binary = resolve_binary_for_state(settings.core_binary_path.as_deref())
-        .map_err(AppError::Core)?;
+    let binary =
+        resolve_binary_for_state(settings.core_binary_path.as_deref()).map_err(AppError::Core)?;
 
     let (active_meta, raw_yaml) = {
         let _pguard = state.profile_lock.lock().await;
@@ -382,7 +382,9 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
             .await
             .map_err(|e| AppError::Core(format!("Failed to execute calibox-core --check: {e}")))?;
         if !check_out.status.success() {
-            let detail = String::from_utf8_lossy(&check_out.stderr).trim().to_string();
+            let detail = String::from_utf8_lossy(&check_out.stderr)
+                .trim()
+                .to_string();
             let err_msg = format!("Config check failed: {detail}");
             crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
             let mut status = state.core_status.lock().await;
@@ -420,8 +422,8 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
                 .map_err(AppError::Core)?;
             let _ = wait_for_controller_ready(&effective_controller, Duration::from_secs(6)).await;
             if !push_payload_reload(&effective_controller, &compiled.yaml).await {
-                let err_msg =
-                    "Windows service started, but applying profile configuration failed.".to_string();
+                let err_msg = "Windows service started, but applying profile configuration failed."
+                    .to_string();
                 crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
                 let mut status = state.core_status.lock().await;
                 status.state = CoreRunState::Error;

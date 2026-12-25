@@ -120,7 +120,9 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     let priv_copy_path = Path::new(PRIVILEGED_CORE_PATH);
     let priv_copy_state = if priv_copy_path.is_file() {
         match sha256_file(binary_path) {
-            Ok(cur) => evaluate_privileged_core_hash(&cur, sha256_file(priv_copy_path).ok().as_deref()),
+            Ok(cur) => {
+                evaluate_privileged_core_hash(&cur, sha256_file(priv_copy_path).ok().as_deref())
+            }
             Err(_) => PrivilegedCoreState::Missing,
         }
     } else {
@@ -185,12 +187,7 @@ trap - EXIT
 "#;
 
     let out = Command::new("pkexec")
-        .args([
-            "/bin/sh",
-            "-ceu",
-            script,
-            "calibox-elevate",
-        ])
+        .args(["/bin/sh", "-ceu", script, "calibox-elevate"])
         .arg(binary_path)
         .args([
             PRIVILEGED_CORE_DIR,

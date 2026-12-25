@@ -9,7 +9,9 @@ use crate::state::{AppState, CoreStatus, LogTailResult, PlatformInfo};
 pub async fn get_core_status(state: State<'_, AppState>) -> AppResult<CoreStatus> {
     let mut status = state.core_status.lock().await.clone();
     if let Some(started) = *state.core_started_at.lock().await {
-        let elapsed = chrono::Utc::now().signed_duration_since(started).num_seconds();
+        let elapsed = chrono::Utc::now()
+            .signed_duration_since(started)
+            .num_seconds();
         status.uptime_secs = elapsed.max(0) as u64;
     }
     Ok(status)

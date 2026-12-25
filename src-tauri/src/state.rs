@@ -1,9 +1,9 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
@@ -33,7 +33,12 @@ impl AppPaths {
     }
 
     pub fn ensure_dirs(&self) -> std::io::Result<()> {
-        for dir in [&self.config_dir, &self.data_dir, &self.profiles_dir, &self.work_dir] {
+        for dir in [
+            &self.config_dir,
+            &self.data_dir,
+            &self.profiles_dir,
+            &self.work_dir,
+        ] {
             std::fs::create_dir_all(dir)?;
             #[cfg(unix)]
             {
@@ -339,8 +344,8 @@ impl Default for AppSettings {
             manual_controller: None,
             system_proxy_enabled: false,
             system_proxy_mode: "manual".to_string(),
-            system_proxy_bypass:
-                "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16".to_string(),
+            system_proxy_bypass: "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+                .to_string(),
             pac_script: None,
             tun_enabled: None,
             geoip_url: None,

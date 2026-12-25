@@ -1,7 +1,7 @@
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 
 pub const WINDOWS_DEDICATED_SERVICE_DIR_NAME: &str = "Calibox Service";
 pub const WINDOWS_SERVICE_DATA_SUBDIR_NAME: &str = "service-data";
@@ -56,13 +56,17 @@ pub fn evaluate_privileged_core_hash(
 
 pub fn validate_loopback_listen_addr(addr: &str) -> Result<SocketAddr, String> {
     if addr.is_empty() || addr.trim() != addr {
-        return Err("Controller listen_addr must not be empty or padded with whitespace".to_string());
+        return Err(
+            "Controller listen_addr must not be empty or padded with whitespace".to_string(),
+        );
     }
-    let parsed: SocketAddr = addr
-        .parse()
-        .map_err(|_| "Controller listen_addr must be an explicit IP:port socket address".to_string())?;
+    let parsed: SocketAddr = addr.parse().map_err(|_| {
+        "Controller listen_addr must be an explicit IP:port socket address".to_string()
+    })?;
     if !parsed.ip().is_loopback() {
-        return Err("Controller listen_addr IP must be a loopback address (127.0.0.0/8 or ::1)".to_string());
+        return Err(
+            "Controller listen_addr IP must be a loopback address (127.0.0.0/8 or ::1)".to_string(),
+        );
     }
     if parsed.port() == 0 {
         return Err("Controller listen_addr port must be non-zero".to_string());
@@ -172,8 +176,7 @@ pub fn plan_windows_service_dir_str(
     let prefix = format!("{pf}\\");
     if let Some(child_rel) = src.strip_prefix(&prefix) {
         if !child_rel.is_empty() && !child_rel.contains('\\') {
-            let is_dedicated =
-                child_rel.eq_ignore_ascii_case(WINDOWS_DEDICATED_SERVICE_DIR_NAME);
+            let is_dedicated = child_rel.eq_ignore_ascii_case(WINDOWS_DEDICATED_SERVICE_DIR_NAME);
             return Ok(WindowsServiceDirPlan {
                 use_existing_install_dir: true,
                 is_dedicated_service_dir: is_dedicated,
@@ -187,10 +190,7 @@ pub fn plan_windows_service_dir_str(
     })
 }
 
-pub fn is_allowed_dedicated_service_removal_path_str(
-    program_files: &str,
-    candidate: &str,
-) -> bool {
+pub fn is_allowed_dedicated_service_removal_path_str(program_files: &str, candidate: &str) -> bool {
     let Some(pf) = normalize_windows_path_str(program_files) else {
         return false;
     };
@@ -339,8 +339,7 @@ fn is_admin_or_system_sid(sid: &str, allow_trusted_installer: bool) -> bool {
 fn is_allowed_readonly_group_sid(sid: &str) -> bool {
     matches!(
         sid.to_ascii_uppercase().as_str(),
-        "BU"
-            | "S-1-5-32-545"
+        "BU" | "S-1-5-32-545"
             | "IU"
             | "S-1-5-4"
             | "AU"
@@ -369,11 +368,25 @@ fn file_ace_rights_has_any_write(rights: &str) -> bool {
         return true;
     }
     for chunk in trimmed.as_bytes().chunks(2) {
-        let tok = std::str::from_utf8(chunk).unwrap_or("").to_ascii_uppercase();
+        let tok = std::str::from_utf8(chunk)
+            .unwrap_or("")
+            .to_ascii_uppercase();
         let is_read_exec_only = matches!(
             tok.as_str(),
-            "GR" | "GX" | "FR" | "FX" | "KR" | "KX" | "NR" | "NX" | "RC" | "CC" | "LC" | "SW"
-                | "RP" | "LO" | "CR"
+            "GR" | "GX"
+                | "FR"
+                | "FX"
+                | "KR"
+                | "KX"
+                | "NR"
+                | "NX"
+                | "RC"
+                | "CC"
+                | "LC"
+                | "SW"
+                | "RP"
+                | "LO"
+                | "CR"
         );
         if !is_read_exec_only {
             return true;
@@ -473,9 +486,13 @@ fn service_ace_has_config_or_dac_write(rights: &str) -> bool {
         return true;
     }
     for chunk in trimmed.as_bytes().chunks(2) {
-        let tok = std::str::from_utf8(chunk).unwrap_or("").to_ascii_uppercase();
-        let allowed_non_admin =
-            matches!(tok.as_str(), "CC" | "LC" | "SW" | "LO" | "CR" | "RC" | "RP" | "WP");
+        let tok = std::str::from_utf8(chunk)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let allowed_non_admin = matches!(
+            tok.as_str(),
+            "CC" | "LC" | "SW" | "LO" | "CR" | "RC" | "RP" | "WP"
+        );
         if !allowed_non_admin {
             return true;
         }
@@ -558,10 +575,7 @@ pub fn is_expected_core_binary_filename(exe_path: &str, is_windows: bool) -> boo
     } else {
         strip_linux_deleted_exe_suffix(exe_path.trim())
     };
-    let file_name = cleaned
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("");
+    let file_name = cleaned.rsplit(['/', '\\']).next().unwrap_or("");
     if file_name.is_empty() {
         return false;
     }
@@ -664,8 +678,7 @@ mod tests {
         assert!(!p_downloads.use_existing_install_dir);
         assert!(p_downloads.is_dedicated_service_dir);
 
-        let p_nested =
-            plan_windows_service_dir_str(pf, r"C:\Program Files\Sub\Nested").unwrap();
+        let p_nested = plan_windows_service_dir_str(pf, r"C:\Program Files\Sub\Nested").unwrap();
         assert!(!p_nested.use_existing_install_dir);
 
         let p_traversal =
@@ -693,7 +706,10 @@ mod tests {
             pf,
             r"C:\Program Files\Calibox"
         ));
-        assert!(!is_allowed_dedicated_service_removal_path_str(pf, r"C:\Program Files"));
+        assert!(!is_allowed_dedicated_service_removal_path_str(
+            pf,
+            r"C:\Program Files"
+        ));
         assert!(!is_allowed_dedicated_service_removal_path_str(
             r"C:\",
             r"C:\Calibox Service"
@@ -716,8 +732,7 @@ mod tests {
     #[test]
     fn verifies_protected_dir_and_service_sddl_permissions() {
         // Valid service binary directory: Owner BA, Protected DACL, SY/BA Full, Users Read+Execute (0x1200a9)
-        let good_bin_dir =
-            "O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+        let good_bin_dir = "O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
         assert!(verify_protected_dir_sddl(good_bin_dir, true, true).is_ok());
 
         // Valid service-data directory: Owner BA, Protected DACL, SY/BA Full ONLY

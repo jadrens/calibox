@@ -39,10 +39,24 @@ pub async fn create_subscription_profile(
     )
     .await?;
 
-    download::emit_progress(&app, Some(&id), "converting", downloaded.yaml.len() as u64, None, None);
+    download::emit_progress(
+        &app,
+        Some(&id),
+        "converting",
+        downloaded.yaml.len() as u64,
+        None,
+        None,
+    );
     let yaml_content = manager::convert_profile_if_needed(&state, &downloaded.yaml).await?;
 
-    download::emit_progress(&app, Some(&id), "validating", yaml_content.len() as u64, None, None);
+    download::emit_progress(
+        &app,
+        Some(&id),
+        "validating",
+        yaml_content.len() as u64,
+        None,
+        None,
+    );
     if let Err(e) = manager::validate_profile_yaml(&state, &yaml_content).await {
         download::emit_progress(&app, Some(&id), "error", 0, None, Some(e.to_string()));
         return Err(e);
@@ -59,7 +73,9 @@ pub async fn create_subscription_profile(
 
     let activate = input.activate.unwrap_or(false);
     let auto_update = input.auto_update.unwrap_or(true);
-    let update_interval_hours = input.update_interval_hours.or(downloaded.update_interval_hours);
+    let update_interval_hours = input
+        .update_interval_hours
+        .or(downloaded.update_interval_hours);
     let meta = {
         let _guard = state.profile_lock.lock().await;
         store::insert_new_profile(
@@ -107,10 +123,24 @@ pub async fn import_local_profile(
         }
     };
 
-    download::emit_progress(&app, Some(&id), "converting", raw_yaml.len() as u64, None, None);
+    download::emit_progress(
+        &app,
+        Some(&id),
+        "converting",
+        raw_yaml.len() as u64,
+        None,
+        None,
+    );
     let yaml_content = manager::convert_profile_if_needed(&state, &raw_yaml).await?;
 
-    download::emit_progress(&app, Some(&id), "validating", yaml_content.len() as u64, None, None);
+    download::emit_progress(
+        &app,
+        Some(&id),
+        "validating",
+        yaml_content.len() as u64,
+        None,
+        None,
+    );
     if let Err(e) = manager::validate_profile_yaml(&state, &yaml_content).await {
         download::emit_progress(&app, Some(&id), "error", 0, None, Some(e.to_string()));
         return Err(e);
@@ -180,20 +210,28 @@ async fn refresh_profile_subscription_inner(
     };
     let proxy_port = *state.active_proxy_port.lock().await;
 
-    let downloaded = download::download_subscription(
+    let downloaded =
+        download::download_subscription(app, Some(id), &url, &headers, &download_proxy, proxy_port)
+            .await?;
+
+    download::emit_progress(
         app,
         Some(id),
-        &url,
-        &headers,
-        &download_proxy,
-        proxy_port,
-    )
-    .await?;
-
-    download::emit_progress(app, Some(id), "converting", downloaded.yaml.len() as u64, None, None);
+        "converting",
+        downloaded.yaml.len() as u64,
+        None,
+        None,
+    );
     let yaml_content = manager::convert_profile_if_needed(state, &downloaded.yaml).await?;
 
-    download::emit_progress(app, Some(id), "validating", yaml_content.len() as u64, None, None);
+    download::emit_progress(
+        app,
+        Some(id),
+        "validating",
+        yaml_content.len() as u64,
+        None,
+        None,
+    );
     if let Err(e) = manager::validate_profile_yaml(state, &yaml_content).await {
         download::emit_progress(app, Some(id), "error", 0, None, Some(e.to_string()));
         return Err(e);
@@ -288,7 +326,10 @@ pub async fn run_auto_update_due_profiles(app: &AppHandle, state: &AppState) -> 
         }
     }
     if updated > 0 {
-        let _ = app.emit("profiles-updated", serde_json::json!({ "updated": updated }));
+        let _ = app.emit(
+            "profiles-updated",
+            serde_json::json!({ "updated": updated }),
+        );
     }
     updated
 }

@@ -184,7 +184,8 @@ pub fn quit_app_cleanly(app: &AppHandle) {
         if let Some(window) = handle.get_webview_window("main") {
             save_window_geometry(&handle, &window);
         }
-        if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file() {
+        if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file()
+        {
             sysproxy::sync_system_proxy_with_core(&handle, &state, false).await;
         }
         let _ = core::manager::stop_core(&handle, &state).await;

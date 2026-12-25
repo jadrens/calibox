@@ -1,9 +1,9 @@
 pub mod pac;
 
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use serde::{Deserialize, Serialize};
 use sysproxy::Sysproxy;
 use tauri::{AppHandle, Emitter};
 
@@ -125,7 +125,11 @@ fn capture_current_proxy_snapshot(default_bypass: &str) -> SavedProxyState {
             .map(|s| s.host.clone())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "127.0.0.1".to_string()),
-        manual_port: cur.as_ref().map(|s| s.port).filter(|&p| p > 0).unwrap_or(7890),
+        manual_port: cur
+            .as_ref()
+            .map(|s| s.port)
+            .filter(|&p| p > 0)
+            .unwrap_or(7890),
         manual_bypass: cur
             .as_ref()
             .map(|s| s.bypass.clone())
@@ -346,7 +350,10 @@ pub async fn get_system_proxy_status(state: &AppState) -> AppResult<SystemProxyS
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "127.0.0.1".to_string()),
         port: if active {
-            cur.as_ref().map(|s| s.port).filter(|&p| p > 0).unwrap_or(port)
+            cur.as_ref()
+                .map(|s| s.port)
+                .filter(|&p| p > 0)
+                .unwrap_or(port)
         } else {
             port
         },
@@ -362,7 +369,8 @@ pub async fn sync_system_proxy_with_core(app: &AppHandle, state: &AppState, core
     if core_running && user_enabled {
         let _ = apply_os_system_proxy(state).await;
     } else if !core_running
-        && (*state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file())
+        && (*state.system_proxy_managed.lock().await
+            || state.paths.sysproxy_backup_file().is_file())
     {
         withdraw_os_system_proxy(state).await;
     }

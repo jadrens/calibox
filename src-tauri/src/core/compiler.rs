@@ -1,5 +1,5 @@
-use std::path::Path;
 use serde_yaml_ng::{Mapping, Value};
+use std::path::Path;
 
 use crate::error::{AppError, AppResult};
 use crate::state::{AppSettings, ControllerConfig, ControllerSource};
@@ -207,9 +207,9 @@ pub fn compile_profile_for_os(
     strip_core_self_update: bool,
 ) -> AppResult<CompiledProfile> {
     let mut doc: Value = serde_yaml_ng::from_str(raw_yaml)?;
-    let root = doc.as_mapping_mut().ok_or_else(|| {
-        AppError::InvalidInput("Profile YAML root must be a mapping".to_string())
-    })?;
+    let root = doc
+        .as_mapping_mut()
+        .ok_or_else(|| AppError::InvalidInput("Profile YAML root must be a mapping".to_string()))?;
 
     let ov = &settings.config_overrides;
     let default_stack = default_tun_stack_for_os(is_windows);
@@ -389,7 +389,10 @@ pub fn compile_profile_for_os(
             );
         } else if is_windows {
             // Windows Wintun accepts at most one IPv4 CIDR
-            if let Some(seq) = tun.get_mut(&key("addresses")).and_then(Value::as_sequence_mut) {
+            if let Some(seq) = tun
+                .get_mut(&key("addresses"))
+                .and_then(Value::as_sequence_mut)
+            {
                 let mut seen_v4 = false;
                 seq.retain(|item| {
                     let Some(s) = item.as_str() else {
@@ -486,9 +489,8 @@ pub fn compile_profile_for_os(
     }
 
     // 6. Native `route` prepend / bypass private / append
-    let has_route_edits = !ov.prepend_rules.is_empty()
-        || !ov.append_rules.is_empty()
-        || ov.bypass_private_route;
+    let has_route_edits =
+        !ov.prepend_rules.is_empty() || !ov.append_rules.is_empty() || ov.bypass_private_route;
     if has_route_edits {
         let route_key = key("route");
         let existing_seq = root
@@ -598,7 +600,8 @@ route:
         let mut settings = AppSettings::default();
         settings.tun_enabled = Some(false);
         let work_dir = PathBuf::from("/tmp/calibox-work-test");
-        let compiled = compile_profile_for_os(SAMPLE_NATIVE, &settings, &work_dir, false, false).unwrap();
+        let compiled =
+            compile_profile_for_os(SAMPLE_NATIVE, &settings, &work_dir, false, false).unwrap();
         assert_eq!(compiled.controller.host, "127.0.0.1");
         assert_eq!(compiled.controller.port, 9090);
         assert_eq!(compiled.controller.secret, "test-secret");
@@ -629,12 +632,20 @@ route:
         assert!(!linux_tun.contains_key(&key("enable")));
         assert_eq!(linux_tun[&key("inbound")].as_str(), Some("mixed-in"));
         assert_eq!(linux_tun[&key("stack")].as_str(), Some("mixed"));
-        assert_eq!(linux_tun[&key("enable-auto-redirect")].as_bool(), Some(true));
+        assert_eq!(
+            linux_tun[&key("enable-auto-redirect")].as_bool(),
+            Some(true)
+        );
         assert_eq!(linux_tun[&key("mtu")].as_u64(), Some(1400));
 
-        let win_compiled =
-            compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("C:\\calibox"), true, true)
-                .unwrap();
+        let win_compiled = compile_profile_for_os(
+            SAMPLE_NATIVE,
+            &settings,
+            Path::new("C:\\calibox"),
+            true,
+            true,
+        )
+        .unwrap();
         let win_doc: Value = serde_yaml_ng::from_str(&win_compiled.yaml).unwrap();
         let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
         assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));

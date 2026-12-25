@@ -3,7 +3,9 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
-use crate::state::{DownloadProxyConfig, DownloadProxyMode, ProfileProgressEvent, SubscriptionInfo};
+use crate::state::{
+    DownloadProxyConfig, DownloadProxyMode, ProfileProgressEvent, SubscriptionInfo,
+};
 
 pub struct DownloadedSubscription {
     pub yaml: String,
@@ -129,10 +131,7 @@ pub async fn download_subscription(
 
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!(
-            "calibox-desktop/",
-            env!("CALIBOX_DESKTOP_VERSION")
-        ));
+        .user_agent(concat!("calibox-desktop/", env!("CALIBOX_DESKTOP_VERSION")));
 
     match download_proxy.mode {
         DownloadProxyMode::Direct => {

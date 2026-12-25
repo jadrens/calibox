@@ -66,7 +66,10 @@ mod tests {
             .expect_err("port 1 should refuse connection");
         let app_err = AppError::from(err);
         let msg = app_err.to_string();
-        assert!(!msg.contains("super-secret-sub-token"), "leaked token in error: {msg}");
+        assert!(
+            !msg.contains("super-secret-sub-token"),
+            "leaked token in error: {msg}"
+        );
         assert!(!msg.contains("/subscribe"), "leaked path in error: {msg}");
     }
 }

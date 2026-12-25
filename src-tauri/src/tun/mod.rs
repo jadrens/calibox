@@ -81,12 +81,11 @@ pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<
     let custom_path = state.settings.lock().await.core_binary_path.clone();
     let binary = manager::resolve_binary_for_state(custom_path.as_deref()).ok();
 
-    let _ = tokio::task::spawn_blocking(move || {
-        platform::remove_core_privileges(binary.as_deref())
-    })
-    .await
-    .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
-    .map_err(AppError::Platform)?;
+    let _ =
+        tokio::task::spawn_blocking(move || platform::remove_core_privileges(binary.as_deref()))
+            .await
+            .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
+            .map_err(AppError::Platform)?;
 
     let status = get_tun_status(state).await;
     let _ = app.emit("tun-status-changed", &status);

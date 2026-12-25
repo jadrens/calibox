@@ -143,7 +143,10 @@ mod tests {
 
         let loaded = load_settings(&paths);
         assert_eq!(loaded.language, AppSettings::default().language);
-        assert_eq!(loaded.controller_port, AppSettings::default().controller_port);
+        assert_eq!(
+            loaded.controller_port,
+            AppSettings::default().controller_port
+        );
         assert!(!loaded.controller_secret.is_empty());
 
         let _ = std::fs::remove_dir_all(&base);

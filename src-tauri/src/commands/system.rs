@@ -1,9 +1,9 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -328,10 +328,22 @@ pub async fn probe_connectivity(
     let client = builder.build()?;
 
     let (r1, r2, r3, r4) = tokio::join!(
-        probe_single_target(&client, "Google 204", "https://www.gstatic.com/generate_204"),
+        probe_single_target(
+            &client,
+            "Google 204",
+            "https://www.gstatic.com/generate_204"
+        ),
         probe_single_target(&client, "GitHub", "https://github.com"),
-        probe_single_target(&client, "Cloudflare", "https://cp.cloudflare.com/generate_204"),
-        probe_single_target(&client, "Apple", "http://captive.apple.com/hotspot-detect.html"),
+        probe_single_target(
+            &client,
+            "Cloudflare",
+            "https://cp.cloudflare.com/generate_204"
+        ),
+        probe_single_target(
+            &client,
+            "Apple",
+            "http://captive.apple.com/hotspot-detect.html"
+        ),
     );
 
     Ok(vec![r1, r2, r3, r4])

@@ -160,7 +160,10 @@ async fn patch_outbound_mode(state: &AppState, mode: &str) {
         .build()
     {
         let mut req = client
-            .patch(format!("{}/configs", controller_base_url(&status.controller)))
+            .patch(format!(
+                "{}/configs",
+                controller_base_url(&status.controller)
+            ))
             .json(&serde_json::json!({ "mode": mode }));
         if !status.controller.secret.is_empty() {
             req = req.bearer_auth(&status.controller.secret);
@@ -185,9 +188,7 @@ async fn switch_group_proxy(state: &AppState, group: &str, node: &str) {
             controller_base_url(&status.controller),
             encoded.replace('+', "%20")
         );
-        let mut req = client
-            .put(&url)
-            .json(&serde_json::json!({ "name": node }));
+        let mut req = client.put(&url).json(&serde_json::json!({ "name": node }));
         if !status.controller.secret.is_empty() {
             req = req.bearer_auth(&status.controller.secret);
         }
@@ -413,10 +414,7 @@ async fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         other => {
             if let Some(mode) = other.strip_prefix("mode:") {
                 patch_outbound_mode(&state, mode).await;
-                let _ = app.emit(
-                    "outbound-mode-changed",
-                    serde_json::json!({ "mode": mode }),
-                );
+                let _ = app.emit("outbound-mode-changed", serde_json::json!({ "mode": mode }));
                 rebuild_or_sync_tray(app).await;
             } else if let Some(pid) = other.strip_prefix("profile:") {
                 let activate_res = {

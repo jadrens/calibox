@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ffi::{c_void, OsStr};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -6,19 +7,18 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 use uuid::Uuid;
 
 use super::security::{
     evaluate_privileged_core_hash, extract_exe_from_windows_service_command,
-    is_allowed_dedicated_service_removal_path_str, is_allowed_install_service_data_removal_path_str,
-    matches_expected_core_process, plan_windows_service_dir_str, validate_api_secret_token,
-    validate_loopback_listen_addr, validate_sha256_hex, validate_windows_sid,
-    verify_protected_dir_sddl, verify_service_dacl_sddl, CorePidRecord, PrivilegedCoreState,
-    ProcessIdentity, WINDIVERT64_SYS_AMD64_SHA256, WINDIVERT_DLL_AMD64_SHA256,
-    WINDOWS_DEDICATED_SERVICE_DIR_NAME, WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_DLL_AMD64_SHA256,
-    WINTUN_ZIP_SHA256,
+    is_allowed_dedicated_service_removal_path_str,
+    is_allowed_install_service_data_removal_path_str, matches_expected_core_process,
+    plan_windows_service_dir_str, validate_api_secret_token, validate_loopback_listen_addr,
+    validate_sha256_hex, validate_windows_sid, verify_protected_dir_sddl, verify_service_dacl_sddl,
+    CorePidRecord, PrivilegedCoreState, ProcessIdentity, WINDIVERT64_SYS_AMD64_SHA256,
+    WINDIVERT_DLL_AMD64_SHA256, WINDOWS_DEDICATED_SERVICE_DIR_NAME,
+    WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_DLL_AMD64_SHA256, WINTUN_ZIP_SHA256,
 };
 use super::{is_valid_lan_ipv4, sha256_bytes, sha256_file, PlatformCapabilities};
 
@@ -29,8 +29,7 @@ pub const CORE_SERVICE_NAME: &str = "calibox-core";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WINTUN_URL: &str = "https://www.wintun.net/builds/wintun-0.14.1.zip";
 
-const SERVICE_DIR_SDDL: &str =
-    "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+const SERVICE_DIR_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 const SERVICE_DATA_DIR_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
 const INTERNET_SETTINGS_SUBKEY: &str =
@@ -710,8 +709,12 @@ fn remove_dir_tree_no_reparse(dir: &Path) -> Result<(), String> {
     }
     verify_handle_not_reparse_point(dir, true)?;
 
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("Failed reading directory '{}' for cleanup: {e}", dir.display()))?;
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        format!(
+            "Failed reading directory '{}' for cleanup: {e}",
+            dir.display()
+        )
+    })?;
     for entry_res in entries {
         let entry =
             entry_res.map_err(|e| format!("Failed enumerating '{}': {e}", dir.display()))?;
@@ -930,8 +933,13 @@ fn copy_file_no_reparse(src: &Path, dst: &Path) -> Result<(), String> {
             }
         }
     }
-    std::fs::copy(src, dst)
-        .map_err(|e| format!("Failed copying '{}' -> '{}': {e}", src.display(), dst.display()))?;
+    std::fs::copy(src, dst).map_err(|e| {
+        format!(
+            "Failed copying '{}' -> '{}': {e}",
+            src.display(),
+            dst.display()
+        )
+    })?;
     verify_handle_not_reparse_point(dst, false)?;
     Ok(())
 }
@@ -1282,7 +1290,9 @@ fn apply_and_verify_service_dacl(svc: ScHandle, user_sid: &str) -> Result<(), St
         );
         let last_err = std::io::Error::last_os_error();
         if needed == 0 || last_err.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
-            return Err(format!("QueryServiceObjectSecurity size failed: {last_err}"));
+            return Err(format!(
+                "QueryServiceObjectSecurity size failed: {last_err}"
+            ));
         }
         let mut buf = vec![0u8; needed as usize];
         if QueryServiceObjectSecurity(
@@ -1366,10 +1376,8 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         .is_some_and(|sddl| verify_protected_dir_sddl(&sddl, false, true).is_ok());
 
     let svc_wintun_ok = svc_exe.as_deref().is_some_and(has_wintun_dll);
-    let svc_windivert_ok = svc_exe
-        .as_deref()
-        .is_some_and(has_windivert_files)
-        || has_windivert_files(binary_path);
+    let svc_windivert_ok =
+        svc_exe.as_deref().is_some_and(has_windivert_files) || has_windivert_files(binary_path);
 
     let mut caps = Vec::new();
     if svc_wintun_ok {
@@ -1425,16 +1433,12 @@ fn download_and_stage_official_wintun() -> Result<(PathBuf, PathBuf, PathBuf), S
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| format!("Failed to initialize HTTPS client: {}", e.without_url()))?;
-        let resp = client
-            .get(WINTUN_URL)
-            .send()
-            .await
-            .map_err(|e| {
-                format!(
-                    "Failed to download official Wintun archive: {}",
-                    e.without_url()
-                )
-            })?;
+        let resp = client.get(WINTUN_URL).send().await.map_err(|e| {
+            format!(
+                "Failed to download official Wintun archive: {}",
+                e.without_url()
+            )
+        })?;
         if !resp.status().is_success() {
             return Err(format!(
                 "Official Wintun download returned HTTP {}",
@@ -1556,7 +1560,9 @@ fn run_elevated_self(args: &[String]) -> Result<(), String> {
             let _ = WaitForSingleObject(proc_guard.0, INFINITE);
             let mut code = 1u32;
             if GetExitCodeProcess(proc_guard.0, &mut code) == 0 || code != 0 {
-                return Err(format!("Elevated service operation exited with code {code}."));
+                return Err(format!(
+                    "Elevated service operation exited with code {code}."
+                ));
             }
         }
     }
@@ -1685,15 +1691,14 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
 
     // If installed under Program Files, verify existing directory permissions BEFORE reusing it.
     // Never touch permissions on user/portable folders outside Program Files.
-    let (service_dir, manage_dedicated_dir) = if plan.use_existing_install_dir
-        && !plan.is_dedicated_service_dir
-    {
-        let existing_sddl = read_dir_security_sddl(source_core_dir)?;
-        verify_protected_dir_sddl(&existing_sddl, false, true)?;
-        (source_core_dir.to_path_buf(), false)
-    } else {
-        (program_files.join(WINDOWS_DEDICATED_SERVICE_DIR_NAME), true)
-    };
+    let (service_dir, manage_dedicated_dir) =
+        if plan.use_existing_install_dir && !plan.is_dedicated_service_dir {
+            let existing_sddl = read_dir_security_sddl(source_core_dir)?;
+            verify_protected_dir_sddl(&existing_sddl, false, true)?;
+            (source_core_dir.to_path_buf(), false)
+        } else {
+            (program_files.join(WINDOWS_DEDICATED_SERVICE_DIR_NAME), true)
+        };
 
     let data_dir = service_dir.join(WINDOWS_SERVICE_DATA_SUBDIR_NAME);
 
@@ -1749,7 +1754,10 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
             "Wintun-LICENSE.txt",
             "THIRD-PARTY-NOTICES.md",
         ] {
-            for candidate_dir in [source_core_dir.join("licenses"), source_core_dir.to_path_buf()] {
+            for candidate_dir in [
+                source_core_dir.join("licenses"),
+                source_core_dir.to_path_buf(),
+            ] {
                 let src_lic = candidate_dir.join(lic_name);
                 if src_lic.is_file()
                     && std::fs::metadata(&src_lic).is_ok_and(|m| m.len() <= 512 * 1024)
@@ -2125,7 +2133,9 @@ fn open_internet_settings(write: bool) -> Result<RegKey, String> {
         }
     };
     if rc != 0 {
-        return Err(format!("RegOpenKeyExW(Internet Settings) failed (win32={rc})"));
+        return Err(format!(
+            "RegOpenKeyExW(Internet Settings) failed (win32={rc})"
+        ));
     }
     Ok(RegKey(hkey))
 }

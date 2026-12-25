@@ -1,7 +1,7 @@
 pub mod security;
 
-use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use tokio::process::Child;
 
 use crate::settings::write_private_file_sync;
@@ -351,10 +351,8 @@ mod tests {
         assert!(!id.exe_path.is_empty());
         assert!(id.start_ticks > 0);
 
-        let dir = std::env::temp_dir().join(format!(
-            "calibox-pid-verify-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("calibox-pid-verify-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let pid_file = dir.join("calibox-core.pid");
 
