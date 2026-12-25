@@ -216,14 +216,7 @@ pub fn run_sysproxy_guard_process(backup_file: &Path, core_pid_file: &Path) {
     if backup_file.is_file() {
         recover_stale_system_proxy_from_file(backup_file);
     }
-    if let Ok(raw) = std::fs::read_to_string(core_pid_file) {
-        if let Ok(pid) = raw.trim().parse::<u32>() {
-            if platform::is_process_alive(pid) {
-                platform::kill_pid_gracefully(pid);
-            }
-        }
-        let _ = std::fs::remove_file(core_pid_file);
-    }
+    platform::cleanup_verified_pid_file(core_pid_file);
 }
 
 fn spawn_crash_guard(paths: &AppPaths) -> Option<std::process::ChildStdin> {

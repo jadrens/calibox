@@ -44,6 +44,7 @@ export interface PlatformInfo {
   coreBinaryPath: string | null;
   tunSupported: boolean;
   privilegeReady: boolean;
+  serviceInstalled?: boolean;
   capabilities: string[];
   hint: string;
 }
@@ -63,6 +64,7 @@ export interface TunStatus {
   enabled: boolean;
   supported: boolean;
   privilegeReady: boolean;
+  serviceInstalled?: boolean;
   stack: string;
   device: string;
   capabilities: string[];

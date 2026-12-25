@@ -69,6 +69,7 @@ pub async fn get_platform_info(state: State<'_, AppState>) -> AppResult<Platform
             platform: platform::PLATFORM_NAME,
             tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
             privilege_ready: false,
+            service_installed: false,
             capabilities_summary: Vec::new(),
             hint: format!("{} binary not located yet.", platform::CORE_BINARY_NAME),
         },
@@ -80,6 +81,7 @@ pub async fn get_platform_info(state: State<'_, AppState>) -> AppResult<Platform
         core_binary_path: binary.map(|p| p.to_string_lossy().to_string()),
         tun_supported: caps.tun_supported,
         privilege_ready: caps.privilege_ready,
+        service_installed: caps.service_installed,
         capabilities: caps.capabilities_summary,
         hint: caps.hint,
     })

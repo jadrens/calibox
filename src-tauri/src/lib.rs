@@ -35,6 +35,13 @@ pub fn handle_early_cli_args() -> Option<i32> {
             }
         }
         #[cfg(target_os = "windows")]
+        "--windows-remove-service" => {
+            match platform::windows::run_windows_remove_service_elevated() {
+                Ok(()) => Some(0),
+                Err(_) => Some(1),
+            }
+        }
+        #[cfg(target_os = "windows")]
         "--windows-ctrl-break" => {
             if let Some(pid) = args.get(1).and_then(|s| s.parse::<u32>().ok()) {
                 let _ = platform::windows::send_ctrl_break_in_helper_process(pid);
@@ -296,6 +303,7 @@ pub fn run() {
             commands::system::get_tun_status,
             commands::system::set_tun_enabled,
             commands::system::prepare_tun_privilege,
+            commands::system::remove_tun_service,
             // Profiles & deep links
             commands::profile::list_profiles,
             commands::profile::create_subscription_profile,

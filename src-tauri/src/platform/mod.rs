@@ -1,6 +1,11 @@
+pub mod security;
+
 use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use tokio::process::Child;
+
+use crate::settings::write_private_file_sync;
+use security::{parse_core_pid_record, CorePidRecord, ProcessIdentity};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -28,6 +33,7 @@ mod fallback {
             platform: PLATFORM_NAME,
             tun_supported: false,
             privilege_ready: false,
+            service_installed: false,
             capabilities_summary: Vec::new(),
             hint: "TUN privilege elevation is supported on Linux and Windows.".to_string(),
         }
@@ -41,15 +47,21 @@ mod fallback {
         Err("Privilege elevation is not available on this platform.".to_string())
     }
 
+    pub fn remove_core_privileges(
+        _binary_path: Option<&Path>,
+    ) -> Result<PlatformCapabilities, String> {
+        Err("Privilege service removal is not available on this platform.".to_string())
+    }
+
+    pub fn inspect_process_identity(_pid: u32) -> Option<ProcessIdentity> {
+        None
+    }
+
     pub async fn stop_process_gracefully(child: &mut Child, _pid: u32) {
         let _ = child.kill().await;
     }
 
-    pub fn is_process_alive(_pid: u32) -> bool {
-        false
-    }
-
-    pub fn kill_pid_gracefully(_pid: u32) {}
+    pub fn kill_verified_core_process(_record: &CorePidRecord) {}
 
     pub fn collect_lan_ips() -> Vec<String> {
         Vec::new()
@@ -103,10 +115,6 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     out
 }
 
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "windows")),
-    allow(dead_code)
-)]
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Failed to read file for SHA-256: {e}"))?;
     Ok(sha256_bytes(&bytes))
@@ -118,6 +126,7 @@ pub struct PlatformCapabilities {
     pub platform: &'static str,
     pub tun_supported: bool,
     pub privilege_ready: bool,
+    pub service_installed: bool,
     pub capabilities_summary: Vec<String>,
     pub hint: String,
 }
@@ -134,16 +143,44 @@ pub fn elevate_core_privileges(
     os_impl::elevate_core_privileges(binary_path, listen_addr, api_secret)
 }
 
+pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapabilities, String> {
+    os_impl::remove_core_privileges(binary_path)
+}
+
+pub fn inspect_process_identity(pid: u32) -> Option<ProcessIdentity> {
+    os_impl::inspect_process_identity(pid)
+}
+
+pub fn write_verified_pid_file(pid_file: &Path, pid: u32) {
+    let Some(identity) = inspect_process_identity(pid) else {
+        return;
+    };
+    let record = CorePidRecord {
+        pid,
+        exe_path: identity.exe_path,
+        start_ticks: identity.start_ticks,
+    };
+    if let Ok(json) = serde_json::to_vec(&record) {
+        let _ = write_private_file_sync(pid_file, &json);
+    }
+}
+
+/// Verifies `pid_file` against the live OS process's executable path and kernel start time
+/// before sending any termination signal. If anything does not match, only deletes `pid_file`.
+pub fn cleanup_verified_pid_file(pid_file: &Path) {
+    if !pid_file.is_file() {
+        return;
+    }
+    if let Ok(raw) = std::fs::read_to_string(pid_file) {
+        if let Some(record) = parse_core_pid_record(&raw) {
+            os_impl::kill_verified_core_process(&record);
+        }
+    }
+    let _ = std::fs::remove_file(pid_file);
+}
+
 pub async fn stop_process_gracefully(child: &mut Child, pid: u32) {
     os_impl::stop_process_gracefully(child, pid).await;
-}
-
-pub fn is_process_alive(pid: u32) -> bool {
-    os_impl::is_process_alive(pid)
-}
-
-pub fn kill_pid_gracefully(pid: u32) {
-    os_impl::kill_pid_gracefully(pid);
 }
 
 pub fn collect_lan_ips() -> Vec<String> {
@@ -301,4 +338,41 @@ pub fn is_valid_lan_ipv4(ip: std::net::Ipv4Addr) -> bool {
         return false;
     }
     ip.is_private()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_verified_pid_file_deletes_mismatched_pid_without_signaling() {
+        let self_pid = std::process::id();
+        let id = inspect_process_identity(self_pid).expect("current process identity");
+        assert!(!id.exe_path.is_empty());
+        assert!(id.start_ticks > 0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "calibox-pid-verify-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("calibox-core.pid");
+
+        // 1. Bare numeric PID file: must NOT signal current process, must delete pid_file
+        std::fs::write(&pid_file, format!("{self_pid}\n")).unwrap();
+        cleanup_verified_pid_file(&pid_file);
+        assert!(!pid_file.exists());
+
+        // 2. Reused PID where live process is NOT calibox-core: must NOT signal, must delete pid_file
+        let fake_rec = CorePidRecord {
+            pid: self_pid,
+            exe_path: "/usr/bin/calibox-core".to_string(),
+            start_ticks: id.start_ticks,
+        };
+        std::fs::write(&pid_file, serde_json::to_vec(&fake_rec).unwrap()).unwrap();
+        cleanup_verified_pid_file(&pid_file);
+        assert!(!pid_file.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

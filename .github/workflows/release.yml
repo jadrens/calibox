@@ -255,13 +255,21 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+          if VIEW_OUT="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft 2>&1)"; then
+            IS_DRAFT="$(python3 -c 'import json, sys; print("true" if json.loads(sys.argv[1]).get("isDraft") is True else "false")' "${VIEW_OUT}")"
+            if [[ "${IS_DRAFT}" != "true" ]]; then
+              echo "Error: Release ${TAG} already exists and is already published (not a draft). Refusing to overwrite published release assets." >&2
+              exit 1
+            fi
             gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber *
-          else
+          elif grep -qi "release not found" <<<"${VIEW_OUT}"; then
             gh release create "${TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "Calibox Desktop ${TAG}" \
               --notes "Draft release built from calibox-core ${CALIBOX_CORE_REF:0:7}." \
               --draft \
               *
+          else
+            echo "Error querying release ${TAG}: ${VIEW_OUT}" >&2
+            exit 1
           fi

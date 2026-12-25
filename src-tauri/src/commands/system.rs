@@ -56,6 +56,14 @@ pub async fn prepare_tun_privilege(
 }
 
 #[tauri::command]
+pub async fn remove_tun_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<TunStatus> {
+    tun::remove_tun_service(&app, &state).await
+}
+
+#[tauri::command]
 pub async fn get_app_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
     Ok(state.settings.lock().await.clone())
 }

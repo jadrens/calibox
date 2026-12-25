@@ -48,6 +48,8 @@ export function SettingsPage() {
   const [appendText, setAppendText] = useState('');
   const [confirmClearOverrides, setConfirmClearOverrides] = useState(false);
   const [confirmDeleteOverrideKey, setConfirmDeleteOverrideKey] = useState<string | null>(null);
+  const [confirmRemoveServiceOpen, setConfirmRemoveServiceOpen] = useState(false);
+  const [busyServiceAction, setBusyServiceAction] = useState(false);
 
   const saveSettings = useCallback(
     async (next: AppSettings) => {
@@ -282,37 +284,68 @@ export function SettingsPage() {
                       ? isZh
                         ? '虚拟网卡权限与组件已就绪，可随时开启全局流量接管。'
                         : 'Virtual adapter privileges and drivers are ready.'
-                      : isWindows
+                      : isWindows && tunStatus.capabilities.includes('service-outdated')
                         ? isZh
-                          ? '点击授权以安装管理员级内核服务并按需下载官方虚拟网卡驱动。'
-                          : 'Authorize to register the elevated Windows core service and install official Wintun.'
-                        : isZh
-                          ? '点击授权以赋予内核创建虚拟网卡与管理路由的系统能力。'
-                          : 'Authorize to grant Linux network capabilities for virtual adapter routing.'}
+                          ? '检测到内核已更新，受保护服务目录中的副本为旧版本，请重新授权同步更新。'
+                          : 'Core binary was updated; re-authorize to update the protected Windows service copy.'
+                        : isWindows
+                          ? isZh
+                            ? '点击授权将内核与官方驱动复制到受保护的 Program Files 服务目录并注册后台服务。'
+                            : 'Authorize to install core and verified drivers into a protected Program Files service directory.'
+                          : isZh
+                            ? '点击授权以赋予内核创建虚拟网卡与管理路由的系统能力。'
+                            : 'Authorize to grant Linux network capabilities for virtual adapter routing.'}
                   </div>
                 </div>
-                {tunStatus.supported && (isWindows || isLinux) && (
-                  <Button
-                    variant={tunStatus.privilegeReady ? 'outline' : 'primary'}
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        setTunStatus(await tauriApi.prepareTunPrivilege());
-                        notify(isZh ? '权限配置已完成' : 'Privileges configured', 'success');
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : String(err), 'error');
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  {tunStatus.supported && (isWindows || isLinux) && (
+                    <Button
+                      variant={tunStatus.privilegeReady ? 'outline' : 'primary'}
+                      size="sm"
+                      disabled={busyServiceAction}
+                      onClick={async () => {
+                        setBusyServiceAction(true);
+                        try {
+                          const next = await tauriApi.prepareTunPrivilege();
+                          setTunStatus(next);
+                          await loadCoreDetails();
+                          notify(isZh ? '权限配置已完成' : 'Privileges configured', 'success');
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : String(err), 'error');
+                        } finally {
+                          setBusyServiceAction(false);
+                        }
+                      }}
+                    >
+                      {isWindows
+                        ? tunStatus.capabilities.includes('service-outdated') ||
+                          Boolean(tunStatus.serviceInstalled && !tunStatus.privilegeReady)
+                          ? isZh
+                            ? '重新授权服务'
+                            : 'Re-authorize Service'
+                          : isZh
+                            ? '授权内核服务'
+                            : 'Authorize Core Service'
+                        : isZh
+                          ? '授权网络权限'
+                          : 'Grant Network Privileges'}
+                    </Button>
+                  )}
+                  {isWindows && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={
+                        busyServiceAction ||
+                        !(tunStatus.serviceInstalled || platformInfo?.serviceInstalled)
                       }
-                    }}
-                  >
-                    {isWindows
-                      ? isZh
-                        ? '授权内核服务'
-                        : 'Authorize Core Service'
-                      : isZh
-                        ? '授权网络权限'
-                        : 'Grant Network Privileges'}
-                  </Button>
-                )}
+                      onClick={() => setConfirmRemoveServiceOpen(true)}
+                    >
+                      <Trash2 size={13} />
+                      {isZh ? '移除后台服务' : 'Remove Background Service'}
+                    </Button>
+                  )}
+                </div>
               </div>
               <div
                 style={{
@@ -416,6 +449,36 @@ export function SettingsPage() {
                     {isZh ? '检测路径' : 'Detect'}
                   </Button>
                 </div>
+                {isWindows && (
+                  <div className="settings-row" style={{ marginTop: 10, paddingBottom: 0 }}>
+                    <div>
+                      <div style={{ fontWeight: 600 }}>
+                        {isZh ? 'Windows 后台内核服务' : 'Windows Background Service'}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        {tunStatus.serviceInstalled || platformInfo?.serviceInstalled
+                          ? isZh
+                            ? '已安装受保护的 Program Files 后台服务，可随时安全停止并彻底移除。'
+                            : 'Protected Program Files background service is installed.'
+                          : isZh
+                            ? '当前未安装后台服务。'
+                            : 'Background service is not currently installed.'}
+                      </div>
+                    </div>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={
+                        busyServiceAction ||
+                        !(tunStatus.serviceInstalled || platformInfo?.serviceInstalled)
+                      }
+                      onClick={() => setConfirmRemoveServiceOpen(true)}
+                    >
+                      <Trash2 size={13} />
+                      {isZh ? '移除后台服务' : 'Remove Background Service'}
+                    </Button>
+                  </div>
+                )}
               </Card>
 
               {isRunning && (
@@ -929,6 +992,50 @@ export function SettingsPage() {
             {isZh
               ? `确定删除配置项「${confirmDeleteOverrideKey}」的运行时覆盖吗？`
               : `Delete the runtime override for "${confirmDeleteOverrideKey}"?`}
+          </p>
+        </Modal>
+      )}
+
+      {confirmRemoveServiceOpen && (
+        <Modal
+          title={isZh ? '确认移除后台服务' : 'Remove Background Service'}
+          onClose={() => setConfirmRemoveServiceOpen(false)}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setConfirmRemoveServiceOpen(false)}>
+                {isZh ? '取消' : 'Cancel'}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={busyServiceAction}
+                onClick={async () => {
+                  setBusyServiceAction(true);
+                  try {
+                    const next = await tauriApi.removeTunService();
+                    setTunStatus(next);
+                    setConfirmRemoveServiceOpen(false);
+                    await loadCoreDetails();
+                    notify(
+                      isZh ? '后台服务与受保护目录已移除' : 'Background service removed',
+                      'success',
+                    );
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : String(err), 'error');
+                  } finally {
+                    setBusyServiceAction(false);
+                  }
+                }}
+              >
+                <Trash2 size={13} />
+                {isZh ? '确认移除' : 'Remove'}
+              </Button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+            {isZh
+              ? '此操作将停止并注销 Windows 后台内核服务，同时清理 Program Files 下的专用受保护服务目录。移除后虚拟网卡需重新授权方可使用，是否继续？'
+              : 'This stops and unregisters the Windows background service and deletes its dedicated protected directory under Program Files.'}
           </p>
         </Modal>
       )}

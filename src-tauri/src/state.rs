@@ -171,6 +171,8 @@ pub struct PlatformInfo {
     pub core_binary_path: Option<String>,
     pub tun_supported: bool,
     pub privilege_ready: bool,
+    #[serde(default)]
+    pub service_installed: bool,
     pub capabilities: Vec<String>,
     pub hint: String,
 }
@@ -210,6 +212,8 @@ pub struct TunStatus {
     pub enabled: bool,
     pub supported: bool,
     pub privilege_ready: bool,
+    #[serde(default)]
+    pub service_installed: bool,
     pub stack: String,
     pub device: String,
     pub capabilities: Vec<String>,
@@ -222,6 +226,7 @@ impl Default for TunStatus {
             enabled: false,
             supported: cfg!(any(target_os = "linux", target_os = "windows")),
             privilege_ready: false,
+            service_installed: false,
             stack: if cfg!(target_os = "windows") {
                 "smoltcp".to_string()
             } else {

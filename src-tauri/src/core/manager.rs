@@ -274,14 +274,7 @@ fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
     });
 }
 fn cleanup_stale_pid(pid_file: &Path) {
-    if let Ok(raw) = std::fs::read_to_string(pid_file) {
-        if let Ok(pid) = raw.trim().parse::<u32>() {
-            if platform::is_process_alive(pid) {
-                platform::kill_pid_gracefully(pid);
-            }
-        }
-        let _ = std::fs::remove_file(pid_file);
-    }
+    platform::cleanup_verified_pid_file(pid_file);
 }
 
 async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) -> bool {
@@ -331,17 +324,33 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
     #[cfg(target_os = "windows")]
     let use_windows_service = {
         let elevated = crate::platform::windows::is_current_process_elevated();
-        let svc_ready = crate::platform::windows::can_control_core_service();
+        let caps = crate::platform::windows::check_core_privileges(&binary);
         let wants_tun = settings.tun_enabled.unwrap_or(false);
-        !elevated && svc_ready && (wants_tun || crate::platform::windows::is_core_service_running())
+        !elevated
+            && caps.privilege_ready
+            && (wants_tun || crate::platform::windows::is_core_service_running())
     };
     #[cfg(not(target_os = "windows"))]
     let use_windows_service = false;
 
+    #[cfg(target_os = "windows")]
+    let target_work_dir = if use_windows_service {
+        crate::platform::windows::active_windows_service_data_dir().ok_or_else(|| {
+            AppError::Core(
+                "Protected Windows service data directory is not configured. Re-authorize core service."
+                    .to_string(),
+            )
+        })?
+    } else {
+        state.paths.work_dir.clone()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let target_work_dir = state.paths.work_dir.clone();
+
     let compiled = compile_profile_for_os(
         &raw_yaml,
         &settings,
-        &state.paths.work_dir,
+        &target_work_dir,
         cfg!(target_os = "windows"),
         use_windows_service,
     )?;
@@ -443,7 +452,7 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
 
         pid = child.id();
         if let Some(p) = pid {
-            let _ = std::fs::write(state.paths.core_pid_file(), p.to_string());
+            platform::write_verified_pid_file(&state.paths.core_pid_file(), p);
         }
         if let Some(stdout) = child.stdout.take() {
             spawn_log_forwarder(
@@ -602,10 +611,23 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
     if !svc_managed {
         validate_profile_yaml(state, &raw_yaml).await?;
     }
+    #[cfg(target_os = "windows")]
+    let target_work_dir = if svc_managed {
+        crate::platform::windows::active_windows_service_data_dir().ok_or_else(|| {
+            AppError::Core(
+                "Protected Windows service data directory is not configured.".to_string(),
+            )
+        })?
+    } else {
+        state.paths.work_dir.clone()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let target_work_dir = state.paths.work_dir.clone();
+
     let compiled = compile_profile_for_os(
         &raw_yaml,
         &settings,
-        &state.paths.work_dir,
+        &target_work_dir,
         cfg!(target_os = "windows"),
         svc_managed,
     )?;

@@ -7,6 +7,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use tokio::process::Child;
 
+use super::security::{
+    evaluate_privileged_core_hash, matches_expected_core_process, parse_linux_proc_stat_starttime,
+    strip_linux_deleted_exe_suffix, CorePidRecord, PrivilegedCoreState, ProcessIdentity,
+};
 use super::{is_valid_lan_ipv4, sha256_file, PlatformCapabilities};
 
 pub const PLATFORM_NAME: &str = "linux";
@@ -103,6 +107,7 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
             platform: PLATFORM_NAME,
             tun_supported: tun_dev_exists,
             privilege_ready: tun_dev_exists,
+            service_installed: false,
             capabilities_summary: vec!["root".to_string()],
             hint: if tun_dev_exists {
                 "Running with root privileges.".to_string()
@@ -111,6 +116,16 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
             },
         };
     }
+
+    let priv_copy_path = Path::new(PRIVILEGED_CORE_PATH);
+    let priv_copy_state = if priv_copy_path.is_file() {
+        match sha256_file(binary_path) {
+            Ok(cur) => evaluate_privileged_core_hash(&cur, sha256_file(priv_copy_path).ok().as_deref()),
+            Err(_) => PrivilegedCoreState::Missing,
+        }
+    } else {
+        PrivilegedCoreState::Missing
+    };
 
     let effective = post_resolve_core_binary(binary_path.to_path_buf());
     let caps = Command::new("getcap")
@@ -128,7 +143,10 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     let hint = if !tun_dev_exists {
         "/dev/net/tun is missing; load the tun kernel module before enabling TUN.".to_string()
     } else if !has_net_admin {
-        if needs_privileged_copy(&effective) {
+        if priv_copy_state == PrivilegedCoreState::Outdated && needs_privileged_copy(&effective) {
+            "calibox-core was updated; re-authorize to update the root-protected copy under /usr/local/lib/calibox."
+                .to_string()
+        } else if needs_privileged_copy(&effective) {
             "Authorize to install a root-protected calibox-core copy under /usr/local/lib/calibox and grant Linux capabilities."
                 .to_string()
         } else {
@@ -146,6 +164,7 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         platform: PLATFORM_NAME,
         tun_supported: tun_dev_exists,
         privilege_ready,
+        service_installed: false,
         capabilities_summary: caps,
         hint,
     }
@@ -289,6 +308,28 @@ pub fn fix_appimage_autostart_entry() {
     }
 }
 
+pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapabilities, String> {
+    Err(match binary_path {
+        Some(_) => "Windows background service removal is not applicable on Linux.".to_string(),
+        None => "Background service removal is not applicable on Linux.".to_string(),
+    })
+}
+
+pub fn inspect_process_identity(pid: u32) -> Option<ProcessIdentity> {
+    if pid == 0 {
+        return None;
+    }
+    let exe_link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let raw_exe = exe_link.to_string_lossy();
+    let exe_path = strip_linux_deleted_exe_suffix(&raw_exe).to_string();
+    let stat_raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let start_ticks = parse_linux_proc_stat_starttime(&stat_raw)?;
+    Some(ProcessIdentity {
+        exe_path,
+        start_ticks,
+    })
+}
+
 pub async fn stop_process_gracefully(child: &mut Child, pid: u32) {
     let _ = Command::new("kill")
         .args(["-TERM", &pid.to_string()])
@@ -305,16 +346,37 @@ pub async fn stop_process_gracefully(child: &mut Child, pid: u32) {
     }
 }
 
-pub fn is_process_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
-}
-
-pub fn kill_pid_gracefully(pid: u32) {
+pub fn kill_verified_core_process(record: &CorePidRecord) {
+    let Some(live) = inspect_process_identity(record.pid) else {
+        return;
+    };
+    if !matches_expected_core_process(record, &live, false) {
+        return;
+    }
     let _ = Command::new("kill")
-        .args(["-TERM", &pid.to_string()])
+        .args(["-TERM", &record.pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(100));
+        match inspect_process_identity(record.pid) {
+            None => return,
+            Some(ref cur) if !matches_expected_core_process(record, cur, false) => return,
+            Some(_) => {}
+        }
+    }
+
+    if let Some(ref cur) = inspect_process_identity(record.pid) {
+        if matches_expected_core_process(record, cur, false) {
+            let _ = Command::new("kill")
+                .args(["-KILL", &record.pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
 }
 
 pub fn parse_ip_addr_linux(output: &str, set: &mut BTreeSet<Ipv4Addr>) {

@@ -31,6 +31,7 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
             platform: platform::PLATFORM_NAME,
             tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
             privilege_ready: false,
+            service_installed: false,
             capabilities_summary: Vec::new(),
             hint: err,
         },
@@ -40,6 +41,7 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
         enabled,
         supported: caps.tun_supported,
         privilege_ready: caps.privilege_ready,
+        service_installed: caps.service_installed,
         stack,
         device,
         capabilities: caps.capabilities_summary,
@@ -68,6 +70,27 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
 
     let status = get_tun_status(state).await;
     let _ = app.emit("tun-status-changed", &status);
+    Ok(status)
+}
+
+pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
+    if *state.windows_service_managed.lock().await {
+        let _ = manager::stop_core(app, state).await;
+    }
+
+    let custom_path = state.settings.lock().await.core_binary_path.clone();
+    let binary = manager::resolve_binary_for_state(custom_path.as_deref()).ok();
+
+    let _ = tokio::task::spawn_blocking(move || {
+        platform::remove_core_privileges(binary.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
+    .map_err(AppError::Platform)?;
+
+    let status = get_tun_status(state).await;
+    let _ = app.emit("tun-status-changed", &status);
+    crate::tray::rebuild_or_sync_tray(app).await;
     Ok(status)
 }
 

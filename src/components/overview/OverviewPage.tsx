@@ -237,10 +237,19 @@ export function OverviewPage() {
     (isWindows || isLinux) &&
     formattedWarnings.some((fw) => fw.canAuthorize);
 
+  const isServiceOutdated =
+    isWindows &&
+    (tunStatus.capabilities.includes('service-outdated') ||
+      Boolean(tunStatus.serviceInstalled && !tunStatus.privilegeReady));
+
   const authorizeButtonLabel = isWindows
-    ? isZh
-      ? '授权内核服务'
-      : 'Authorize Core Service'
+    ? isServiceOutdated
+      ? isZh
+        ? '重新授权服务'
+        : 'Re-authorize Service'
+      : isZh
+        ? '授权内核服务'
+        : 'Authorize Core Service'
     : isZh
       ? '授权网络权限'
       : 'Grant Network Privileges';
@@ -564,7 +573,15 @@ export function OverviewPage() {
                       <Badge>{isZh ? '启动后生效' : 'Active on start'}</Badge>
                     )}
                     {!tunStatus.privilegeReady && (
-                      <Badge tone="warning">{isZh ? '需授权' : 'Needs Auth'}</Badge>
+                      <Badge tone="warning">
+                        {isServiceOutdated
+                          ? isZh
+                            ? '需重新授权'
+                            : 'Re-auth Required'
+                          : isZh
+                            ? '需授权'
+                            : 'Needs Auth'}
+                      </Badge>
                     )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

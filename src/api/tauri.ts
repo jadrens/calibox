@@ -47,6 +47,7 @@ export const tauriApi = {
   getTunStatus: () => invoke<TunStatus>('get_tun_status'),
   setTunEnabled: (enabled: boolean) => invoke<TunStatus>('set_tun_enabled', { enabled }),
   prepareTunPrivilege: () => invoke<TunStatus>('prepare_tun_privilege'),
+  removeTunService: () => invoke<TunStatus>('remove_tun_service'),
 
   // Profiles
   listProfiles: () => invoke<ProfileMeta[]>('list_profiles'),

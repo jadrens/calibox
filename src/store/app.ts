@@ -116,6 +116,7 @@ export const tunStatusAtom = atom<TunStatus>({
   enabled: false,
   supported: true,
   privilegeReady: false,
+  serviceInstalled: false,
   stack: 'mixed',
   device: 'calibox0',
   capabilities: [],
