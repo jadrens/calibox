@@ -316,6 +316,57 @@ async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
     Ok(())
 }
 
+fn is_local_proxy_endpoint(host: &str, port: u16, local_port: u16) -> bool {
+    let trimmed = host.trim();
+    port == local_port
+        && (trimmed == "127.0.0.1"
+            || trimmed.eq_ignore_ascii_case("localhost")
+            || trimmed == "::1"
+            || trimmed == "[::1]")
+}
+
+fn resolve_manual_system_proxy_status(
+    user_pref_enabled: bool,
+    core_running: bool,
+    managed: bool,
+    local_port: u16,
+    bypass: String,
+    os_proxy: Option<&Sysproxy>,
+) -> SystemProxyStatus {
+    let valid_os_pair = os_proxy.and_then(|s| {
+        let trimmed = s.host.trim();
+        if !trimmed.is_empty() && s.port > 0 {
+            Some((s.enable, trimmed, s.port))
+        } else {
+            None
+        }
+    });
+
+    let os_points_to_calibox = valid_os_pair
+        .is_some_and(|(en, h, p)| en && (managed || is_local_proxy_endpoint(h, p, local_port)));
+    let active = core_running && os_points_to_calibox;
+
+    let (host, port) = if active {
+        match valid_os_pair {
+            Some((_, h, p)) => (h.to_string(), p),
+            None => ("127.0.0.1".to_string(), local_port),
+        }
+    } else {
+        ("127.0.0.1".to_string(), local_port)
+    };
+
+    SystemProxyStatus {
+        enabled: user_pref_enabled || active,
+        active,
+        host,
+        port,
+        mode: "manual".to_string(),
+        pac_url: None,
+        bypass,
+        managed,
+    }
+}
+
 pub async fn get_system_proxy_status(state: &AppState) -> AppResult<SystemProxyStatus> {
     let settings = state.settings.lock().await.clone();
     let core_running = state.core_status.lock().await.state == CoreRunState::Running;
@@ -339,29 +390,14 @@ pub async fn get_system_proxy_status(state: &AppState) -> AppResult<SystemProxyS
     }
 
     let cur = Sysproxy::get_system_proxy().ok();
-    let os_active = cur.as_ref().map(|s| s.enable).unwrap_or(false);
-    let active = core_running && os_active;
-    Ok(SystemProxyStatus {
-        enabled: settings.system_proxy_enabled || active,
-        active,
-        host: cur
-            .as_ref()
-            .map(|s| s.host.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "127.0.0.1".to_string()),
-        port: if active {
-            cur.as_ref()
-                .map(|s| s.port)
-                .filter(|&p| p > 0)
-                .unwrap_or(port)
-        } else {
-            port
-        },
-        mode: "manual".to_string(),
-        pac_url: None,
-        bypass: settings.system_proxy_bypass,
+    Ok(resolve_manual_system_proxy_status(
+        settings.system_proxy_enabled,
+        core_running,
         managed,
-    })
+        port,
+        settings.system_proxy_bypass,
+        cur.as_ref(),
+    ))
 }
 
 pub async fn sync_system_proxy_with_core(app: &AppHandle, state: &AppState, core_running: bool) {
@@ -415,5 +451,102 @@ mod tests {
         assert!(!should_apply_os_system_proxy(true, &CoreRunState::Error));
         assert!(!should_apply_os_system_proxy(true, &CoreRunState::Starting));
         assert!(!should_apply_os_system_proxy(true, &CoreRunState::Stopping));
+    }
+
+    #[test]
+    fn inactive_or_foreign_os_proxy_never_mixes_third_party_host_with_calibox_port() {
+        let inactive_foreign = Sysproxy {
+            enable: false,
+            host: "10.9.9.9".to_string(),
+            port: 3128,
+            bypass: "localhost".to_string(),
+        };
+
+        // Core stopped + inactive OS proxy 10.9.9.9:3128 -> consistent 127.0.0.1:7890
+        let st_stopped = resolve_manual_system_proxy_status(
+            false,
+            false,
+            false,
+            7890,
+            "localhost,127.0.0.1".to_string(),
+            Some(&inactive_foreign),
+        );
+        assert!(!st_stopped.active);
+        assert!(!st_stopped.enabled);
+        assert_eq!(st_stopped.host, "127.0.0.1");
+        assert_eq!(st_stopped.port, 7890);
+
+        // User pref enabled while core stopped -> pending state still shows consistent 127.0.0.1:7890
+        let st_pending = resolve_manual_system_proxy_status(
+            true,
+            false,
+            false,
+            7890,
+            "localhost,127.0.0.1".to_string(),
+            Some(&inactive_foreign),
+        );
+        assert!(!st_pending.active);
+        assert!(st_pending.enabled);
+        assert_eq!(st_pending.host, "127.0.0.1");
+        assert_eq!(st_pending.port, 7890);
+
+        // Active unmanaged third-party OS proxy while core is running -> not treated as Calibox active
+        let active_foreign = Sysproxy {
+            enable: true,
+            host: "10.9.9.9".to_string(),
+            port: 3128,
+            bypass: "localhost".to_string(),
+        };
+        let st_foreign_active = resolve_manual_system_proxy_status(
+            false,
+            true,
+            false,
+            7890,
+            "localhost,127.0.0.1".to_string(),
+            Some(&active_foreign),
+        );
+        assert!(!st_foreign_active.active);
+        assert!(!st_foreign_active.enabled);
+        assert_eq!(st_foreign_active.host, "127.0.0.1");
+        assert_eq!(st_foreign_active.port, 7890);
+
+        // Active Calibox-managed proxy -> active with consistent pair
+        let active_calibox = Sysproxy {
+            enable: true,
+            host: "127.0.0.1".to_string(),
+            port: 7890,
+            bypass: "localhost".to_string(),
+        };
+        let st_calibox = resolve_manual_system_proxy_status(
+            true,
+            true,
+            true,
+            7890,
+            "localhost,127.0.0.1".to_string(),
+            Some(&active_calibox),
+        );
+        assert!(st_calibox.active);
+        assert!(st_calibox.enabled);
+        assert_eq!(st_calibox.host, "127.0.0.1");
+        assert_eq!(st_calibox.port, 7890);
+
+        // Malformed OS proxy with port == 0 never mixes foreign host with fallback port
+        let malformed = Sysproxy {
+            enable: true,
+            host: "10.9.9.9".to_string(),
+            port: 0,
+            bypass: String::new(),
+        };
+        let st_malformed = resolve_manual_system_proxy_status(
+            true,
+            true,
+            true,
+            7890,
+            "localhost".to_string(),
+            Some(&malformed),
+        );
+        assert!(!st_malformed.active);
+        assert_eq!(st_malformed.host, "127.0.0.1");
+        assert_eq!(st_malformed.port, 7890);
     }
 }
