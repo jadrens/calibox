@@ -269,6 +269,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
     run_bounded cargo build \
       --manifest-path "${ROOT_DIR}/src-tauri/Cargo.toml" \
       --target "${TARGET_TRIPLE}" \
+      --features tauri/custom-protocol \
       --release \
       -j "${CARGO_JOBS}"
   fi
