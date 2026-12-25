@@ -137,7 +137,7 @@ export const caliboxApi = {
   patchConfigs: (cfg: CaliboxApiConfig, patch: Record<string, unknown>) =>
     reqVoid(cfg, '/configs', { method: 'PATCH', body: JSON.stringify(patch) }),
   reloadConfigs: (cfg: CaliboxApiConfig) =>
-    reqVoid(cfg, '/configs?force=true', { method: 'PUT', body: '{"path":"","payload":""}' }),
+    reqVoid(cfg, '/configs', { method: 'PUT' }),
   getConfigOverrides: (cfg: CaliboxApiConfig) =>
     reqJson<RuntimeOverridesResponse>(cfg, '/configs/overrides'),
   deleteConfigOverride: (cfg: CaliboxApiConfig, key: string) =>
@@ -145,13 +145,13 @@ export const caliboxApi = {
   clearConfigOverrides: (cfg: CaliboxApiConfig) =>
     reqVoid(cfg, '/configs/overrides', { method: 'DELETE' }),
 
-  // Maintenance & Upgrades
-  restartCore: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/restart', { method: 'POST', body: '{}' }),
+  // Maintenance & Upgrades (calibox-core requires empty request body on these POST endpoints)
+  restartCore: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/restart', { method: 'POST' }),
   notifyNetworkChanged: (cfg: CaliboxApiConfig) =>
-    reqVoid(cfg, '/network/changed', { method: 'POST', body: '{}' }),
-  upgradeCore: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade', { method: 'POST', body: '{}' }),
-  upgradeGeo: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade/geo', { method: 'POST', body: '{}' }),
-  upgradeUi: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade/ui', { method: 'POST', body: '{}' }),
+    reqVoid(cfg, '/network/changed', { method: 'POST' }),
+  upgradeCore: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade', { method: 'POST' }),
+  upgradeGeo: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade/geo', { method: 'POST' }),
+  upgradeUi: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/upgrade/ui', { method: 'POST' }),
   flushDns: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/cache/dns/flush', { method: 'POST' }),
   flushFakeIp: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/cache/fakeip/flush', { method: 'POST' }),
   queryDns: (cfg: CaliboxApiConfig, name: string, type = 'A') =>
@@ -263,7 +263,10 @@ export const caliboxApi = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  getCaptureRequests: (cfg: CaliboxApiConfig, query?: Record<string, string | number | boolean | undefined>) => {
+  getCaptureRequests: async (
+    cfg: CaliboxApiConfig,
+    query?: Record<string, string | number | boolean | undefined>,
+  ): Promise<{ requests: CaptureSummary[] }> => {
     const sp = new URLSearchParams();
     if (query) {
       for (const [k, v] of Object.entries(query)) {
@@ -271,7 +274,14 @@ export const caliboxApi = {
       }
     }
     const qs = sp.toString();
-    return reqJson<{ requests: CaptureSummary[] }>(cfg, `/capture/requests${qs ? `?${qs}` : ''}`);
+    const raw = await reqJson<{ requests?: CaptureSummary[] } | CaptureSummary[]>(
+      cfg,
+      `/capture/requests${qs ? `?${qs}` : ''}`,
+    );
+    if (Array.isArray(raw)) {
+      return { requests: raw };
+    }
+    return { requests: raw.requests ?? [] };
   },
   getCaptureDetail: (cfg: CaliboxApiConfig, id: number) =>
     reqJson<CapturedExchange>(cfg, `/capture/requests/${id}`),

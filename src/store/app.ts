@@ -1,6 +1,14 @@
 import { atom, getDefaultStore } from 'jotai';
 import type { CaliboxApiConfig, MemorySample, RuntimeWarning, TrafficSample } from '~/types/calibox';
-import type { AppSettings, CoreStatus, SystemProxyStatus, TunStatus } from '~/types/ipc';
+import type {
+  AppSettings,
+  ControllerConfig,
+  CoreStatus,
+  DeepLinkImportPayload,
+  PlatformInfo,
+  SystemProxyStatus,
+  TunStatus,
+} from '~/types/ipc';
 
 export type AppTab =
   | 'overview'
@@ -13,6 +21,8 @@ export type AppTab =
   | 'users'
   | 'logs'
   | 'settings';
+
+export type OutboundMode = 'rule' | 'global' | 'direct';
 
 export interface ToastItem {
   id: string;
@@ -35,6 +45,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   controllerPort: 9090,
   controllerSecret: '',
   manualController: null,
+  systemProxyEnabled: false,
   systemProxyMode: 'manual',
   systemProxyBypass: 'localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
   pacScript: null,
@@ -86,8 +97,13 @@ export const DEFAULT_CORE_STATUS: CoreStatus = {
 export const activeTabAtom = atom<AppTab>('overview');
 export const appSettingsAtom = atom<AppSettings>(DEFAULT_SETTINGS);
 export const coreStatusAtom = atom<CoreStatus>(DEFAULT_CORE_STATUS);
+export const outboundModeAtom = atom<OutboundMode>('rule');
+export const platformInfoAtom = atom<PlatformInfo | null>(null);
+export const pendingDeepLinkQueueAtom = atom<DeepLinkImportPayload[]>([]);
+
 export const systemProxyStatusAtom = atom<SystemProxyStatus>({
   enabled: false,
+  active: false,
   host: '127.0.0.1',
   port: 7890,
   mode: 'manual',
@@ -95,6 +111,7 @@ export const systemProxyStatusAtom = atom<SystemProxyStatus>({
   bypass: '',
   managed: false,
 });
+
 export const tunStatusAtom = atom<TunStatus>({
   enabled: false,
   supported: true,
@@ -105,13 +122,36 @@ export const tunStatusAtom = atom<TunStatus>({
   hint: '',
 });
 
-export const controllerConfigAtom = atom((get) => get(coreStatusAtom).controller);
+let cachedController: ControllerConfig = DEFAULT_CORE_STATUS.controller;
+
+export const controllerConfigAtom = atom<ControllerConfig>((get) => {
+  const next = get(coreStatusAtom).controller;
+  if (
+    cachedController.host === next.host &&
+    cachedController.port === next.port &&
+    cachedController.secret === next.secret &&
+    cachedController.useTls === next.useTls &&
+    cachedController.source === next.source
+  ) {
+    return cachedController;
+  }
+  cachedController = next;
+  return cachedController;
+});
+
+let cachedApiConfig: CaliboxApiConfig = { baseURL: 'http://127.0.0.1:9090', secret: '' };
 
 export const apiConfigAtom = atom<CaliboxApiConfig>((get) => {
   const c = get(controllerConfigAtom);
   const scheme = c.useTls ? 'https' : 'http';
   const host = c.host.includes(':') && !c.host.startsWith('[') ? `[${c.host}]` : c.host;
-  return { baseURL: `${scheme}://${host}:${c.port}`, secret: c.secret };
+  const baseURL = `${scheme}://${host}:${c.port}`;
+  const secret = c.secret;
+  if (cachedApiConfig.baseURL === baseURL && cachedApiConfig.secret === secret) {
+    return cachedApiConfig;
+  }
+  cachedApiConfig = { baseURL, secret };
+  return cachedApiConfig;
 });
 
 export const trafficHistoryAtom = atom<TrafficSample[]>([]);

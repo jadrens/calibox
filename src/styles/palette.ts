@@ -27,7 +27,7 @@ export interface ThemeTokens {
 }
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: 'calibox', nameEn: 'Calibox Orange', nameZh: '卡里橙', seed: '#E86A28' },
+  { id: 'calibox', nameEn: 'Calibox Terracotta', nameZh: '暖陶橙', seed: '#D95D24' },
   { id: 'ocean', nameEn: 'Ocean Blue', nameZh: '海渊蓝', seed: '#2563EB' },
   { id: 'teal', nameEn: 'Lagoon Teal', nameZh: '青碧色', seed: '#0D9488' },
   { id: 'emerald', nameEn: 'Forest Green', nameZh: '森翠绿', seed: '#16A34A' },
@@ -38,24 +38,23 @@ export const ACCENT_PRESETS: AccentPreset[] = [
 ];
 
 const LIGHT_TONES = {
-  primary: 40,
+  primary: 41,
   onPrimary: 100,
-  primaryContainer: 90,
-  onPrimaryContainer: 10,
-  text: 10,
-  textMuted: 41,
+  primaryContainer: 92.5,
+  onPrimaryContainer: 18,
+  text: 12,
+  textMuted: 38,
 };
 
 const DARK_TONES = {
-  primary: 80,
-  onPrimary: 20,
-  primaryContainer: 30,
-  onPrimaryContainer: 90,
-  text: 90,
-  textMuted: 72,
+  primary: 76,
+  onPrimary: 14,
+  primaryContainer: 24.5,
+  onPrimaryContainer: 91,
+  text: 92,
+  textMuted: 73,
 };
 
-const MIN_ACCENT_CHROMA = 48;
 const HEX_3_RE = /^[0-9a-f]{3}$/i;
 const HEX_6_RE = /^[0-9a-f]{6}$/i;
 
@@ -82,13 +81,26 @@ export function resolveAccentSeed(presetId: string, customAccentHex?: string | n
 function parseHex(hex: string): [number, number, number] {
   const clean = hex.replace('#', '').trim();
   const num = Number.parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-  if (Number.isNaN(num)) return [232, 106, 40];
+  if (Number.isNaN(num)) return [217, 93, 36];
   return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
 }
 
 function srgbToLinear(c: number): number {
   const v = c / 255;
   return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+export function relativeLuminance(hex: string): number {
+  const [r, g, b] = parseHex(hex);
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
+}
+
+export function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
 }
 
 function linearToSrgb(v: number): number {
@@ -165,48 +177,51 @@ export function computeThemeTokens(
   const seed = resolveAccentSeed(presetId, options?.customAccentHex);
   const [r, g, b] = parseHex(seed);
   const [, c, hue] = rgbToLch(r, g, b);
-  const accent = Math.max(c, MIN_ACCENT_CHROMA);
+  const primaryChroma = dark
+    ? Math.min(Math.max(c * 0.62, 28), 38)
+    : Math.min(Math.max(c, 42), 56);
+  const softChroma = dark ? 13 : 14;
   const tones = dark ? DARK_TONES : LIGHT_TONES;
   const isPureBlack = dark && Boolean(options?.pureBlack);
 
   const surfaceTokens = !dark
     ? {
-        bg: lchToHex(94.5, 4, hue),
-        surfaceLow: lchToHex(97, 3, hue),
+        bg: '#f4f4f5',
+        surfaceLow: '#f8f8f9',
         surface: '#ffffff',
-        surface2: lchToHex(92, 6, hue),
-        surface3: lchToHex(87.5, 8, hue),
-        border: lchToHex(86, 6, hue),
-        cardBorder: 'transparent',
+        surface2: '#ececef',
+        surface3: '#e2e2e6',
+        border: '#d4d4d8',
+        cardBorder: '#e3e3e7',
       }
     : isPureBlack
       ? {
           bg: '#000000',
-          surfaceLow: '#050505',
-          surface: lchToHex(7.5, 3, hue),
-          surface2: lchToHex(13, 5, hue),
-          surface3: lchToHex(18.5, 6, hue),
-          border: lchToHex(19, 5, hue),
-          cardBorder: 'color-mix(in srgb, var(--border) 65%, transparent)',
+          surfaceLow: '#070707',
+          surface: lchToHex(9, 2, hue),
+          surface2: lchToHex(14.5, 3, hue),
+          surface3: lchToHex(19.5, 4, hue),
+          border: lchToHex(23, 3.5, hue),
+          cardBorder: lchToHex(20, 3, hue),
         }
       : {
-          bg: lchToHex(7, 3, hue),
-          surfaceLow: lchToHex(10, 4, hue),
-          surface: lchToHex(13.5, 5, hue),
-          surface2: lchToHex(18.5, 6, hue),
-          surface3: lchToHex(23.5, 8, hue),
-          border: lchToHex(24, 6, hue),
-          cardBorder: 'transparent',
+          bg: lchToHex(8, 2, hue),
+          surfaceLow: lchToHex(11, 2.5, hue),
+          surface: lchToHex(14.5, 3, hue),
+          surface2: lchToHex(19, 3.5, hue),
+          surface3: lchToHex(24, 4, hue),
+          border: lchToHex(26.5, 4, hue),
+          cardBorder: lchToHex(22.5, 3.5, hue),
         };
 
   return {
     ...surfaceTokens,
-    text: lchToHex(tones.text, 3, hue),
-    textMuted: lchToHex(tones.textMuted, 8, hue),
-    accent: lchToHex(tones.primary, accent, hue),
-    onAccent: lchToHex(tones.onPrimary, accent, hue),
-    accentSoft: lchToHex(tones.primaryContainer, accent, hue),
-    onAccentSoft: lchToHex(tones.onPrimaryContainer, accent, hue),
+    text: dark ? lchToHex(tones.text, 2, hue) : '#18181b',
+    textMuted: dark ? lchToHex(tones.textMuted, 4, hue) : '#52525b',
+    accent: lchToHex(tones.primary, primaryChroma, hue),
+    onAccent: lchToHex(tones.onPrimary, dark ? 14 : 0, hue),
+    accentSoft: lchToHex(tones.primaryContainer, softChroma, hue),
+    onAccentSoft: lchToHex(tones.onPrimaryContainer, dark ? 10 : 20, hue),
   };
 }
 

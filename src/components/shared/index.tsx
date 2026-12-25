@@ -1,18 +1,22 @@
 import { useAtomValue } from 'jotai';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { X } from 'lucide-react';
+import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useI18n } from '~/i18n';
 import { toastsAtom } from '~/store/app';
 
 export function Card({
+  id,
   children,
   className = '',
   style,
 }: {
+  id?: string;
   children: ReactNode;
   className?: string;
   style?: React.CSSProperties;
 }) {
   return (
-    <section className={`m-card ${className}`} style={style}>
+    <section id={id} className={`m-card ${className}`} style={style}>
       {children}
     </section>
   );
@@ -44,7 +48,7 @@ export function CardHeader({
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'tonal' | 'outline' | 'danger';
+  variant?: 'primary' | 'tonal' | 'outline' | 'ghost' | 'danger';
   size?: 'default' | 'sm' | 'icon';
 }
 
@@ -53,22 +57,36 @@ export function Button({
   size = 'default',
   className = '',
   type = 'button',
+  title,
   ...rest
 }: ButtonProps) {
   const sizeCls = size === 'sm' ? 'm-btn-sm' : size === 'icon' ? 'm-btn-icon' : '';
-  return <button type={type} className={`m-btn m-btn-${variant} ${sizeCls} ${className}`} {...rest} />;
+  const ariaLabel = rest['aria-label'] ?? (size === 'icon' ? title : undefined);
+  return (
+    <button
+      type={type}
+      title={title}
+      aria-label={ariaLabel}
+      className={`m-btn m-btn-${variant} ${sizeCls} ${className}`}
+      {...rest}
+    />
+  );
 }
 
 export function Switch({
   checked,
+  pending = false,
   onChange,
   disabled,
   ariaLabel,
+  title,
 }: {
   checked: boolean;
+  pending?: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
-  ariaLabel?: string;
+  ariaLabel: string;
+  title?: string;
 }) {
   return (
     <button
@@ -76,11 +94,14 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      title={title}
       disabled={disabled}
-      className={`m-switch ${checked ? 'checked' : ''}`}
+      className={`m-switch ${checked ? 'checked' : ''} ${checked && pending ? 'pending' : ''}`.trim()}
       onClick={() => onChange(!checked)}
     >
-      <span className="m-switch-thumb" />
+      <span className="m-switch-track">
+        <span className="m-switch-thumb" />
+      </span>
     </button>
   );
 }
@@ -88,25 +109,29 @@ export function Switch({
 export function Badge({
   children,
   tone = 'default',
+  className = '',
 }: {
   children: ReactNode;
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
+  className?: string;
 }) {
   const cls = tone === 'default' ? 'm-badge' : `m-badge m-badge-${tone}`;
-  return <span className={cls}>{children}</span>;
+  return <span className={`${cls} ${className}`.trim()}>{children}</span>;
 }
 
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  ariaLabel,
 }: {
   value: T;
   options: Array<{ value: T; label: ReactNode }>;
   onChange: (next: T) => void;
+  ariaLabel?: string;
 }) {
   return (
-    <div className="m-segmented" role="tablist">
+    <div className="m-segmented" role="tablist" aria-label={ariaLabel}>
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -136,6 +161,16 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div
       className="m-modal-backdrop"
@@ -155,9 +190,15 @@ export function Modal({
             gap: 12,
           }}
         >
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>{title}</h3>
-          <Button size="sm" variant="outline" onClick={onClose}>
-            ✕
+          <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 700 }}>{title}</h3>
+          <Button
+            size="icon"
+            variant="ghost"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+          >
+            <X size={16} />
           </Button>
         </div>
         {children}
@@ -174,7 +215,7 @@ export function Modal({
 export function Sparkline({
   values,
   color,
-  height = 70,
+  height = 62,
 }: {
   values: number[];
   color: string;
@@ -197,26 +238,38 @@ export function Sparkline({
     <svg
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
+      aria-hidden="true"
       style={{ width: '100%', height: '100%', display: 'block' }}
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="0%" stopColor={color} stopOpacity="0.24" />
           <stop offset="100%" stopColor={color} stopOpacity="0.02" />
         </linearGradient>
       </defs>
       <path d={area} fill={`url(#${gradId})`} />
-      <path d={line} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d={line} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" />
     </svg>
   );
 }
 
-export function EmptyState({ icon, title, hint }: { icon?: ReactNode; title: ReactNode; hint?: ReactNode }) {
+export function EmptyState({
+  icon,
+  title,
+  hint,
+  action,
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  hint?: ReactNode;
+  action?: ReactNode;
+}) {
   return (
     <div className="empty-state">
       {icon}
       <div style={{ fontWeight: 600, color: 'var(--text)' }}>{title}</div>
-      {hint && <div style={{ fontSize: 12 }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 12.5, maxWidth: 440 }}>{hint}</div>}
+      {action && <div style={{ marginTop: 6 }}>{action}</div>}
     </div>
   );
 }
@@ -224,8 +277,8 @@ export function EmptyState({ icon, title, hint }: { icon?: ReactNode; title: Rea
 export function KeyValueRow({ label, value }: { label: ReactNode; value: ReactNode }) {
   return (
     <div className="kv-row">
-      <span style={{ color: 'var(--text-muted)' }}>{label}</span>
-      <span className="tabular" style={{ fontWeight: 500, textAlign: 'right' }}>
+      <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{label}</span>
+      <span className="tabular" style={{ fontWeight: 500, textAlign: 'right', minWidth: 0, wordBreak: 'break-all' }}>
         {value}
       </span>
     </div>

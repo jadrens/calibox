@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { ArrowRightLeft, RotateCcw, Search } from 'lucide-react';
+import { ArrowRightLeft, RefreshCw, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { Badge, Button, Card, EmptyState, Modal } from '~/components/shared';
@@ -35,7 +35,7 @@ export function DialerModal({
     setBusy(true);
     try {
       await caliboxApi.setDialer(apiConfig, outboundName, choice);
-      notify(`${outboundName} -> ${choice}`, 'success');
+      notify(`${outboundName} → ${choice}`, 'success');
       onUpdated();
       onClose();
     } catch (err) {
@@ -49,7 +49,7 @@ export function DialerModal({
     setBusy(true);
     try {
       await caliboxApi.resetDialer(apiConfig, outboundName);
-      notify(isZh ? '已恢复默认前置跳板' : 'Dialer reset to default', 'success');
+      notify(isZh ? '已恢复默认前置代理' : 'Dialer reset to default', 'success');
       onUpdated();
       onClose();
     } catch (err) {
@@ -61,7 +61,7 @@ export function DialerModal({
 
   return (
     <Modal
-      title={`${isZh ? '前置跳板 (Dialer)' : 'Dialer Override'}: ${outboundName}`}
+      title={`${isZh ? '前置代理' : 'Dialer Override'}：${outboundName}`}
       onClose={onClose}
       footer={
         <>
@@ -78,21 +78,42 @@ export function DialerModal({
       }
     >
       {loading ? (
-        <div style={{ padding: 20, color: 'var(--text-muted)' }}>{isZh ? '加载中...' : 'Loading...'}</div>
+        <div style={{ padding: 20, color: 'var(--text-muted)' }}>
+          {isZh ? '加载中…' : 'Loading...'}
+        </div>
       ) : !info ? (
-        <EmptyState title={isZh ? '该出站无可选前置跳板' : 'No dialer config for this outbound'} />
+        <EmptyState title={isZh ? '该节点未配置可选前置代理' : 'No dialer config for this outbound'} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <Badge>{isZh ? '默认' : 'Default'}: {info.default}</Badge>
-            <Badge tone="accent">{isZh ? '当前选择' : 'Selected'}: {info.selected}</Badge>
-            <Badge tone="success">{isZh ? '实际解析' : 'Now'}: {info.now}</Badge>
+            <Badge>
+              {isZh ? '默认' : 'Default'}：{info.default}
+            </Badge>
+            <Badge tone="accent">
+              {isZh ? '当前选择' : 'Selected'}：{info.selected}
+            </Badge>
+            <Badge tone="success">
+              {isZh ? '实际生效' : 'Resolved'}：{info.now}
+            </Badge>
           </div>
           {info.groups.map((grp) => (
             <div key={grp.name} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontWeight: 600, fontSize: 12.5, display: 'flex', justifyContent: 'space-between' }}>
+              <div
+                style={{
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
                 <span>{grp.name}</span>
-                <Button size="sm" variant={info.selected === grp.name ? 'primary' : 'outline'} disabled={busy} onClick={() => void handleSet(grp.name)}>
+                <Button
+                  size="sm"
+                  variant={info.selected === grp.name ? 'primary' : 'outline'}
+                  disabled={busy}
+                  onClick={() => void handleSet(grp.name)}
+                >
                   {isZh ? '跟随此组' : 'Follow Group'} ({grp.now})
                 </Button>
               </div>
@@ -158,7 +179,7 @@ export function DialersPanel() {
     try {
       await caliboxApi.setDialer(apiConfig, name, choice);
       await load();
-      notify(`${name} -> ${choice}`, 'success');
+      notify(`${name} → ${choice}`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -171,7 +192,7 @@ export function DialersPanel() {
     try {
       await caliboxApi.resetDialer(apiConfig, name);
       await load();
-      notify(isZh ? `已恢复 ${name} 默认跳板` : `Reset ${name}`, 'success');
+      notify(isZh ? `已恢复 ${name} 默认前置代理` : `Reset ${name}`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -182,35 +203,35 @@ export function DialersPanel() {
   return (
     <Card>
       <div className="toolbar-row" style={{ marginBottom: 12, justifyContent: 'space-between' }}>
-        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 360 }}>
+        <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: 340 }}>
           <input
             className="m-input"
             data-search-input="true"
-            placeholder={isZh ? '搜索出站或跳板...' : 'Search outbounds or dialers...'}
+            placeholder={isZh ? '搜索节点或前置代理…' : 'Search outbounds or dialers...'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         <Button size="sm" variant="outline" onClick={() => void load()}>
-          <Search size={13} />
+          <RefreshCw size={13} />
           {isZh ? '刷新' : 'Refresh'}
         </Button>
       </div>
       {filtered.length === 0 ? (
         <EmptyState
           icon={<ArrowRightLeft size={28} />}
-          title={isZh ? '暂无可配置前置跳板的出站' : 'No dialers found'}
+          title={isZh ? '暂无可设置前置代理的节点' : 'No dialer-capable outbounds'}
         />
       ) : (
         <div className="data-table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>{isZh ? '出站' : 'Outbound'}</th>
-                <th>{isZh ? '默认' : 'Default'}</th>
-                <th>{isZh ? '当前解析' : 'Resolved Now'}</th>
-                <th>{isZh ? '选择覆盖' : 'Select Upstream'}</th>
-                <th />
+                <th>{isZh ? '节点名称' : 'Outbound'}</th>
+                <th>{isZh ? '默认前置' : 'Default'}</th>
+                <th>{isZh ? '当前生效' : 'Active Upstream'}</th>
+                <th>{isZh ? '指定前置' : 'Select Upstream'}</th>
+                <th style={{ width: 84 }} />
               </tr>
             </thead>
             <tbody>
@@ -225,16 +246,19 @@ export function DialersPanel() {
                 return (
                   <tr key={d.name}>
                     <td style={{ fontWeight: 600 }}>{d.name}</td>
-                    <td><Badge>{d.default}</Badge></td>
+                    <td>
+                      <Badge>{d.default}</Badge>
+                    </td>
                     <td>
                       <Badge tone={d.override ? 'accent' : 'default'}>{d.now}</Badge>
                     </td>
                     <td>
                       <select
+                        aria-label={isZh ? `选择 ${d.name} 的前置代理` : `Select upstream for ${d.name}`}
                         value={d.selected}
                         disabled={busyName === d.name || d.locked}
                         onChange={(e) => void handleChange(d.name, e.target.value)}
-                        style={{ minWidth: 180 }}
+                        style={{ maxWidth: '100%' }}
                       >
                         {options.map((opt) => (
                           <option key={opt} value={opt}>
@@ -245,7 +269,12 @@ export function DialersPanel() {
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       {d.override && (
-                        <Button size="sm" variant="danger" disabled={busyName === d.name} onClick={() => void handleReset(d.name)}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busyName === d.name}
+                          onClick={() => void handleReset(d.name)}
+                        >
                           {isZh ? '恢复' : 'Reset'}
                         </Button>
                       )}

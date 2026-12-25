@@ -1,13 +1,26 @@
 import { useAtomValue } from 'jotai';
-import { ArrowRightLeft, Gauge, Globe, PinOff, RefreshCw, Zap } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRightLeft,
+  ChevronLeft,
+  ChevronRight,
+  Globe,
+  PinOff,
+  RefreshCw,
+  Zap,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { Badge, Button, Card, EmptyState, Segmented } from '~/components/shared';
 import { useI18n } from '~/i18n';
-import { apiConfigAtom, coreStatusAtom, notify } from '~/store/app';
+import { apiConfigAtom, coreStatusAtom, notify, outboundModeAtom } from '~/store/app';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
-import { delayColor } from '~/utils/format';
+import {
+  delayColor,
+  formatDelayText,
+  formatProxyType,
+  orderProxyGroups,
+} from '~/utils/format';
 import { foldRelayNodes, parseGroupName } from '~/utils/relayNames';
 import { DialerModal, DialersPanel } from './DialersPanel';
 
@@ -15,8 +28,6 @@ type SubView = 'groups' | 'dialers';
 type LayoutMode = 'tab' | 'list';
 type Density = 'comfortable' | 'standard' | 'minimal';
 type SortMode = 'default' | 'latency-asc' | 'latency-desc' | 'name-asc';
-
-const GROUP_TYPES = new Set(['Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay']);
 
 function getLatestDelay(item: ProxyItem | undefined): number | null {
   if (!item?.history?.length) return null;
@@ -28,6 +39,7 @@ export function ProxiesPage() {
   const { isZh } = useI18n();
   const apiConfig = useAtomValue(apiConfigAtom);
   const coreStatus = useAtomValue(coreStatusAtom);
+  const outboundMode = useAtomValue(outboundModeAtom);
 
   const [subView, setSubView] = useState<SubView>('groups');
   const [layout, setLayout] = useState<LayoutMode>('tab');
@@ -49,6 +61,10 @@ export function ProxiesPage() {
     y: number;
     variants: Array<{ name: string; tag: string | null }>;
   } | null>(null);
+
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const isRunning = coreStatus.state === 'running';
 
@@ -77,11 +93,10 @@ export function ProxiesPage() {
     return () => window.removeEventListener('calibox:refresh', handler);
   }, [loadAll]);
 
-  const groups = useMemo(() => {
-    return Object.values(proxiesMap)
-      .filter((p) => !p.hidden && (GROUP_TYPES.has(p.type) || (p.all && p.all.length > 0)))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [proxiesMap]);
+  const groups = useMemo(
+    () => orderProxyGroups(proxiesMap, outboundMode),
+    [proxiesMap, outboundMode],
+  );
 
   const drawers = useMemo(() => {
     const set = new Set<string>();
@@ -112,6 +127,26 @@ export function ProxiesPage() {
     }
   }, [visibleGroups, activeGroup]);
 
+  const updateScrollIndicators = useCallback(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollIndicators();
+    const el = stripRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(updateScrollIndicators);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [visibleGroups, layout, subView, updateScrollIndicators]);
+
+  const scrollGroupStrip = (dir: -1 | 1) => {
+    stripRef.current?.scrollBy({ left: dir * 240, behavior: 'smooth' });
+  };
+
   const handleSelect = async (group: string, node: string) => {
     try {
       await caliboxApi.selectProxy(apiConfig, group, node);
@@ -127,7 +162,7 @@ export function ProxiesPage() {
     try {
       await caliboxApi.unpinGroup(apiConfig, group);
       await loadAll();
-      notify(isZh ? '已解除手动固定' : 'Group unpinned', 'success');
+      notify(isZh ? '已恢复自动选择' : 'Restored automatic selection', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -138,7 +173,11 @@ export function ProxiesPage() {
     try {
       const res = await caliboxApi.testProxyDelay(apiConfig, name);
       await loadAll();
-      notify(`${name}: ${res.delay ?? 0} ms`, res.delay && res.delay > 0 ? 'success' : 'error');
+      const d = res.delay ?? 0;
+      notify(
+        `${name}: ${formatDelayText(d, isZh)}`,
+        d > 0 ? 'success' : 'error',
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -151,7 +190,7 @@ export function ProxiesPage() {
     try {
       await caliboxApi.testGroupDelay(apiConfig, groupName);
       await loadAll();
-      notify(isZh ? `${groupName} 测速完成` : `${groupName} delay test done`, 'success');
+      notify(isZh ? `${groupName} 测速完成` : `${groupName} delay test finished`, 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -183,15 +222,26 @@ export function ProxiesPage() {
       });
     }
 
+    if (folded.length === 0) {
+      return (
+        <EmptyState
+          title={isZh ? '没有匹配的节点' : 'No matching nodes'}
+          hint={isZh ? '请调整筛选条件或取消隐藏超时节点。' : 'Adjust filters or show timed-out nodes.'}
+        />
+      );
+    }
+
     return (
       <div className={`proxies-nodes-grid ${density === 'minimal' ? 'minimal' : ''}`}>
         {folded.map((bucket) => {
           const isSelected = bucket.variants.some((v) => v.name === group.now);
-          const activeVariant = bucket.variants.find((v) => v.name === group.now)?.name ?? bucket.primary;
+          const activeVariant =
+            bucket.variants.find((v) => v.name === group.now)?.name ?? bucket.primary;
           const nodeItem = proxiesMap[activeVariant];
           const delay = getLatestDelay(nodeItem);
           const dialerInfo = dialersMap[activeVariant];
           const hasVariants = bucket.variants.length > 1;
+          const canSelect = group.type !== 'LoadBalance';
 
           return (
             <div
@@ -199,7 +249,9 @@ export function ProxiesPage() {
               className={`proxies-node-card ${density} ${isSelected ? 'selected' : ''}`}
               role="button"
               tabIndex={0}
+              aria-pressed={isSelected}
               onClick={(e) => {
+                if (!canSelect) return;
                 if (hasVariants) {
                   setPopover({
                     group: group.name,
@@ -212,65 +264,96 @@ export function ProxiesPage() {
                 }
               }}
               onKeyDown={(e) => {
+                if (!canSelect) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   void handleSelect(group.name, bucket.primary);
                 }
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, width: '100%' }}>
-                <span style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 6,
+                  width: '100%',
+                  minWidth: 0,
+                }}
+              >
+                <span
+                  title={bucket.base}
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 13,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {bucket.base}
                 </span>
-                {hasVariants && <Badge tone="accent">{bucket.variants.length}</Badge>}
+                {hasVariants && <Badge>{bucket.variants.length}</Badge>}
               </div>
 
-              {density !== 'minimal' && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {nodeItem?.type || 'Node'}
+              {density !== 'minimal' ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', minWidth: 0, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      {formatProxyType(nodeItem?.type, isZh)}
                     </span>
                     {dialerInfo && (
                       <button
                         type="button"
-                        className="m-badge"
-                        style={{ border: 'none', cursor: 'pointer' }}
+                        className="m-btn m-btn-sm m-btn-ghost"
+                        style={{ padding: '2px 6px', fontSize: 11 }}
                         onClick={(e) => {
                           e.stopPropagation();
                           setDialerModalTarget(activeVariant);
                         }}
-                        title={isZh ? '修改前置跳板' : 'Configure dialer'}
+                        title={isZh ? '设置前置代理' : 'Configure dialer'}
+                        aria-label={isZh ? `设置 ${activeVariant} 的前置代理` : `Configure dialer for ${activeVariant}`}
                       >
                         <ArrowRightLeft size={10} />
-                        {dialerInfo.now}
+                        <span>{dialerInfo.now}</span>
                       </button>
                     )}
                   </div>
                   <button
                     type="button"
-                    className="proxies-latency-pill tabular"
-                    style={{ border: 'none', color: delayColor(delay) }}
+                    className="proxies-latency-btn"
+                    style={{ color: delayColor(delay) }}
+                    title={isZh ? '点击单独测速' : 'Test node latency'}
+                    aria-label={isZh ? `测试 ${activeVariant} 延迟` : `Test latency for ${activeVariant}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       void handleTestNode(activeVariant);
                     }}
                   >
-                    {testingNode === activeVariant
-                      ? '...'
-                      : delay === null
-                        ? '--'
-                        : delay > 0
-                          ? `${delay} ms`
-                          : 'ERR'}
+                    {testingNode === activeVariant ? '…' : formatDelayText(delay, isZh)}
                   </button>
                 </div>
-              )}
-
-              {density === 'minimal' && (
-                <span className="tabular" style={{ fontSize: 11, fontWeight: 700, color: delayColor(delay) }}>
-                  {delay !== null && delay > 0 ? `${delay}ms` : '--'}
-                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="proxies-latency-btn"
+                  style={{ color: delayColor(delay) }}
+                  title={isZh ? '点击单独测速' : 'Test node latency'}
+                  aria-label={isZh ? `测试 ${activeVariant} 延迟` : `Test latency for ${activeVariant}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleTestNode(activeVariant);
+                  }}
+                >
+                  {testingNode === activeVariant ? '…' : formatDelayText(delay, isZh)}
+                </button>
               )}
             </div>
           );
@@ -284,9 +367,9 @@ export function ProxiesPage() {
       <div className="app-page-inner">
         <Card>
           <EmptyState
-            icon={<Globe size={32} />}
-            title={isZh ? '内核未运行' : 'Core is stopped'}
-            hint={isZh ? '请先在概览页启动 calibox-core 内核' : 'Start calibox-core in Overview first'}
+            icon={<Globe size={30} />}
+            title={isZh ? '内核未运行' : 'Core is not running'}
+            hint={isZh ? '启动内核后即可在此切换策略组与测试节点延迟。' : 'Start the core in Overview to switch groups and test latency.'}
           />
         </Card>
       </div>
@@ -296,58 +379,94 @@ export function ProxiesPage() {
   const currentGroupObj = visibleGroups.find((g) => g.name === activeGroup);
 
   return (
-    <div className="app-page-inner" style={{ paddingBottom: 72 }}>
-      <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
+    <div className="app-page-inner">
+      {/* Compact toolbar: max 2 clean rows even at 860x620 */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          flexWrap: 'wrap',
+        }}
+      >
         <Segmented
           value={subView}
+          ariaLabel={isZh ? '代理视图切换' : 'Proxies view'}
           onChange={setSubView}
           options={[
-            { value: 'groups', label: isZh ? '策略组' : 'Groups' },
-            { value: 'dialers', label: isZh ? '前置跳板 (Dialers)' : 'Dialers' },
+            { value: 'groups', label: isZh ? '策略组' : 'Policy Groups' },
+            { value: 'dialers', label: isZh ? '前置代理' : 'Dialers' },
           ]}
         />
         {subView === 'groups' && (
-          <div className="toolbar-row">
-            <input
-              className="m-input"
-              data-search-input="true"
-              style={{ width: 180 }}
-              placeholder={isZh ? '筛选节点...' : 'Filter nodes...'}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            <select value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)}>
-              <option value="default">{isZh ? '默认排序' : 'Default'}</option>
-              <option value="latency-asc">{isZh ? '延迟从低到高' : 'Latency ↑'}</option>
-              <option value="latency-desc">{isZh ? '延迟从高到低' : 'Latency ↓'}</option>
-              <option value="name-asc">{isZh ? '名称 A-Z' : 'Name A-Z'}</option>
-            </select>
-            <select value={density} onChange={(e) => setDensity(e.target.value as Density)}>
-              <option value="comfortable">{isZh ? '宽松' : 'Comfortable'}</option>
-              <option value="standard">{isZh ? '标准' : 'Standard'}</option>
-              <option value="minimal">{isZh ? '紧凑' : 'Minimal'}</option>
-            </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Segmented
               value={layout}
+              ariaLabel={isZh ? '布局切换' : 'Layout mode'}
               onChange={setLayout}
               options={[
-                { value: 'tab', label: 'Tab' },
-                { value: 'list', label: 'List' },
+                { value: 'tab', label: isZh ? '标签页' : 'Tabs' },
+                { value: 'list', label: isZh ? '列表' : 'List' },
               ]}
             />
             <Button
-              size="sm"
-              variant={hideUnavailable ? 'tonal' : 'outline'}
-              onClick={() => setHideUnavailable((v) => !v)}
+              size="icon"
+              variant="outline"
+              title={isZh ? '刷新节点状态' : 'Refresh proxies'}
+              aria-label={isZh ? '刷新节点状态' : 'Refresh proxies'}
+              onClick={() => void loadAll()}
             >
-              {isZh ? '隐藏不可用' : 'Hide Err'}
-            </Button>
-            <Button size="icon" variant="outline" onClick={() => void loadAll()}>
               <RefreshCw size={14} />
             </Button>
           </div>
         )}
       </div>
+
+      {subView === 'groups' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' }}>
+          <input
+            className="m-input"
+            data-search-input="true"
+            style={{ flex: '1 1 140px', minWidth: 120, maxWidth: 260 }}
+            placeholder={isZh ? '筛选节点…' : 'Filter nodes...'}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <select
+            aria-label={isZh ? '节点排序方式' : 'Sort nodes'}
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+          >
+            <option value="default">{isZh ? '默认顺序' : 'Default Order'}</option>
+            <option value="latency-asc">{isZh ? '延迟从低到高' : 'Lowest Latency'}</option>
+            <option value="latency-desc">{isZh ? '延迟从高到低' : 'Highest Latency'}</option>
+            <option value="name-asc">{isZh ? '按名称排序' : 'Name A–Z'}</option>
+          </select>
+          <select
+            aria-label={isZh ? '卡片密度' : 'Card density'}
+            value={density}
+            onChange={(e) => setDensity(e.target.value as Density)}
+          >
+            <option value="comfortable">{isZh ? '宽松' : 'Comfortable'}</option>
+            <option value="standard">{isZh ? '标准' : 'Standard'}</option>
+            <option value="minimal">{isZh ? '紧凑' : 'Compact'}</option>
+          </select>
+          <Button
+            size="sm"
+            variant="outline"
+            style={
+              hideUnavailable
+                ? { background: 'var(--accent-soft)', color: 'var(--on-accent-soft)', borderColor: 'var(--accent)' }
+                : undefined
+            }
+            aria-pressed={hideUnavailable}
+            onClick={() => setHideUnavailable((v) => !v)}
+          >
+            {isZh ? '隐藏超时' : 'Hide Failed'}
+          </Button>
+        </div>
+      )}
 
       {subView === 'dialers' ? (
         <DialersPanel />
@@ -370,36 +489,95 @@ export function ProxiesPage() {
 
           {layout === 'tab' ? (
             <>
-              <div className="proxies-tab-strip">
-                {visibleGroups.map((g) => (
-                  <button
-                    key={g.name}
-                    type="button"
-                    className={`proxies-tab-btn ${activeGroup === g.name ? 'active' : ''}`}
-                    onClick={() => setActiveGroup(g.name)}
+              <div className="proxies-strip-shell">
+                {canScrollLeft && (
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    title={isZh ? '向左滚动策略组' : 'Scroll groups left'}
+                    aria-label={isZh ? '向左滚动策略组' : 'Scroll groups left'}
+                    onClick={() => scrollGroupStrip(-1)}
                   >
-                    <span>{parseGroupName(g.name).displayName}</span>
-                    {g.now && <Badge>{g.now}</Badge>}
-                  </button>
-                ))}
+                    <ChevronLeft size={15} />
+                  </Button>
+                )}
+                <div
+                  ref={stripRef}
+                  onScroll={updateScrollIndicators}
+                  className={`proxies-tab-strip ${canScrollRight ? 'proxies-strip-fade-right' : ''}`}
+                  role="tablist"
+                  aria-label={isZh ? '策略组列表' : 'Policy groups'}
+                >
+                  {visibleGroups.map((g) => (
+                    <button
+                      key={g.name}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeGroup === g.name}
+                      className={`proxies-tab-btn ${activeGroup === g.name ? 'active' : ''}`}
+                      onClick={() => setActiveGroup(g.name)}
+                    >
+                      <span>{parseGroupName(g.name).displayName}</span>
+                      {g.now && <Badge>{g.now}</Badge>}
+                    </button>
+                  ))}
+                </div>
+                {canScrollRight && (
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    title={isZh ? '向右查看更多策略组' : 'Scroll for more groups'}
+                    aria-label={isZh ? '向右查看更多策略组' : 'Scroll for more groups'}
+                    onClick={() => scrollGroupStrip(1)}
+                  >
+                    <ChevronRight size={15} />
+                  </Button>
+                )}
               </div>
+
               {currentGroupObj && (
                 <Card>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong style={{ fontSize: 15 }}>{currentGroupObj.name}</strong>
-                      <Badge>{currentGroupObj.type}</Badge>
-                      {currentGroupObj.now && <Badge tone="accent">{currentGroupObj.now}</Badge>}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 12,
+                      flexWrap: 'wrap',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 15 }}>
+                        {parseGroupName(currentGroupObj.name).displayName}
+                      </strong>
+                      <Badge>{formatProxyType(currentGroupObj.type, isZh)}</Badge>
+                      {currentGroupObj.now && <Badge>{currentGroupObj.now}</Badge>}
                       {currentGroupObj.fixed && (
-                        <Button size="sm" variant="tonal" onClick={() => void handleUnpin(currentGroupObj.name)}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void handleUnpin(currentGroupObj.name)}
+                        >
                           <PinOff size={12} />
                           {isZh ? '取消固定' : 'Unpin'}
                         </Button>
                       )}
                     </div>
-                    <Button size="sm" variant="tonal" disabled={testingGroup === currentGroupObj.name} onClick={() => void handleTestGroup(currentGroupObj.name)}>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={testingGroup === currentGroupObj.name}
+                      onClick={() => void handleTestGroup(currentGroupObj.name)}
+                    >
                       <Zap size={13} />
-                      {testingGroup === currentGroupObj.name ? '...' : (isZh ? '全组测速' : 'Test Group')}
+                      {testingGroup === currentGroupObj.name
+                        ? isZh
+                          ? '测速中…'
+                          : 'Testing...'
+                        : isZh
+                          ? '全组测速'
+                          : 'Test Group'}
                     </Button>
                   </div>
                   {renderGroupNodes(currentGroupObj)}
@@ -410,21 +588,41 @@ export function ProxiesPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {visibleGroups.map((g) => (
                 <Card key={g.name}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong>{g.name}</strong>
-                      <Badge>{g.type}</Badge>
-                      {g.now && <Badge tone="accent">{g.now}</Badge>}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 12,
+                      flexWrap: 'wrap',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{parseGroupName(g.name).displayName}</strong>
+                      <Badge>{formatProxyType(g.type, isZh)}</Badge>
+                      {g.now && <Badge>{g.now}</Badge>}
                       {g.fixed && (
-                        <Button size="sm" variant="tonal" onClick={() => void handleUnpin(g.name)}>
+                        <Button size="sm" variant="outline" onClick={() => void handleUnpin(g.name)}>
                           <PinOff size={12} />
                           {isZh ? '取消固定' : 'Unpin'}
                         </Button>
                       )}
                     </div>
-                    <Button size="sm" variant="tonal" disabled={testingGroup === g.name} onClick={() => void handleTestGroup(g.name)}>
-                      <Gauge size={13} />
-                      {testingGroup === g.name ? '...' : (isZh ? '测速' : 'Test')}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={testingGroup === g.name}
+                      onClick={() => void handleTestGroup(g.name)}
+                    >
+                      <Zap size={13} />
+                      {testingGroup === g.name
+                        ? isZh
+                          ? '测速中…'
+                          : 'Testing...'
+                        : isZh
+                          ? '全组测速'
+                          : 'Test Group'}
                     </Button>
                   </div>
                   {renderGroupNodes(g)}
@@ -432,29 +630,15 @@ export function ProxiesPage() {
               ))}
             </div>
           )}
-
-          {currentGroupObj && (
-            <div className="proxies-fab-dock">
-              <button
-                type="button"
-                className="proxies-fab-main"
-                disabled={testingGroup === currentGroupObj.name}
-                onClick={() => void handleTestGroup(currentGroupObj.name)}
-              >
-                <Zap size={15} />
-                {testingGroup === currentGroupObj.name ? (isZh ? '测速中...' : 'Testing...') : (isZh ? '测速当前组' : 'Test Delay')}
-              </button>
-            </div>
-          )}
         </>
       )}
 
       {popover && (
         <>
-          <div style={{ position: 'fixed', inset: 0, zIndex: 65 }} onClick={() => setPopover(null)} />
+          <div style={{ position: 'fixed', inset: 0, zIndex: 70 }} onClick={() => setPopover(null)} />
           <div className="proxies-variant-popover" style={{ left: popover.x, top: popover.y }}>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '2px 6px' }}>
-              {isZh ? '选择中转/标签变体' : 'Select relay variant'}
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '2px 6px' }}>
+              {isZh ? '选择线路变体' : 'Select relay variant'}
             </div>
             {popover.variants.map((v) => {
               const d = getLatestDelay(proxiesMap[v.name]);
@@ -466,9 +650,9 @@ export function ProxiesPage() {
                   style={{ justifyContent: 'space-between', width: '100%' }}
                   onClick={() => void handleSelect(popover.group, v.name)}
                 >
-                  <span>{v.tag ? `{${v.tag}}` : v.name}</span>
+                  <span>{v.tag ? `${v.tag}` : v.name}</span>
                   <span className="tabular" style={{ color: delayColor(d) }}>
-                    {d && d > 0 ? `${d} ms` : '--'}
+                    {formatDelayText(d, isZh)}
                   </span>
                 </button>
               );

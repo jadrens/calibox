@@ -50,6 +50,7 @@ export interface PlatformInfo {
 
 export interface SystemProxyStatus {
   enabled: boolean;
+  active?: boolean;
   host: string;
   port: number;
   mode: 'manual' | 'pac' | string;
@@ -117,6 +118,7 @@ export interface AppSettings {
   controllerPort: number;
   controllerSecret: string;
   manualController: ControllerConfig | null;
+  systemProxyEnabled?: boolean;
   systemProxyMode: 'manual' | 'pac' | string;
   systemProxyBypass: string;
   pacScript: string | null;

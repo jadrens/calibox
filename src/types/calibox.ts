@@ -14,16 +14,35 @@ export interface RuntimeWarning {
   severity: string;
   feature: string;
   target: string;
-  required_caps: string[];
+  required_caps?: string[];
+  'required-caps'?: string[];
   action: string;
   from?: string;
   to?: string;
   message: string;
 }
 
+export interface WarningsCapabilities {
+  'net-bind-service'?: boolean;
+  'net-admin'?: boolean;
+  'net-raw'?: boolean;
+  bpf?: boolean;
+  'tun-device'?: boolean;
+  'linux-kernel-ebpf'?: boolean;
+  'linux-tcp-cc'?: boolean;
+  'linux-ftcp-tun'?: boolean;
+  'windows-ftcp'?: boolean;
+  'windows-ftcp-driver'?: boolean;
+  'windows-tcp-cc-driver'?: boolean;
+  'windows-windivert'?: boolean;
+  'icmp-dgram'?: boolean;
+  'inherited-tun-fd'?: boolean;
+  [key: string]: unknown;
+}
+
 export interface WarningsResponse {
   warnings: RuntimeWarning[];
-  capabilities?: Record<string, unknown>;
+  capabilities?: WarningsCapabilities;
 }
 
 export interface DelayHistoryItem {
@@ -91,6 +110,7 @@ export interface DynamicRouteRule {
 export interface RouteRulesView {
   slots: string[];
   rules: DynamicRouteRule[];
+  inactive?: Array<{ id: number; reason: string }>;
 }
 
 export interface CreateRouteRule {

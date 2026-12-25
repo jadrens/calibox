@@ -6,7 +6,7 @@ import { Badge, Button, Card, EmptyState } from '~/components/shared';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, coreStatusAtom, notify } from '~/store/app';
 import type { UserAccountStats } from '~/types/calibox';
-import { formatBytes } from '~/utils/format';
+import { formatBytes, quotaBarColor } from '~/utils/format';
 
 export function UsersPage() {
   const { isZh } = useI18n();
@@ -33,8 +33,8 @@ export function UsersPage() {
   useEffect(() => {
     void load();
     if (!isRunning) return;
-    const t = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
   }, [load, isRunning]);
 
   const filtered = useMemo(() => {
@@ -47,7 +47,11 @@ export function UsersPage() {
     return (
       <div className="app-page-inner">
         <Card>
-          <EmptyState icon={<Users size={32} />} title={isZh ? '内核未运行' : 'Core is stopped'} />
+          <EmptyState
+            icon={<Users size={30} />}
+            title={isZh ? '内核未运行' : 'Core is not running'}
+            hint={isZh ? '启动内核后可查看入站账户的活动会话与配额用量。' : 'Start the core in Overview to monitor inbound user quotas.'}
+          />
         </Card>
       </div>
     );
@@ -56,25 +60,41 @@ export function UsersPage() {
   return (
     <div className="app-page-inner">
       <div className="toolbar-row" style={{ justifyContent: 'space-between' }}>
-        <input className="m-input" data-search-input="true" style={{ width: 240 }} placeholder={isZh ? '搜索用户...' : 'Search users...'} value={search} onChange={(e) => setSearch(e.target.value)} />
-        <Button size="icon" variant="outline" onClick={() => void load()}>
+        <input
+          className="m-input"
+          data-search-input="true"
+          style={{ width: 240 }}
+          placeholder={isZh ? '搜索用户名…' : 'Search users...'}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <Button
+          size="icon"
+          variant="outline"
+          title={isZh ? '刷新用户状态' : 'Refresh users'}
+          aria-label={isZh ? '刷新用户状态' : 'Refresh users'}
+          onClick={() => void load()}
+        >
           <RefreshCw size={14} />
         </Button>
       </div>
 
       <Card>
         {filtered.length === 0 ? (
-          <EmptyState icon={<Users size={28} />} title={isZh ? '暂无用户流量记录' : 'No user records'} />
+          <EmptyState
+            icon={<Users size={28} />}
+            title={isZh ? '暂无入站用户流量记录' : 'No inbound user records'}
+          />
         ) : (
           <div className="data-table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>{isZh ? '用户名' : 'User'}</th>
-                  <th>{isZh ? '活动会话' : 'Active'}</th>
-                  <th>{isZh ? '下行' : 'Download'}</th>
-                  <th>{isZh ? '上行' : 'Upload'}</th>
-                  <th>{isZh ? '配额进度' : 'Quota'}</th>
+                  <th style={{ width: '22%' }}>{isZh ? '用户名' : 'User'}</th>
+                  <th className="num" style={{ width: '14%' }}>{isZh ? '活动会话' : 'Active'}</th>
+                  <th className="num" style={{ width: '17%' }}>{isZh ? '下行流量' : 'Download'}</th>
+                  <th className="num" style={{ width: '17%' }}>{isZh ? '上行流量' : 'Upload'}</th>
+                  <th style={{ width: '30%' }}>{isZh ? '配额使用情况' : 'Quota Usage'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -84,21 +104,40 @@ export function UsersPage() {
                   return (
                     <tr key={u.name}>
                       <td style={{ fontWeight: 600 }}>{u.name}</td>
-                      <td><Badge tone={u.active > 0 ? 'success' : 'default'}>{u.active}</Badge></td>
-                      <td className="tabular">{formatBytes(u.download)}</td>
-                      <td className="tabular">{formatBytes(u.upload)}</td>
-                      <td style={{ minWidth: 180 }}>
+                      <td className="num">
+                        <Badge tone={u.active > 0 ? 'success' : 'default'}>{u.active}</Badge>
+                      </td>
+                      <td className="num">{formatBytes(u.download)}</td>
+                      <td className="num">{formatBytes(u.upload)}</td>
+                      <td>
                         {u.limit && u.limit > 0 ? (
                           <>
-                            <div className="tabular" style={{ fontSize: 11.5, marginBottom: 3 }}>
-                              {formatBytes(used)} / {formatBytes(u.limit)}
+                            <div
+                              className="tabular nowrap"
+                              style={{
+                                fontSize: 11.5,
+                                marginBottom: 4,
+                                color:
+                                  pct > 95
+                                    ? 'var(--danger)'
+                                    : pct > 80
+                                      ? 'var(--warning)'
+                                      : 'var(--text-muted)',
+                              }}
+                            >
+                              {formatBytes(used)} / {formatBytes(u.limit)} ({pct.toFixed(0)}%)
                             </div>
                             <div className="progress-track">
-                              <div className="progress-fill" style={{ width: `${pct}%` }} />
+                              <div
+                                className="progress-fill"
+                                style={{ width: `${pct}%`, background: quotaBarColor(pct) }}
+                              />
                             </div>
                           </>
                         ) : (
-                          <Badge>{formatBytes(used)} · ∞</Badge>
+                          <Badge className="tabular">
+                            {formatBytes(used)} · {isZh ? '不限额' : 'Unlimited'}
+                          </Badge>
                         )}
                       </td>
                     </tr>

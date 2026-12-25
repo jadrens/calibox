@@ -98,8 +98,12 @@ export const tauriApi = {
   quitApp: () => invoke<void>('quit_app'),
   isAutostartEnabled: () => isAutostartEnabled().catch(() => false),
   setAutostartEnabled: async (enabled: boolean) => {
-    if (enabled) await enableAutostart();
-    else await disableAutostart();
+    if (enabled) {
+      await enableAutostart();
+      await invoke<void>('sync_autostart_entry').catch(() => {});
+    } else {
+      await disableAutostart();
+    }
     return isAutostartEnabled();
   },
 
