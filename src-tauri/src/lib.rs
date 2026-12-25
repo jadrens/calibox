@@ -31,14 +31,14 @@ pub fn handle_early_cli_args() -> Option<i32> {
         "--windows-setup-service" => {
             match platform::windows::run_windows_setup_service_elevated(&args[1..]) {
                 Ok(()) => Some(0),
-                Err(_) => Some(1),
+                Err(code) => Some(code.as_exit_code()),
             }
         }
         #[cfg(target_os = "windows")]
         "--windows-remove-service" => {
             match platform::windows::run_windows_remove_service_elevated() {
                 Ok(()) => Some(0),
-                Err(_) => Some(1),
+                Err(code) => Some(code.as_exit_code()),
             }
         }
         #[cfg(target_os = "windows")]

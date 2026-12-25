@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use tokio::process::Child;
 
 use crate::settings::write_private_file_sync;
-use security::{parse_core_pid_record, CorePidRecord, ProcessIdentity};
+use security::{parse_core_pid_record, CorePidRecord, ElevationError, ProcessIdentity};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -50,14 +50,14 @@ mod fallback {
         _binary_path: &Path,
         _listen_addr: &str,
         _api_secret: &str,
-    ) -> Result<PlatformCapabilities, String> {
-        Err("Privilege elevation is not available on this platform.".to_string())
+    ) -> Result<PlatformCapabilities, ElevationError> {
+        Err(ElevationError::UnsupportedOperation)
     }
 
     pub fn remove_core_privileges(
         _binary_path: Option<&Path>,
-    ) -> Result<PlatformCapabilities, String> {
-        Err("Privilege service removal is not available on this platform.".to_string())
+    ) -> Result<PlatformCapabilities, ElevationError> {
+        Err(ElevationError::UnsupportedOperation)
     }
 
     pub fn inspect_process_identity(_pid: u32) -> Option<ProcessIdentity> {
@@ -187,11 +187,13 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     listen_addr: &str,
     api_secret: &str,
-) -> Result<PlatformCapabilities, String> {
+) -> Result<PlatformCapabilities, ElevationError> {
     os_impl::elevate_core_privileges(binary_path, listen_addr, api_secret)
 }
 
-pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapabilities, String> {
+pub fn remove_core_privileges(
+    binary_path: Option<&Path>,
+) -> Result<PlatformCapabilities, ElevationError> {
     os_impl::remove_core_privileges(binary_path)
 }
 

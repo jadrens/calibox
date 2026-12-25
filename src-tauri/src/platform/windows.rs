@@ -11,13 +11,13 @@ use tokio::process::Child;
 use uuid::Uuid;
 
 use super::security::{
-    evaluate_privileged_core_hash, extract_exe_from_windows_service_command,
+    classify_reparse_or, evaluate_privileged_core_hash, extract_exe_from_windows_service_command,
     is_allowed_dedicated_service_removal_path_str,
     is_allowed_install_service_data_removal_path_str, matches_expected_core_process,
     plan_windows_service_dir_str, validate_api_secret_token, validate_loopback_listen_addr,
     validate_sha256_hex, validate_windows_sid, verify_protected_dir_sddl, verify_service_dacl_sddl,
-    CorePidRecord, PrivilegedCoreState, ProcessIdentity, WINDIVERT64_SYS_AMD64_SHA256,
-    WINDIVERT_DLL_AMD64_SHA256, WINDOWS_DEDICATED_SERVICE_DIR_NAME,
+    CorePidRecord, ElevationError, ElevationExitCode, PrivilegedCoreState, ProcessIdentity,
+    WINDIVERT64_SYS_AMD64_SHA256, WINDIVERT_DLL_AMD64_SHA256, WINDOWS_DEDICATED_SERVICE_DIR_NAME,
     WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_DLL_AMD64_SHA256, WINTUN_ZIP_SHA256,
 };
 use super::{
@@ -57,6 +57,7 @@ const ERROR_SERVICE_DOES_NOT_EXIST: u32 = 1060;
 const ERROR_SERVICE_NOT_ACTIVE: u32 = 1062;
 const ERROR_SERVICE_MARKED_FOR_DELETE: u32 = 1072;
 const ERROR_SERVICE_EXISTS: u32 = 1073;
+const ERROR_CANCELLED: u32 = 1223;
 
 const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
@@ -1562,9 +1563,8 @@ fn download_and_stage_official_wintun() -> Result<(PathBuf, PathBuf, PathBuf), S
     Ok((stage_dir, dll_path, lic_path))
 }
 
-fn run_elevated_self(args: &[String]) -> Result<(), String> {
-    let self_exe = std::env::current_exe()
-        .map_err(|e| format!("Failed to determine current executable path: {e}"))?;
+fn run_elevated_self(args: &[String]) -> Result<(), ElevationError> {
+    let self_exe = std::env::current_exe().map_err(|_| ElevationError::ElevationLaunchFailed)?;
     let params = args
         .iter()
         .map(|a| quote_win_arg(a))
@@ -1595,17 +1595,26 @@ fn run_elevated_self(args: &[String]) -> Result<(), String> {
         };
 
         if ShellExecuteExW(&mut info) == 0 {
-            return Err("UAC elevation was cancelled or denied.".to_string());
-        }
-        if !info.h_process.is_null() {
-            let proc_guard = WinHandle(info.h_process);
-            let _ = WaitForSingleObject(proc_guard.0, INFINITE);
-            let mut code = 1u32;
-            if GetExitCodeProcess(proc_guard.0, &mut code) == 0 || code != 0 {
-                return Err(format!(
-                    "Elevated service operation exited with code {code}."
-                ));
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_CANCELLED as i32) {
+                return Err(ElevationError::CancelledByUser);
             }
+            return Err(ElevationError::ElevationLaunchFailed);
+        }
+        if info.h_process.is_null() {
+            return Err(ElevationError::ElevationLaunchFailed);
+        }
+        let proc_guard = WinHandle(info.h_process);
+        let _ = WaitForSingleObject(proc_guard.0, INFINITE);
+        let mut code = 1u32;
+        if GetExitCodeProcess(proc_guard.0, &mut code) == 0 {
+            return Err(ElevationError::ElevationLaunchFailed);
+        }
+        if code != 0 {
+            return Err(match ElevationExitCode::from_exit_code(code) {
+                Some(mapped) => ElevationError::ExitCode(mapped),
+                None => ElevationError::UnexpectedExitCode(code),
+            });
         }
     }
     Ok(())
@@ -1615,31 +1624,41 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     listen_addr: &str,
     api_secret: &str,
-) -> Result<PlatformCapabilities, String> {
+) -> Result<PlatformCapabilities, ElevationError> {
     if !binary_path.is_file() {
-        return Err("calibox-core.exe was not found.".to_string());
+        return Err(ElevationError::CoreBinaryMissing);
     }
-    let listen_sock = validate_loopback_listen_addr(listen_addr.trim())?;
-    let validated_secret = validate_api_secret_token(api_secret.trim())?;
-    let expected_core_sha256 = sha256_file(binary_path)?;
-    let user_sid = current_user_sid_string()?;
+    let listen_sock = validate_loopback_listen_addr(listen_addr.trim())
+        .map_err(|_| ElevationError::ExitCode(ElevationExitCode::InvalidArguments))?;
+    let validated_secret = validate_api_secret_token(api_secret.trim())
+        .map_err(|_| ElevationError::ExitCode(ElevationExitCode::InvalidArguments))?;
+    let expected_core_sha256 =
+        sha256_file(binary_path).map_err(|_| ElevationError::CoreBinaryMissing)?;
+    let user_sid = current_user_sid_string().map_err(|_| ElevationError::BootstrapPrepareFailed)?;
 
     let staged = if !has_wintun_dll_uncached(binary_path) {
-        Some(download_and_stage_official_wintun()?)
+        Some(
+            download_and_stage_official_wintun()
+                .map_err(|_| ElevationError::WintunPrepareFailed)?,
+        )
     } else {
         None
     };
 
     let secret_dir = std::env::temp_dir().join(format!("calibox-svc-bootstrap-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&secret_dir)
-        .map_err(|e| format!("Failed to create temporary bootstrap dir: {e}"))?;
+    if std::fs::create_dir_all(&secret_dir).is_err() {
+        if let Some((stage_dir, _, _)) = staged {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+        }
+        return Err(ElevationError::BootstrapPrepareFailed);
+    }
     let secret_file = secret_dir.join("secret.txt");
-    if let Err(e) = std::fs::write(&secret_file, validated_secret.as_bytes()) {
+    if std::fs::write(&secret_file, validated_secret.as_bytes()).is_err() {
         let _ = std::fs::remove_dir_all(&secret_dir);
         if let Some((stage_dir, _, _)) = staged {
             let _ = std::fs::remove_dir_all(&stage_dir);
         }
-        return Err(format!("Failed to stage bootstrap token: {e}"));
+        return Err(ElevationError::BootstrapPrepareFailed);
     }
 
     let dll_arg = staged
@@ -1663,7 +1682,7 @@ pub fn elevate_core_privileges(
     ];
 
     let res = if is_current_process_elevated() {
-        run_windows_setup_service_elevated(&args[1..])
+        run_windows_setup_service_elevated(&args[1..]).map_err(ElevationError::ExitCode)
     } else {
         run_elevated_self(&args)
     };
@@ -1677,10 +1696,12 @@ pub fn elevate_core_privileges(
     Ok(check_core_privileges(binary_path))
 }
 
-pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapabilities, String> {
+pub fn remove_core_privileges(
+    binary_path: Option<&Path>,
+) -> Result<PlatformCapabilities, ElevationError> {
     let args = vec!["--windows-remove-service".to_string()];
     if is_current_process_elevated() {
-        run_windows_remove_service_elevated()?;
+        run_windows_remove_service_elevated().map_err(ElevationError::ExitCode)?;
     } else {
         run_elevated_self(&args)?;
     }
@@ -1697,15 +1718,19 @@ pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapa
     }
 }
 
-pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String> {
+pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), ElevationExitCode> {
     if args.len() < 7 {
-        return Err("Invalid arguments for --windows-setup-service".to_string());
+        return Err(ElevationExitCode::InvalidArguments);
     }
     let source_core_exe = PathBuf::from(&args[0]);
-    let expected_core_sha256 = validate_sha256_hex(&args[1])?;
-    let listen_sock = validate_loopback_listen_addr(args[2].trim())?;
+    let expected_core_sha256 =
+        validate_sha256_hex(&args[1]).map_err(|_| ElevationExitCode::InvalidArguments)?;
+    let listen_sock = validate_loopback_listen_addr(args[2].trim())
+        .map_err(|_| ElevationExitCode::InvalidArguments)?;
     let secret_file = PathBuf::from(&args[3]);
-    let user_sid = validate_windows_sid(args[4].trim())?.to_string();
+    let user_sid = validate_windows_sid(args[4].trim())
+        .map_err(|_| ElevationExitCode::InvalidArguments)?
+        .to_string();
     let staged_dll = args[5].trim();
     let staged_lic = args[6].trim();
 
@@ -1714,33 +1739,43 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
         .trim()
         .to_string();
     let _ = std::fs::remove_file(&secret_file);
-    let secret = validate_api_secret_token(&raw_secret)?.to_string();
+    let secret = validate_api_secret_token(&raw_secret)
+        .map_err(|_| ElevationExitCode::InvalidArguments)?
+        .to_string();
 
-    verify_handle_not_reparse_point(&source_core_exe, false)?;
+    verify_handle_not_reparse_point(&source_core_exe, false)
+        .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
     let source_core_dir = source_core_exe
         .parent()
-        .ok_or_else(|| "Invalid source core directory".to_string())?;
-    verify_handle_not_reparse_point(source_core_dir, true)?;
+        .ok_or(ElevationExitCode::InvalidArguments)?;
+    verify_handle_not_reparse_point(source_core_dir, true)
+        .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
 
     // Resolve Program Files strictly via SHGetKnownFolderPath (never env vars)
-    let program_files = get_known_program_files_dir()?;
-    verify_handle_not_reparse_point(&program_files, true)?;
+    let program_files =
+        get_known_program_files_dir().map_err(|_| ElevationExitCode::SystemPathUnavailable)?;
+    verify_handle_not_reparse_point(&program_files, true)
+        .map_err(|e| classify_reparse_or(&e, ElevationExitCode::SystemPathUnavailable))?;
 
     let plan = plan_windows_service_dir_str(
         &program_files.to_string_lossy(),
         &source_core_dir.to_string_lossy(),
-    )?;
+    )
+    .map_err(|_| ElevationExitCode::InvalidArguments)?;
 
     // If installed under Program Files, verify existing directory permissions BEFORE reusing it.
     // Never touch permissions on user/portable folders outside Program Files.
-    let (service_dir, manage_dedicated_dir) =
-        if plan.use_existing_install_dir && !plan.is_dedicated_service_dir {
-            let existing_sddl = read_dir_security_sddl(source_core_dir)?;
-            verify_protected_dir_sddl(&existing_sddl, false, true)?;
-            (source_core_dir.to_path_buf(), false)
-        } else {
-            (program_files.join(WINDOWS_DEDICATED_SERVICE_DIR_NAME), true)
-        };
+    let (service_dir, manage_dedicated_dir) = if plan.use_existing_install_dir
+        && !plan.is_dedicated_service_dir
+    {
+        let existing_sddl = read_dir_security_sddl(source_core_dir)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
+        verify_protected_dir_sddl(&existing_sddl, false, true)
+            .map_err(|_| ElevationExitCode::DirectoryPermissionFailed)?;
+        (source_core_dir.to_path_buf(), false)
+    } else {
+        (program_files.join(WINDOWS_DEDICATED_SERVICE_DIR_NAME), true)
+    };
 
     let data_dir = service_dir.join(WINDOWS_SERVICE_DATA_SUBDIR_NAME);
 
@@ -1748,44 +1783,59 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
     let _ = stop_core_service();
 
     let mut touched_service = false;
-    let setup_res = (|| -> Result<(), String> {
+    let setup_res = (|| -> Result<(), ElevationExitCode> {
         if manage_dedicated_dir {
-            let _ = ensure_non_reparse_dir(&service_dir)?;
-            apply_and_verify_dir_security(&service_dir, SERVICE_DIR_SDDL, true)?;
+            let _ = ensure_non_reparse_dir(&service_dir).map_err(|e| {
+                classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed)
+            })?;
+            apply_and_verify_dir_security(&service_dir, SERVICE_DIR_SDDL, true).map_err(|e| {
+                classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed)
+            })?;
         } else {
-            apply_and_verify_dir_security(&service_dir, SERVICE_DIR_SDDL, true)?;
+            apply_and_verify_dir_security(&service_dir, SERVICE_DIR_SDDL, true).map_err(|e| {
+                classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed)
+            })?;
         }
 
-        let _ = ensure_non_reparse_dir(&data_dir)?;
-        apply_and_verify_dir_security(&data_dir, SERVICE_DATA_DIR_SDDL, false)?;
+        let _ = ensure_non_reparse_dir(&data_dir)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
+        apply_and_verify_dir_security(&data_dir, SERVICE_DATA_DIR_SDDL, false)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
 
         let licenses_dir = service_dir.join("licenses");
-        let _ = ensure_non_reparse_dir(&licenses_dir)?;
-        apply_and_verify_dir_security(&licenses_dir, SERVICE_DIR_SDDL, true)?;
+        let _ = ensure_non_reparse_dir(&licenses_dir)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
+        apply_and_verify_dir_security(&licenses_dir, SERVICE_DIR_SDDL, true)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
 
         let dst_core_exe = service_dir.join(CORE_BINARY_NAME);
         let dst_wintun_dll = service_dir.join("wintun.dll");
 
         if manage_dedicated_dir {
-            copy_file_no_reparse(&source_core_exe, &dst_core_exe)?;
+            copy_file_no_reparse(&source_core_exe, &dst_core_exe)
+                .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
         }
 
         if !staged_dll.is_empty() {
-            copy_file_no_reparse(Path::new(staged_dll), &dst_wintun_dll)?;
+            copy_file_no_reparse(Path::new(staged_dll), &dst_wintun_dll)
+                .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
         } else if manage_dedicated_dir {
             let src_wintun = source_core_dir.join("wintun.dll");
             if !src_wintun.is_file() {
-                return Err("wintun.dll missing from both staging and source directory".to_string());
+                return Err(ElevationExitCode::FileCopyFailed);
             }
-            copy_file_no_reparse(&src_wintun, &dst_wintun_dll)?;
+            copy_file_no_reparse(&src_wintun, &dst_wintun_dll)
+                .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
         }
 
         if manage_dedicated_dir {
             let src_wd_dll = source_core_dir.join("WinDivert.dll");
             let src_wd_sys = source_core_dir.join("WinDivert64.sys");
             if src_wd_dll.is_file() && src_wd_sys.is_file() {
-                copy_file_no_reparse(&src_wd_dll, &service_dir.join("WinDivert.dll"))?;
-                copy_file_no_reparse(&src_wd_sys, &service_dir.join("WinDivert64.sys"))?;
+                copy_file_no_reparse(&src_wd_dll, &service_dir.join("WinDivert.dll"))
+                    .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
+                copy_file_no_reparse(&src_wd_sys, &service_dir.join("WinDivert64.sys"))
+                    .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
             }
         }
 
@@ -1820,27 +1870,25 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
         }
 
         // Verify SHA-256 on the DESTINATION files inside the protected directory AFTER copying
-        let actual_core_sha = sha256_file(&dst_core_exe)?;
+        let actual_core_sha =
+            sha256_file(&dst_core_exe).map_err(|_| ElevationExitCode::HashMismatch)?;
         if actual_core_sha != expected_core_sha256 {
-            return Err(format!(
-                "Destination calibox-core.exe SHA-256 mismatch (expected {expected_core_sha256}, got {actual_core_sha})"
-            ));
+            return Err(ElevationExitCode::HashMismatch);
         }
 
-        let actual_wintun_sha = sha256_file(&dst_wintun_dll)?;
+        let actual_wintun_sha =
+            sha256_file(&dst_wintun_dll).map_err(|_| ElevationExitCode::HashMismatch)?;
         if actual_wintun_sha != WINTUN_DLL_AMD64_SHA256 {
-            return Err(format!(
-                "Destination wintun.dll SHA-256 mismatch (expected {WINTUN_DLL_AMD64_SHA256}, got {actual_wintun_sha})"
-            ));
+            return Err(ElevationExitCode::HashMismatch);
         }
 
         let dst_wd_dll = service_dir.join("WinDivert.dll");
         let dst_wd_sys = service_dir.join("WinDivert64.sys");
         if file_attributes(&dst_wd_dll).is_some() || file_attributes(&dst_wd_sys).is_some() {
-            let dll_sha = sha256_file(&dst_wd_dll)?;
-            let sys_sha = sha256_file(&dst_wd_sys)?;
+            let dll_sha = sha256_file(&dst_wd_dll).map_err(|_| ElevationExitCode::HashMismatch)?;
+            let sys_sha = sha256_file(&dst_wd_sys).map_err(|_| ElevationExitCode::HashMismatch)?;
             if dll_sha != WINDIVERT_DLL_AMD64_SHA256 || sys_sha != WINDIVERT64_SYS_AMD64_SHA256 {
-                return Err("Destination WinDivert driver SHA-256 verification failed".to_string());
+                return Err(ElevationExitCode::HashMismatch);
             }
         }
 
@@ -1852,11 +1900,11 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
         );
         if let Some(attrs) = file_attributes(&runtime_yaml) {
             if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                return Err("runtime.yaml is a reparse point".to_string());
+                return Err(ElevationExitCode::ReparsePointRejected);
             }
         }
         std::fs::write(&runtime_yaml, bootstrap_yaml.as_bytes())
-            .map_err(|e| format!("Failed to write service bootstrap runtime.yaml: {e}"))?;
+            .map_err(|_| ElevationExitCode::ConfigWriteFailed)?;
 
         let bin_cmd = format!(
             "{} --service --service-name {} -d {} -c {}",
@@ -1873,10 +1921,7 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
                 SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
             );
             if scm.is_null() {
-                return Err(format!(
-                    "OpenSCManagerW(CREATE_SERVICE) failed: {}",
-                    std::io::Error::last_os_error()
-                ));
+                return Err(ElevationExitCode::ServiceControlFailed);
             }
             let _scm_guard = ScmHandle(scm);
             let wname = wide_nul(CORE_SERVICE_NAME);
@@ -1909,10 +1954,7 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
                 if err.raw_os_error() == Some(ERROR_SERVICE_EXISTS as i32) {
                     let svc = OpenServiceW(scm, wname.as_ptr(), access);
                     if svc.is_null() {
-                        return Err(format!(
-                            "OpenServiceW(CHANGE_CONFIG|WRITE_DAC) failed: {}",
-                            std::io::Error::last_os_error()
-                        ));
+                        return Err(ElevationExitCode::ServiceControlFailed);
                     }
                     let svc_guard = ScmHandle(svc);
                     touched_service = true;
@@ -1930,19 +1972,18 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
                         wdisp.as_ptr(),
                     ) == 0
                     {
-                        return Err(format!(
-                            "ChangeServiceConfigW failed: {}",
-                            std::io::Error::last_os_error()
-                        ));
+                        return Err(ElevationExitCode::ServiceControlFailed);
                     }
-                    apply_and_verify_service_dacl(svc_guard.0, &user_sid)?;
+                    apply_and_verify_service_dacl(svc_guard.0, &user_sid)
+                        .map_err(|_| ElevationExitCode::ServiceDaclFailed)?;
                 } else {
-                    return Err(format!("CreateServiceW failed: {err}"));
+                    return Err(ElevationExitCode::ServiceControlFailed);
                 }
             } else {
                 let created_guard = ScmHandle(created);
                 touched_service = true;
-                apply_and_verify_service_dacl(created_guard.0, &user_sid)?;
+                apply_and_verify_service_dacl(created_guard.0, &user_sid)
+                    .map_err(|_| ElevationExitCode::ServiceDaclFailed)?;
             }
         }
 
@@ -1972,12 +2013,14 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), String>
     Ok(())
 }
 
-pub fn run_windows_remove_service_elevated() -> Result<(), String> {
+pub fn run_windows_remove_service_elevated() -> Result<(), ElevationExitCode> {
     let prev_svc_exe = query_core_service_binary_path();
-    delete_core_service_if_present()?;
+    delete_core_service_if_present().map_err(|_| ElevationExitCode::ServiceControlFailed)?;
 
-    let program_files = get_known_program_files_dir()?;
-    verify_handle_not_reparse_point(&program_files, true)?;
+    let program_files =
+        get_known_program_files_dir().map_err(|_| ElevationExitCode::SystemPathUnavailable)?;
+    verify_handle_not_reparse_point(&program_files, true)
+        .map_err(|e| classify_reparse_or(&e, ElevationExitCode::SystemPathUnavailable))?;
     let pf_str = program_files.to_string_lossy();
 
     // 1. Remove dedicated `<ProgramFiles>\Calibox Service` if present and verified
@@ -1985,9 +2028,10 @@ pub fn run_windows_remove_service_elevated() -> Result<(), String> {
     if file_attributes(&dedicated_dir).is_some() {
         if !is_allowed_dedicated_service_removal_path_str(&pf_str, &dedicated_dir.to_string_lossy())
         {
-            return Err("Refusing service directory removal: path mismatch".to_string());
+            return Err(ElevationExitCode::InvalidArguments);
         }
-        remove_dir_tree_no_reparse(&dedicated_dir)?;
+        remove_dir_tree_no_reparse(&dedicated_dir)
+            .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryCleanupFailed))?;
     }
 
     // 2. If the service ran from `<ProgramFiles>\<InstallDir>\calibox-core.exe`, remove its `service-data` subdir
@@ -2000,8 +2044,12 @@ pub fn run_windows_remove_service_elevated() -> Result<(), String> {
                     &install_data_dir.to_string_lossy(),
                 )
             {
-                verify_handle_not_reparse_point(svc_dir, true)?;
-                remove_dir_tree_no_reparse(&install_data_dir)?;
+                verify_handle_not_reparse_point(svc_dir, true).map_err(|e| {
+                    classify_reparse_or(&e, ElevationExitCode::DirectoryCleanupFailed)
+                })?;
+                remove_dir_tree_no_reparse(&install_data_dir).map_err(|e| {
+                    classify_reparse_or(&e, ElevationExitCode::DirectoryCleanupFailed)
+                })?;
             }
         }
     }

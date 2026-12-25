@@ -9,7 +9,8 @@ use tokio::process::Child;
 
 use super::security::{
     evaluate_privileged_core_hash, matches_expected_core_process, parse_linux_proc_stat_starttime,
-    strip_linux_deleted_exe_suffix, CorePidRecord, PrivilegedCoreState, ProcessIdentity,
+    strip_linux_deleted_exe_suffix, CorePidRecord, ElevationError, PrivilegedCoreState,
+    ProcessIdentity,
 };
 use super::{is_valid_lan_ipv4, sha256_file_cached, PlatformCapabilities};
 
@@ -181,7 +182,22 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     }
 }
 
-fn install_privileged_copy_and_setcap(binary_path: &Path) -> Result<PathBuf, String> {
+fn map_pkexec_failure(status: std::process::ExitStatus, stderr: &str) -> ElevationError {
+    match status.code() {
+        Some(126) => ElevationError::CancelledByUser,
+        Some(127) => ElevationError::ElevationLaunchFailed,
+        _ => {
+            let trimmed = stderr.trim();
+            if trimmed.contains("Request dismissed") || trimmed.contains("dismissed") {
+                ElevationError::CancelledByUser
+            } else {
+                ElevationError::LinuxCapabilityFailed(trimmed.to_string())
+            }
+        }
+    }
+}
+
+fn install_privileged_copy_and_setcap(binary_path: &Path) -> Result<PathBuf, ElevationError> {
     // Positional args avoid any shell interpolation issues with spaces or special characters.
     let script = r#"
 install -d -o root -g root -m 0755 "$2"
@@ -205,15 +221,11 @@ trap - EXIT
             BASE_CAPS,
         ])
         .output()
-        .map_err(|e| format!("Failed to invoke pkexec: {e}"))?;
+        .map_err(|_| ElevationError::ElevationLaunchFailed)?;
 
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Authorization cancelled or failed.".to_string()
-        } else {
-            stderr
-        });
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(map_pkexec_failure(out.status, &stderr));
     }
     Ok(PathBuf::from(PRIVILEGED_CORE_PATH))
 }
@@ -222,9 +234,9 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     _listen_addr: &str,
     _api_secret: &str,
-) -> Result<PlatformCapabilities, String> {
+) -> Result<PlatformCapabilities, ElevationError> {
     if !binary_path.is_file() {
-        return Err("calibox-core binary not found.".to_string());
+        return Err(ElevationError::CoreBinaryMissing);
     }
 
     if needs_privileged_copy(binary_path) {
@@ -236,10 +248,13 @@ pub fn elevate_core_privileges(
         .args(["setcap", FULL_CAPS])
         .arg(binary_path)
         .output()
-        .map_err(|e| format!("Failed to invoke pkexec setcap: {e}"))?;
+        .map_err(|_| ElevationError::ElevationLaunchFailed)?;
 
     if !full_out.status.success() {
         let stderr = String::from_utf8_lossy(&full_out.stderr).trim().to_string();
+        if full_out.status.code() == Some(126) || full_out.status.code() == Some(127) {
+            return Err(map_pkexec_failure(full_out.status, &stderr));
+        }
         // Read-only /usr on immutable Linux distros (e.g. Silverblue, SteamOS): fall back to /usr/local/lib/calibox
         if stderr.contains("Read-only file system") || stderr.contains("Operation not supported") {
             let target = install_privileged_copy_and_setcap(binary_path)?;
@@ -254,21 +269,13 @@ pub fn elevate_core_privileges(
                 .args(["setcap", BASE_CAPS])
                 .arg(binary_path)
                 .output()
-                .map_err(|e| format!("Failed to invoke fallback pkexec setcap: {e}"))?;
+                .map_err(|_| ElevationError::ElevationLaunchFailed)?;
             if !base_out.status.success() {
-                let err2 = String::from_utf8_lossy(&base_out.stderr).trim().to_string();
-                return Err(if err2.is_empty() {
-                    "Authorization cancelled or failed.".to_string()
-                } else {
-                    err2
-                });
+                let err2 = String::from_utf8_lossy(&base_out.stderr);
+                return Err(map_pkexec_failure(base_out.status, &err2));
             }
         } else {
-            return Err(if stderr.is_empty() {
-                "Authorization cancelled or failed.".to_string()
-            } else {
-                stderr
-            });
+            return Err(map_pkexec_failure(full_out.status, &stderr));
         }
     }
 
@@ -314,11 +321,10 @@ pub fn fix_appimage_autostart_entry() {
     }
 }
 
-pub fn remove_core_privileges(binary_path: Option<&Path>) -> Result<PlatformCapabilities, String> {
-    Err(match binary_path {
-        Some(_) => "Windows background service removal is not applicable on Linux.".to_string(),
-        None => "Background service removal is not applicable on Linux.".to_string(),
-    })
+pub fn remove_core_privileges(
+    _binary_path: Option<&Path>,
+) -> Result<PlatformCapabilities, ElevationError> {
+    Err(ElevationError::UnsupportedOperation)
 }
 
 pub fn inspect_process_identity(pid: u32) -> Option<ProcessIdentity> {

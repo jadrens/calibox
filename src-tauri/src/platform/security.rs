@@ -35,6 +35,205 @@ const SERVICE_FORBIDDEN_ADMIN_MASK: u32 =
     0x0000_0002 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x1000_0000 | 0x4000_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum ElevationExitCode {
+    InvalidArguments = 10,
+    ReparsePointRejected = 11,
+    SystemPathUnavailable = 12,
+    DirectoryPermissionFailed = 13,
+    FileCopyFailed = 14,
+    HashMismatch = 15,
+    ConfigWriteFailed = 16,
+    ServiceControlFailed = 17,
+    ServiceDaclFailed = 18,
+    DirectoryCleanupFailed = 19,
+}
+
+impl ElevationExitCode {
+    pub const fn as_exit_code(self) -> i32 {
+        self as i32
+    }
+
+    pub const fn from_exit_code(code: u32) -> Option<Self> {
+        match code {
+            10 => Some(Self::InvalidArguments),
+            11 => Some(Self::ReparsePointRejected),
+            12 => Some(Self::SystemPathUnavailable),
+            13 => Some(Self::DirectoryPermissionFailed),
+            14 => Some(Self::FileCopyFailed),
+            15 => Some(Self::HashMismatch),
+            16 => Some(Self::ConfigWriteFailed),
+            17 => Some(Self::ServiceControlFailed),
+            18 => Some(Self::ServiceDaclFailed),
+            19 => Some(Self::DirectoryCleanupFailed),
+            _ => None,
+        }
+    }
+
+    pub const fn localized_message(self, is_zh: bool) -> &'static str {
+        match (self, is_zh) {
+            (Self::InvalidArguments, true) => {
+                "提权参数校验未通过（控制监听地址必须为本地回环地址且密钥字符必须合法）。"
+            }
+            (Self::InvalidArguments, false) => {
+                "Elevation parameter validation failed (controller address must be loopback and secret must be valid)."
+            }
+            (Self::ReparsePointRejected, true) => {
+                "检测到符号链接或目录联接点（Junction），为防止路径劫持已中止操作。"
+            }
+            (Self::ReparsePointRejected, false) => {
+                "A symbolic link or directory junction was detected; operation aborted for security."
+            }
+            (Self::SystemPathUnavailable, true) => {
+                "无法定位系统 Program Files 或 System32 目录。"
+            }
+            (Self::SystemPathUnavailable, false) => {
+                "Could not resolve the system Program Files or System32 directory."
+            }
+            (Self::DirectoryPermissionFailed, true) => {
+                "设置或核验受保护服务目录的管理员专属权限失败，已中止安装并回滚。"
+            }
+            (Self::DirectoryPermissionFailed, false) => {
+                "Failed to apply or verify Administrator-only permissions on the protected service directory; setup was rolled back."
+            }
+            (Self::FileCopyFailed, true) => {
+                "复制内核或驱动文件到受保护目录失败，请确认相关文件未被占用。"
+            }
+            (Self::FileCopyFailed, false) => {
+                "Failed to copy core or driver files into the protected service directory (check if files are in use)."
+            }
+            (Self::HashMismatch, true) => {
+                "受保护目录中的内核或驱动文件 SHA-256 哈希核验未通过，已拒绝注册服务并清理。"
+            }
+            (Self::HashMismatch, false) => {
+                "SHA-256 integrity verification failed for core or driver files in the protected directory; setup aborted."
+            }
+            (Self::ConfigWriteFailed, true) => "写入后台服务初始配置文件失败。",
+            (Self::ConfigWriteFailed, false) => {
+                "Failed to write the background service bootstrap configuration."
+            }
+            (Self::ServiceControlFailed, true) => {
+                "Windows 服务控制管理器操作失败，无法注册、更新或移除后台服务。"
+            }
+            (Self::ServiceControlFailed, false) => {
+                "Windows Service Control Manager operation failed while registering, updating, or removing the service."
+            }
+            (Self::ServiceDaclFailed, true) => {
+                "配置或核验后台服务访问控制权限失败，已回滚服务注册。"
+            }
+            (Self::ServiceDaclFailed, false) => {
+                "Failed to configure or verify Windows service access permissions (DACL); registration rolled back."
+            }
+            (Self::DirectoryCleanupFailed, true) => {
+                "后台服务已注销，但清理受保护服务目录失败（可能有文件仍被占用，重启后可重试）。"
+            }
+            (Self::DirectoryCleanupFailed, false) => {
+                "Background service was unregistered, but removing the protected service directory failed (a file may still be in use)."
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElevationError {
+    CancelledByUser,
+    ElevationLaunchFailed,
+    CoreBinaryMissing,
+    WintunPrepareFailed,
+    BootstrapPrepareFailed,
+    UnsupportedOperation,
+    LinuxCapabilityFailed(String),
+    ExitCode(ElevationExitCode),
+    UnexpectedExitCode(u32),
+}
+
+impl ElevationError {
+    pub fn localized_message(&self, is_zh: bool) -> String {
+        match self {
+            Self::CancelledByUser => {
+                if is_zh {
+                    "您取消了管理员授权，未对系统权限或后台服务做任何更改。".to_string()
+                } else {
+                    "Administrator authorization was declined; no changes were made.".to_string()
+                }
+            }
+            Self::ElevationLaunchFailed => {
+                if is_zh {
+                    "无法启动管理员授权弹窗，请检查系统提权组件（Windows UAC 或 Linux Polkit / pkexec）是否可用。"
+                        .to_string()
+                } else {
+                    "Failed to launch the administrator authorization prompt (check Windows UAC or Linux Polkit / pkexec)."
+                        .to_string()
+                }
+            }
+            Self::CoreBinaryMissing => {
+                if is_zh {
+                    "未找到内核可执行文件，请检查安装包是否完整。".to_string()
+                } else {
+                    "Core executable file was not found; check that the installation is intact."
+                        .to_string()
+                }
+            }
+            Self::WintunPrepareFailed => {
+                if is_zh {
+                    "准备或校验官方 Wintun 0.14.1 驱动失败，请检查网络连接或安装包驱动文件。"
+                        .to_string()
+                } else {
+                    "Failed to download or verify the official Wintun 0.14.1 driver; check network connectivity or bundled driver files."
+                        .to_string()
+                }
+            }
+            Self::BootstrapPrepareFailed => {
+                if is_zh {
+                    "准备提权引导参数失败（无法读取当前用户 SID 或创建临时引导文件）。".to_string()
+                } else {
+                    "Failed to prepare elevation bootstrap parameters (could not query user SID or create temporary bootstrap file)."
+                        .to_string()
+                }
+            }
+            Self::UnsupportedOperation => {
+                if is_zh {
+                    "当前系统平台不支持此项提权或后台服务操作。".to_string()
+                } else {
+                    "This privilege or background service operation is not supported on the current platform."
+                        .to_string()
+                }
+            }
+            Self::LinuxCapabilityFailed(detail) => {
+                if is_zh {
+                    if detail.is_empty() {
+                        "授予 Linux 网络能力失败。".to_string()
+                    } else {
+                        format!("授予 Linux 网络能力失败：{detail}")
+                    }
+                } else if detail.is_empty() {
+                    "Failed to grant Linux network capabilities.".to_string()
+                } else {
+                    format!("Failed to grant Linux network capabilities: {detail}")
+                }
+            }
+            Self::ExitCode(code) => code.localized_message(is_zh).to_string(),
+            Self::UnexpectedExitCode(raw) => {
+                if is_zh {
+                    format!("提权子进程异常退出（退出码 {raw}）。")
+                } else {
+                    format!("Elevated helper process exited unexpectedly (exit code {raw}).")
+                }
+            }
+        }
+    }
+}
+
+pub fn classify_reparse_or(err_detail: &str, fallback: ElevationExitCode) -> ElevationExitCode {
+    if err_detail.to_ascii_lowercase().contains("reparse point") {
+        ElevationExitCode::ReparsePointRejected
+    } else {
+        fallback
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrivilegedCoreState {
     Missing,
     UpToDate,
@@ -870,6 +1069,39 @@ mod tests {
             )
             .as_deref(),
             Some(r"C:\Program Files\Calibox Service\calibox-core.exe")
+        );
+    }
+
+    #[test]
+    fn maps_elevation_exit_codes_and_uac_cancel_to_bilingual_messages() {
+        for raw in 10u32..=19u32 {
+            let code = ElevationExitCode::from_exit_code(raw).expect("mapped exit code");
+            assert_eq!(code.as_exit_code(), raw as i32);
+            let zh = ElevationError::ExitCode(code).localized_message(true);
+            let en = ElevationError::ExitCode(code).localized_message(false);
+            assert!(!zh.is_empty());
+            assert!(!en.is_empty());
+            assert_ne!(zh, en);
+        }
+        assert!(ElevationExitCode::from_exit_code(1).is_none());
+        let zh_cancel = ElevationError::CancelledByUser.localized_message(true);
+        let en_cancel = ElevationError::CancelledByUser.localized_message(false);
+        assert!(zh_cancel.contains("取消"));
+        assert!(en_cancel.contains("declined"));
+
+        assert_eq!(
+            classify_reparse_or(
+                "Security error: 'C:\\Program Files\\Calibox Service' is a reparse point",
+                ElevationExitCode::DirectoryPermissionFailed
+            ),
+            ElevationExitCode::ReparsePointRejected
+        );
+        assert_eq!(
+            classify_reparse_or(
+                "SetNamedSecurityInfoW(DACL) failed",
+                ElevationExitCode::DirectoryPermissionFailed
+            ),
+            ElevationExitCode::DirectoryPermissionFailed
         );
     }
 }

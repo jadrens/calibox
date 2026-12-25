@@ -60,6 +60,7 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
 
 pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
     let settings_snap = state.settings.lock().await.clone();
+    let is_zh = settings_snap.language.starts_with("zh");
     let listen_addr = format!(
         "{}:{}",
         settings_snap.controller_host.trim(),
@@ -74,7 +75,7 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
     })
     .await
     .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?
-    .map_err(AppError::Platform)?;
+    .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
 
     let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
@@ -87,13 +88,14 @@ pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<
     }
 
     let settings_snap = state.settings.lock().await.clone();
+    let is_zh = settings_snap.language.starts_with("zh");
     let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()).ok();
 
     let caps =
         tokio::task::spawn_blocking(move || platform::remove_core_privileges(binary.as_deref()))
             .await
             .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
-            .map_err(AppError::Platform)?;
+            .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
 
     let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
