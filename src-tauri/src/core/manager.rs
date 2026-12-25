@@ -322,30 +322,15 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
     };
 
     #[cfg(target_os = "windows")]
-    let use_windows_service = {
-        let elevated = crate::platform::windows::is_current_process_elevated();
-        let caps = crate::platform::windows::check_core_privileges(&binary);
-        let wants_tun = settings.tun_enabled.unwrap_or(false);
-        !elevated
-            && caps.privilege_ready
-            && (wants_tun || crate::platform::windows::is_core_service_running())
-    };
+    let service_data_dir = crate::platform::windows::resolve_service_launch_data_dir(
+        &binary,
+        settings.tun_enabled.unwrap_or(false),
+    );
     #[cfg(not(target_os = "windows"))]
-    let use_windows_service = false;
+    let service_data_dir: Option<PathBuf> = None;
 
-    #[cfg(target_os = "windows")]
-    let target_work_dir = if use_windows_service {
-        crate::platform::windows::active_windows_service_data_dir().ok_or_else(|| {
-            AppError::Core(
-                "Protected Windows service data directory is not configured. Re-authorize core service."
-                    .to_string(),
-            )
-        })?
-    } else {
-        state.paths.work_dir.clone()
-    };
-    #[cfg(not(target_os = "windows"))]
-    let target_work_dir = state.paths.work_dir.clone();
+    let use_windows_service = service_data_dir.is_some();
+    let target_work_dir = service_data_dir.unwrap_or_else(|| state.paths.work_dir.clone());
 
     let compiled = compile_profile_for_os(
         &raw_yaml,

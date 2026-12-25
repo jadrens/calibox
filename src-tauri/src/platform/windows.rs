@@ -20,7 +20,9 @@ use super::security::{
     WINDIVERT_DLL_AMD64_SHA256, WINDOWS_DEDICATED_SERVICE_DIR_NAME,
     WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_DLL_AMD64_SHA256, WINTUN_ZIP_SHA256,
 };
-use super::{is_valid_lan_ipv4, sha256_bytes, sha256_file, PlatformCapabilities};
+use super::{
+    is_valid_lan_ipv4, sha256_bytes, sha256_file, sha256_file_cached, PlatformCapabilities,
+};
 
 pub const PLATFORM_NAME: &str = "windows";
 pub const CORE_BINARY_NAME: &str = "calibox-core.exe";
@@ -944,6 +946,10 @@ fn copy_file_no_reparse(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn is_tun_supported() -> bool {
+    true
+}
+
 pub fn post_resolve_core_binary(found: PathBuf) -> PathBuf {
     found
 }
@@ -1018,7 +1024,7 @@ fn current_user_sid_string() -> Result<String, String> {
     }
 }
 
-pub fn has_wintun_dll(binary_path: &Path) -> bool {
+fn has_wintun_dll_impl(binary_path: &Path, use_cache: bool) -> bool {
     let Some(dir) = binary_path.parent() else {
         return false;
     };
@@ -1026,10 +1032,23 @@ pub fn has_wintun_dll(binary_path: &Path) -> bool {
     if !dll.is_file() || verify_handle_not_reparse_point(&dll, false).is_err() {
         return false;
     }
-    sha256_file(&dll).is_ok_and(|h| h == WINTUN_DLL_AMD64_SHA256)
+    let res = if use_cache {
+        sha256_file_cached(&dll)
+    } else {
+        sha256_file(&dll)
+    };
+    res.is_ok_and(|h| h == WINTUN_DLL_AMD64_SHA256)
 }
 
-pub fn has_windivert_files(binary_path: &Path) -> bool {
+pub fn has_wintun_dll_for_status(binary_path: &Path) -> bool {
+    has_wintun_dll_impl(binary_path, true)
+}
+
+pub fn has_wintun_dll_uncached(binary_path: &Path) -> bool {
+    has_wintun_dll_impl(binary_path, false)
+}
+
+pub fn has_windivert_files_for_status(binary_path: &Path) -> bool {
     let Some(dir) = binary_path.parent() else {
         return false;
     };
@@ -1037,8 +1056,8 @@ pub fn has_windivert_files(binary_path: &Path) -> bool {
     let sys = dir.join("WinDivert64.sys");
     dll.is_file()
         && sys.is_file()
-        && sha256_file(&dll).is_ok_and(|h| h == WINDIVERT_DLL_AMD64_SHA256)
-        && sha256_file(&sys).is_ok_and(|h| h == WINDIVERT64_SYS_AMD64_SHA256)
+        && sha256_file_cached(&dll).is_ok_and(|h| h == WINDIVERT_DLL_AMD64_SHA256)
+        && sha256_file_cached(&sys).is_ok_and(|h| h == WINDIVERT64_SYS_AMD64_SHA256)
 }
 
 fn query_core_service_command_line() -> Option<String> {
@@ -1097,6 +1116,20 @@ pub fn has_dedicated_service_directory() -> bool {
         .ok()
         .map(|pf| pf.join(WINDOWS_DEDICATED_SERVICE_DIR_NAME))
         .is_some_and(|d| file_attributes(&d).is_some())
+}
+
+pub fn resolve_service_launch_data_dir(binary_path: &Path, wants_tun: bool) -> Option<PathBuf> {
+    if is_current_process_elevated() {
+        return None;
+    }
+    if !wants_tun && !is_core_service_running() {
+        return None;
+    }
+    let caps = check_core_privileges(binary_path);
+    if !caps.privilege_ready {
+        return None;
+    }
+    active_windows_service_data_dir()
 }
 
 pub fn active_windows_service_data_dir() -> Option<PathBuf> {
@@ -1331,11 +1364,11 @@ fn apply_and_verify_service_dacl(svc: ScHandle, user_sid: &str) -> Result<(), St
 
 pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     let elevated = is_current_process_elevated();
-    let service_installed = is_core_service_installed() || has_dedicated_service_directory();
 
     if elevated {
-        let wintun_ok = has_wintun_dll(binary_path);
-        let windivert_ok = has_windivert_files(binary_path);
+        let service_installed = is_core_service_installed() || has_dedicated_service_directory();
+        let wintun_ok = has_wintun_dll_for_status(binary_path);
+        let windivert_ok = has_windivert_files_for_status(binary_path);
         let mut caps = vec!["administrator".to_string()];
         if wintun_ok {
             caps.push("wintun.dll".to_string());
@@ -1359,25 +1392,34 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         };
     }
 
-    let svc_control = can_control_core_service();
     let svc_exe = query_core_service_binary_path();
-    let local_core_sha = sha256_file(binary_path).ok();
-    let svc_core_sha = svc_exe.as_deref().and_then(|p| sha256_file(p).ok());
+    let service_installed = svc_exe.is_some() || has_dedicated_service_directory();
+    let svc_control = svc_exe.is_some() && can_control_core_service();
 
-    let core_hash_state = match local_core_sha.as_deref() {
-        Some(cur) => evaluate_privileged_core_hash(cur, svc_core_sha.as_deref()),
-        None => PrivilegedCoreState::Missing,
+    let (core_hash_state, svc_dir_secure, svc_wintun_ok, svc_windivert_ok) = if let Some(ref exe) =
+        svc_exe
+    {
+        let local_sha = sha256_file_cached(binary_path).ok();
+        let svc_sha = sha256_file_cached(exe).ok();
+        let state = match local_sha.as_deref() {
+            Some(cur) => evaluate_privileged_core_hash(cur, svc_sha.as_deref()),
+            None => PrivilegedCoreState::Missing,
+        };
+        let secure = exe
+            .parent()
+            .and_then(|dir| read_dir_security_sddl(dir).ok())
+            .is_some_and(|sddl| verify_protected_dir_sddl(&sddl, false, true).is_ok());
+        let wt = has_wintun_dll_for_status(exe);
+        let wd = has_windivert_files_for_status(exe) || has_windivert_files_for_status(binary_path);
+        (state, secure, wt, wd)
+    } else {
+        (
+            PrivilegedCoreState::Missing,
+            false,
+            false,
+            has_windivert_files_for_status(binary_path),
+        )
     };
-
-    let svc_dir_secure = svc_exe
-        .as_deref()
-        .and_then(Path::parent)
-        .and_then(|dir| read_dir_security_sddl(dir).ok())
-        .is_some_and(|sddl| verify_protected_dir_sddl(&sddl, false, true).is_ok());
-
-    let svc_wintun_ok = svc_exe.as_deref().is_some_and(has_wintun_dll);
-    let svc_windivert_ok =
-        svc_exe.as_deref().is_some_and(has_windivert_files) || has_windivert_files(binary_path);
 
     let mut caps = Vec::new();
     if svc_wintun_ok {
@@ -1582,7 +1624,7 @@ pub fn elevate_core_privileges(
     let expected_core_sha256 = sha256_file(binary_path)?;
     let user_sid = current_user_sid_string()?;
 
-    let staged = if !has_wintun_dll(binary_path) {
+    let staged = if !has_wintun_dll_uncached(binary_path) {
         Some(download_and_stage_official_wintun()?)
     } else {
         None

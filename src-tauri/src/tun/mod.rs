@@ -7,8 +7,11 @@ use crate::platform;
 use crate::settings;
 use crate::state::{AppState, TunStatus};
 
-pub async fn get_tun_status(state: &AppState) -> TunStatus {
-    let settings_snap = state.settings.lock().await.clone();
+async fn build_tun_status(
+    state: &AppState,
+    settings_snap: &crate::state::AppSettings,
+    caps: platform::PlatformCapabilities,
+) -> TunStatus {
     let core_tun_enabled = state.core_status.lock().await.tun_enabled;
     let enabled = settings_snap.tun_enabled.unwrap_or(core_tun_enabled);
     let default_stack = default_tun_stack_for_os(cfg!(target_os = "windows"));
@@ -18,24 +21,14 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
         settings_snap
             .config_overrides
             .tun_stack
+            .clone()
             .unwrap_or_else(|| default_stack.to_string())
     };
     let device = settings_snap
         .config_overrides
         .tun_device
+        .clone()
         .unwrap_or_else(|| "calibox0".to_string());
-
-    let caps = match manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()) {
-        Ok(bin) => platform::check_core_privileges(&bin),
-        Err(err) => platform::PlatformCapabilities {
-            platform: platform::PLATFORM_NAME,
-            tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
-            privilege_ready: false,
-            service_installed: false,
-            capabilities_summary: Vec::new(),
-            hint: err,
-        },
-    };
 
     TunStatus {
         enabled,
@@ -49,26 +42,41 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
     }
 }
 
-pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
-    let (custom_path, listen_addr, api_secret) = {
-        let s = state.settings.lock().await;
-        (
-            s.core_binary_path.clone(),
-            format!("{}:{}", s.controller_host.trim(), s.controller_port),
-            s.controller_secret.clone(),
-        )
+pub async fn get_tun_status(state: &AppState) -> TunStatus {
+    let settings_snap = state.settings.lock().await.clone();
+    let caps = match manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()) {
+        Ok(bin) => platform::check_core_privileges(&bin),
+        Err(err) => platform::PlatformCapabilities {
+            platform: platform::PLATFORM_NAME,
+            tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
+            privilege_ready: false,
+            service_installed: false,
+            capabilities_summary: Vec::new(),
+            hint: err,
+        },
     };
-    let binary =
-        manager::resolve_binary_for_state(custom_path.as_deref()).map_err(AppError::Core)?;
+    build_tun_status(state, &settings_snap, caps).await
+}
 
-    let _ = tokio::task::spawn_blocking(move || {
+pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
+    let settings_snap = state.settings.lock().await.clone();
+    let listen_addr = format!(
+        "{}:{}",
+        settings_snap.controller_host.trim(),
+        settings_snap.controller_port
+    );
+    let api_secret = settings_snap.controller_secret.clone();
+    let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref())
+        .map_err(AppError::Core)?;
+
+    let caps = tokio::task::spawn_blocking(move || {
         platform::elevate_core_privileges(&binary, &listen_addr, &api_secret)
     })
     .await
     .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?
     .map_err(AppError::Platform)?;
 
-    let status = get_tun_status(state).await;
+    let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
     Ok(status)
 }
@@ -78,16 +86,16 @@ pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<
         let _ = manager::stop_core(app, state).await;
     }
 
-    let custom_path = state.settings.lock().await.core_binary_path.clone();
-    let binary = manager::resolve_binary_for_state(custom_path.as_deref()).ok();
+    let settings_snap = state.settings.lock().await.clone();
+    let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()).ok();
 
-    let _ =
+    let caps =
         tokio::task::spawn_blocking(move || platform::remove_core_privileges(binary.as_deref()))
             .await
             .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
             .map_err(AppError::Platform)?;
 
-    let status = get_tun_status(state).await;
+    let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
     crate::tray::rebuild_or_sync_tray(app).await;
     Ok(status)
@@ -98,11 +106,10 @@ pub async fn set_tun_enabled(
     state: &AppState,
     enabled: bool,
 ) -> AppResult<TunStatus> {
-    if enabled {
-        let cur = get_tun_status(state).await;
-        if !cur.supported {
-            return Err(AppError::Platform(cur.hint));
-        }
+    if enabled && !platform::is_tun_supported() {
+        return Err(AppError::Platform(
+            "Virtual adapter (TUN) is not available on this host.".to_string(),
+        ));
     }
 
     {

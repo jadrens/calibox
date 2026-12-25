@@ -11,7 +11,7 @@ use super::security::{
     evaluate_privileged_core_hash, matches_expected_core_process, parse_linux_proc_stat_starttime,
     strip_linux_deleted_exe_suffix, CorePidRecord, PrivilegedCoreState, ProcessIdentity,
 };
-use super::{is_valid_lan_ipv4, sha256_file, PlatformCapabilities};
+use super::{is_valid_lan_ipv4, sha256_file_cached, PlatformCapabilities};
 
 pub const PLATFORM_NAME: &str = "linux";
 pub const CORE_BINARY_NAME: &str = "calibox-core";
@@ -72,18 +72,21 @@ pub fn post_resolve_core_binary(found: PathBuf) -> PathBuf {
     post_resolve_with_privileged_path(found, Path::new(PRIVILEGED_CORE_PATH))
 }
 
+pub fn is_tun_supported() -> bool {
+    Path::new("/dev/net/tun").exists()
+}
+
+fn is_root_owned_readonly_file(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.uid() == 0 && (m.mode() & 0o022) == 0)
+        .unwrap_or(false)
+}
+
 pub fn post_resolve_with_privileged_path(found: PathBuf, priv_path: &Path) -> PathBuf {
-    if found == priv_path || !priv_path.is_file() {
+    if found == priv_path || !priv_path.is_file() || !is_root_owned_readonly_file(priv_path) {
         return found;
     }
-    let Ok(priv_meta) = std::fs::metadata(priv_path) else {
-        return found;
-    };
-    // Only trust the privileged copy when owned by root (uid 0) and not group/world-writable.
-    if priv_meta.uid() != 0 || (priv_meta.mode() & 0o022) != 0 {
-        return found;
-    }
-    if let (Ok(h1), Ok(h2)) = (sha256_file(&found), sha256_file(priv_path)) {
+    if let (Ok(h1), Ok(h2)) = (sha256_file_cached(&found), sha256_file_cached(priv_path)) {
         if h1 == h2 {
             return priv_path.to_path_buf();
         }
@@ -118,18 +121,24 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     }
 
     let priv_copy_path = Path::new(PRIVILEGED_CORE_PATH);
-    let priv_copy_state = if priv_copy_path.is_file() {
-        match sha256_file(binary_path) {
-            Ok(cur) => {
-                evaluate_privileged_core_hash(&cur, sha256_file(priv_copy_path).ok().as_deref())
-            }
+    let priv_copy_secure = priv_copy_path.is_file() && is_root_owned_readonly_file(priv_copy_path);
+    let priv_copy_state = if priv_copy_secure && binary_path != priv_copy_path {
+        match sha256_file_cached(binary_path) {
+            Ok(cur) => evaluate_privileged_core_hash(
+                &cur,
+                sha256_file_cached(priv_copy_path).ok().as_deref(),
+            ),
             Err(_) => PrivilegedCoreState::Missing,
         }
     } else {
         PrivilegedCoreState::Missing
     };
 
-    let effective = post_resolve_core_binary(binary_path.to_path_buf());
+    let effective = if priv_copy_state == PrivilegedCoreState::UpToDate {
+        priv_copy_path.to_path_buf()
+    } else {
+        binary_path.to_path_buf()
+    };
     let caps = Command::new("getcap")
         .arg(&effective)
         .output()

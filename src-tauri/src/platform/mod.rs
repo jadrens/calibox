@@ -1,7 +1,10 @@
 pub mod security;
 
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 use tokio::process::Child;
 
 use crate::settings::write_private_file_sync;
@@ -26,6 +29,10 @@ mod fallback {
 
     pub fn post_resolve_core_binary(found: PathBuf) -> PathBuf {
         found
+    }
+
+    pub fn is_tun_supported() -> bool {
+        false
     }
 
     pub fn check_core_privileges(_binary_path: &Path) -> PlatformCapabilities {
@@ -118,6 +125,47 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Failed to read file for SHA-256: {e}"))?;
     Ok(sha256_bytes(&bytes))
+}
+
+static SHA256_STATUS_CACHE: LazyLock<Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn sha256_file_cached(path: &Path) -> Result<String, String> {
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("Failed to stat file for SHA-256: {e}"))?;
+    let size = meta.len();
+    let mtime = meta.modified().ok();
+
+    if let Some(mt) = mtime {
+        if let Ok(cache) = SHA256_STATUS_CACHE.lock() {
+            if let Some((cached_size, cached_mt, digest)) = cache.get(path) {
+                if *cached_size == size && *cached_mt == mt {
+                    return Ok(digest.clone());
+                }
+            }
+        }
+    }
+
+    let digest = sha256_file(path)?;
+
+    if let Some(mt) = mtime {
+        if let Ok(meta_after) = std::fs::metadata(path) {
+            if meta_after.len() == size && meta_after.modified().ok() == Some(mt) {
+                if let Ok(mut cache) = SHA256_STATUS_CACHE.lock() {
+                    if cache.len() >= 64 {
+                        cache.clear();
+                    }
+                    cache.insert(path.to_path_buf(), (size, mt, digest.clone()));
+                }
+            }
+        }
+    }
+
+    Ok(digest)
+}
+
+pub fn is_tun_supported() -> bool {
+    os_impl::is_tun_supported()
 }
 
 #[derive(Debug, Clone)]
@@ -370,6 +418,29 @@ mod tests {
         std::fs::write(&pid_file, serde_json::to_vec(&fake_rec).unwrap()).unwrap();
         cleanup_verified_pid_file(&pid_file);
         assert!(!pid_file.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sha256_file_cached_hits_cache_and_invalidates_on_change() {
+        let dir =
+            std::env::temp_dir().join(format!("calibox-sha-cache-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.bin");
+
+        std::fs::write(&file, b"version-one").unwrap();
+        let h1_uncached = sha256_file(&file).unwrap();
+        let h1_cached_a = sha256_file_cached(&file).unwrap();
+        let h1_cached_b = sha256_file_cached(&file).unwrap();
+        assert_eq!(h1_cached_a, h1_uncached);
+        assert_eq!(h1_cached_b, h1_uncached);
+
+        std::fs::write(&file, b"version-two-different-size").unwrap();
+        let h2_uncached = sha256_file(&file).unwrap();
+        let h2_cached = sha256_file_cached(&file).unwrap();
+        assert_ne!(h1_uncached, h2_uncached);
+        assert_eq!(h2_cached, h2_uncached);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
