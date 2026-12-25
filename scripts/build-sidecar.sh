@@ -2,8 +2,22 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -z "${CALIBOX_CORE_DIR:-}" ]]; then
+  for candidate in \
+    "${ROOT_DIR}/../calibox-core" \
+    "${ROOT_DIR}/../../calibox-core" \
+    "${ROOT_DIR}/../../../calibox-core/worktree/main-merge" \
+    "${ROOT_DIR}/../../../calibox-core"; do
+    if [[ -f "${candidate}/Cargo.toml" ]]; then
+      CALIBOX_CORE_DIR="${candidate}"
+      break
+    fi
+  done
+fi
 CORE_DIR="${CALIBOX_CORE_DIR:-${ROOT_DIR}/../../calibox-core}"
 BIN_DIR="${ROOT_DIR}/src-tauri/binaries"
+CORE_TARGET_DIR="${CALIBOX_CORE_TARGET_DIR:-${ROOT_DIR}/.build-cache/calibox-core-target}"
+CARGO_JOBS="${CARGO_BUILD_JOBS:-2}"
 
 USE_EXISTING=0
 TARGET_TRIPLE=""
@@ -31,21 +45,19 @@ mkdir -p "${BIN_DIR}"
 OUT_PATH="${BIN_DIR}/calibox-core-${TARGET_TRIPLE}${EXT}"
 
 if [[ "${USE_EXISTING}" -eq 1 ]]; then
-  CANDIDATE_REL="${CORE_DIR}/target/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}"
-  CANDIDATE_HOST="${CORE_DIR}/target/${PROFILE}/calibox-core${EXT}"
-  if [[ -f "${CANDIDATE_REL}" ]]; then
-    cp "${CANDIDATE_REL}" "${OUT_PATH}"
-  elif [[ -f "${CANDIDATE_HOST}" ]]; then
-    cp "${CANDIDATE_HOST}" "${OUT_PATH}"
-  elif [[ -f "${CORE_DIR}/target/debug/calibox-core${EXT}" ]]; then
-    cp "${CORE_DIR}/target/debug/calibox-core${EXT}" "${OUT_PATH}"
-  else
-    echo "No existing calibox-core binary found under ${CORE_DIR}/target" >&2
-    exit 1
-  fi
-  chmod +x "${OUT_PATH}" || true
-  echo "Copied existing sidecar -> ${OUT_PATH}"
-  exit 0
+  for candidate in \
+    "${CORE_TARGET_DIR}/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
+    "${CORE_DIR}/target/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
+    "${CORE_DIR}/target/${PROFILE}/calibox-core${EXT}"; do
+    if [[ -f "${candidate}" ]]; then
+      cp "${candidate}" "${OUT_PATH}"
+      chmod +x "${OUT_PATH}" || true
+      echo "Copied existing sidecar -> ${OUT_PATH}"
+      exit 0
+    fi
+  done
+  echo "No existing calibox-core binary found for ${TARGET_TRIPLE} (${PROFILE})" >&2
+  exit 1
 fi
 
 if [[ ! -f "${CORE_DIR}/Cargo.toml" ]]; then
@@ -53,18 +65,30 @@ if [[ ! -f "${CORE_DIR}/Cargo.toml" ]]; then
   exit 1
 fi
 
-CARGO_ARGS=(build --manifest-path "${CORE_DIR}/Cargo.toml" --bin calibox-core --target "${TARGET_TRIPLE}" -j 12)
+mkdir -p "${CORE_TARGET_DIR}"
+CARGO_ARGS=(
+  build
+  --manifest-path "${CORE_DIR}/Cargo.toml"
+  --target-dir "${CORE_TARGET_DIR}"
+  --bin calibox-core
+  --target "${TARGET_TRIPLE}"
+  --locked
+  -j "${CARGO_JOBS}"
+)
 if [[ "${PROFILE}" == "release" ]]; then
   CARGO_ARGS+=(--release)
 fi
 
 if command -v systemd-run >/dev/null 2>&1 && [[ "$(uname -s)" == "Linux" ]]; then
-  systemd-run --user --scope -p CPUQuota=1280% -p MemoryHigh=75% -p MemoryMax=80% cargo "${CARGO_ARGS[@]}"
+  systemd-run --user --scope -p CPUQuota=1280% -p MemoryHigh=75% -p MemoryMax=80% \
+    nice -n 10 cargo "${CARGO_ARGS[@]}"
+elif command -v nice >/dev/null 2>&1; then
+  nice -n 10 cargo "${CARGO_ARGS[@]}"
 else
   cargo "${CARGO_ARGS[@]}"
 fi
 
-BUILT="${CORE_DIR}/target/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}"
+BUILT="${CORE_TARGET_DIR}/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}"
 if [[ ! -f "${BUILT}" ]]; then
   echo "Expected built binary at ${BUILT}" >&2
   exit 1

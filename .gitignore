@@ -1,7 +1,10 @@
 node_modules
 dist
+dist-release
+.build-cache
 src-tauri/target
 src-tauri/binaries
+src-tauri/resources
 src-tauri/gen
 worktree
 .DS_Store

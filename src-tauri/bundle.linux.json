@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/calibox-core"
+    ],
+    "resources": {
+      "resources/licenses/LICENSE.txt": "licenses/LICENSE.txt",
+      "resources/licenses/NOTICE.txt": "licenses/NOTICE.txt",
+      "resources/licenses/THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md"
+    },
+    "licenseFile": "../LICENSE"
+  }
+}
