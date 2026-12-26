@@ -58,6 +58,7 @@ export function ProfilesPage() {
   const [subProxyMode, setSubProxyMode] = useState<'direct' | 'core'>('direct');
   const [subInterval, setSubInterval] = useState('24');
 
+  const [importing, setImporting] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [impName, setImpName] = useState('');
   const [impContent, setImpContent] = useState('');
@@ -114,6 +115,8 @@ export function ProfilesPage() {
   }, [openMenuId]);
 
   const handleCreateSub = async () => {
+    if (importing) return;
+    setImporting(true);
     try {
       await tauriApi.createSubscriptionProfile({
         name: subName.trim() || (isZh ? '新订阅' : 'Subscription'),
@@ -131,10 +134,14 @@ export function ProfilesPage() {
       notify(isZh ? '订阅已添加' : 'Subscription added', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
   const handleImportLocal = async () => {
+    if (importing) return;
+    setImporting(true);
     try {
       await tauriApi.importLocalProfile({
         name: impName.trim() || (isZh ? '本地配置' : 'Local Profile'),
@@ -149,6 +156,8 @@ export function ProfilesPage() {
       notify(isZh ? '配置已导入' : 'Profile imported', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -513,7 +522,7 @@ export function ProfilesPage() {
               <Button variant="outline" onClick={() => setSubModalOpen(false)}>
                 {isZh ? '取消' : 'Cancel'}
               </Button>
-              <Button variant="primary" onClick={() => void handleCreateSub()}>
+              <Button variant="primary" disabled={importing} onClick={() => void handleCreateSub()}>
                 {isZh ? '下载并导入' : 'Download & Import'}
               </Button>
             </>
@@ -564,7 +573,7 @@ export function ProfilesPage() {
               <Button variant="outline" onClick={() => setImportModalOpen(false)}>
                 {isZh ? '取消' : 'Cancel'}
               </Button>
-              <Button variant="primary" onClick={() => void handleImportLocal()}>
+              <Button variant="primary" disabled={importing} onClick={() => void handleImportLocal()}>
                 {isZh ? '校验并导入' : 'Validate & Import'}
               </Button>
             </>

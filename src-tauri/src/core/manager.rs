@@ -1,4 +1,5 @@
 use chrono::Utc;
+use serde_yaml_ng::Value;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -12,13 +13,14 @@ use uuid::Uuid;
 use crate::core::compiler::{
     compile_profile, compile_profile_for_os, controller_base_url, needs_profile_conversion,
 };
+use crate::core::geodata;
 use crate::error::{AppError, AppResult};
 use crate::platform;
 use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
 use crate::state::{
     AppState, ControllerConfig, ControllerSource, CoreLogLineEvent, CoreRunState, CoreStatus,
-    CoreStatusEvent, LogTailResult,
+    CoreStatusEvent, LogTailResult, TunPrivilegeRequest,
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
@@ -121,43 +123,172 @@ pub async fn convert_profile_if_needed(state: &AppState, raw_content: &str) -> A
     result
 }
 
-pub async fn validate_profile_yaml(state: &AppState, raw_yaml: &str) -> AppResult<()> {
+/// Keeps the error of `calibox-core --check` and drops the log lines and warnings printed before it.
+fn check_error_detail(stderr: &str, stdout: &str) -> String {
+    let text = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let Some(start) = lines.iter().rposition(|line| line.starts_with("Error: ")) else {
+        return lines
+            .into_iter()
+            .filter(|line| {
+                !line.is_empty() && !line.contains("WARN") && !line.starts_with("Warnings (")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    };
+    lines[start..]
+        .iter()
+        .filter(|line| !line.is_empty() && **line != "Caused by:")
+        .map(|line| {
+            let line = line.trim_start_matches("Error: ");
+            match line.split_once(": ") {
+                Some((index, rest)) if index.parse::<u32>().is_ok() => rest,
+                _ => line,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// Runs `calibox-core --check` and downloads the GeoIP, GeoSite or ASN file that the rules need.
+async fn check_config(
+    app: &AppHandle,
+    state: &AppState,
+    binary: &Path,
+    config_path: &Path,
+    config: &str,
+) -> AppResult<()> {
+    let is_zh = state.settings.lock().await.language.starts_with("zh");
+    let work_dir = &state.paths.work_dir;
+    let mut downloaded: Option<&'static str> = None;
+    loop {
+        let mut cmd = AsyncCommand::new(binary);
+        cmd.arg("-d")
+            .arg(work_dir)
+            .arg("-c")
+            .arg(config_path)
+            .arg("--check")
+            .env("NO_COLOR", "1");
+        platform::configure_tokio_command(&mut cmd);
+        let out = cmd
+            .output()
+            .await
+            .map_err(|e| AppError::Core(format!("Failed to execute calibox-core --check: {e}")))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let detail = check_error_detail(
+            &String::from_utf8_lossy(&out.stderr),
+            &String::from_utf8_lossy(&out.stdout),
+        );
+        if let Some(file) = geodata::missing_file(&detail, work_dir) {
+            geodata::download(app, work_dir, config, file, is_zh).await?;
+            downloaded = Some(file.name);
+            continue;
+        }
+        if let Some(name) = downloaded.filter(|name| detail.contains(name)) {
+            let _ = tokio::fs::remove_file(work_dir.join(name)).await;
+        }
+        return Err(AppError::Core(if is_zh {
+            format!("配置检查未通过：{detail}")
+        } else {
+            format!("Configuration check failed: {detail}")
+        }));
+    }
+}
+
+pub async fn validate_profile_yaml(
+    app: &AppHandle,
+    state: &AppState,
+    raw_yaml: &str,
+) -> AppResult<()> {
     let settings = state.settings.lock().await.clone();
     let compiled = compile_profile(raw_yaml, &settings, &state.paths.work_dir)?;
-
-    let custom_path = settings.core_binary_path.clone();
-    let binary = resolve_binary_for_state(custom_path.as_deref()).map_err(AppError::Core)?;
+    let binary =
+        resolve_binary_for_state(settings.core_binary_path.as_deref()).map_err(AppError::Core)?;
 
     let tmp_dir = state.paths.work_dir.join("tmp");
     tokio::fs::create_dir_all(&tmp_dir).await?;
     let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
     write_private_file_sync(&tmp_yaml, compiled.yaml.as_bytes())?;
-
-    let mut cmd = AsyncCommand::new(&binary);
-    cmd.arg("-d")
-        .arg(&state.paths.work_dir)
-        .arg("-c")
-        .arg(&tmp_yaml)
-        .arg("--check");
-    platform::configure_tokio_command(&mut cmd);
-    let output = cmd.output().await;
-
+    let result = check_config(app, state, &binary, &tmp_yaml, &compiled.yaml).await;
     let _ = tokio::fs::remove_file(&tmp_yaml).await;
+    result
+}
 
-    match output {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let detail = if !stderr.is_empty() { stderr } else { stdout };
-            Err(AppError::Core(format!(
-                "Configuration check failed: {detail}"
-            )))
-        }
-        Err(e) => Err(AppError::Core(format!(
-            "Failed to execute calibox-core --check: {e}"
-        ))),
+/// Asks for authorization in the window when TUN is wanted but the core has no privileges for it.
+async fn tun_needs_privilege(app: &AppHandle, state: &AppState) -> AppResult<bool> {
+    let settings = state.settings.lock().await.clone();
+    let raw_yaml = {
+        let _pguard = state.profile_lock.lock().await;
+        let profiles = profile_store::list_profiles(&state.paths).await?;
+        let Some(active) = profiles.into_iter().find(|p| p.active) else {
+            return Ok(false);
+        };
+        profile_store::read_profile_yaml(&state.paths, &active.id).await?
+    };
+    if !compile_profile(&raw_yaml, &settings, &state.paths.work_dir)?.tun_enabled {
+        return Ok(false);
     }
+    let tun = crate::tun::get_tun_status(state).await;
+    if !tun.supported || tun.privilege_ready {
+        return Ok(false);
+    }
+    crate::tun::request_privilege(app, state, TunPrivilegeRequest::Start).await;
+    Ok(true)
+}
+
+fn listen_addresses(config: &str) -> Vec<String> {
+    let root: Value = serde_yaml_ng::from_str(config).unwrap_or_default();
+    let listen = |node: Option<&Value>| {
+        node.and_then(|n| n.get("listen"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let mut addresses: Vec<String> = listen(root.get("api")).into_iter().collect();
+    if let Some(inbounds) = root.get("inbounds").and_then(Value::as_sequence) {
+        addresses.extend(inbounds.iter().filter_map(|inbound| listen(Some(inbound))));
+    }
+    addresses.push(listen(root.get("dns")).unwrap_or_else(|| "127.0.0.1:1053".to_string()));
+    addresses
+}
+
+/// Explains why the core stopped, from what it wrote to the log after `log_start`.
+fn exit_reason(log_path: &Path, log_start: u64, config: &str, is_zh: bool) -> Option<String> {
+    let log = std::fs::read(log_path).ok()?;
+    let log = String::from_utf8_lossy(log.get(log_start as usize..).unwrap_or(&log)).into_owned();
+    if !log.lines().any(|line| line.starts_with("Error: ")) {
+        return None;
+    }
+    let detail = check_error_detail(&log, "");
+    if !detail.contains("os error 98") && !detail.contains("os error 10048") {
+        return Some(if is_zh {
+            format!("内核启动失败：{detail}")
+        } else {
+            format!("The core failed to start: {detail}")
+        });
+    }
+    let busy: Vec<String> = listen_addresses(config)
+        .into_iter()
+        .filter(|address| {
+            std::net::TcpListener::bind(address.as_str())
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+        })
+        .collect();
+    let busy = if busy.is_empty() {
+        detail
+    } else {
+        busy.join(if is_zh { "、" } else { ", " })
+    };
+    Some(if is_zh {
+        format!("端口被其他程序占用：{busy}。请先退出占用它的程序（可能是另一个 calibox），或在配置中更换端口")
+    } else {
+        format!("Another program is using: {busy}. Quit it first (it may be another calibox), or change the port in the profile")
+    })
 }
 
 async fn wait_for_controller_ready(
@@ -297,6 +428,10 @@ async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) 
 
 pub async fn start_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
     let _guard = state.core_lock.lock().await;
+    let status = state.core_status.lock().await.clone();
+    if status.state != CoreRunState::Running && tun_needs_privilege(app, state).await? {
+        return Ok(status);
+    }
     start_core_locked(app, state).await
 }
 
@@ -324,7 +459,7 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
     #[cfg(target_os = "windows")]
     let service_data_dir = crate::platform::windows::resolve_service_launch_data_dir(
         &binary,
-        settings.tun_enabled.unwrap_or(false),
+        compile_profile(&raw_yaml, &settings, &state.paths.work_dir)?.tun_enabled,
     );
     #[cfg(not(target_os = "windows"))]
     let service_data_dir: Option<PathBuf> = None;
@@ -354,35 +489,20 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
 
     // Validate compiled runtime.yaml before starting (on Windows unprivileged mode, skip check failure if service will run elevated)
     if !use_windows_service {
-        let mut check_cmd = AsyncCommand::new(&binary);
-        check_cmd
-            .arg("-d")
-            .arg(&state.paths.work_dir)
-            .arg("-c")
-            .arg(&runtime_path)
-            .arg("--check");
-        platform::configure_tokio_command(&mut check_cmd);
-        let check_out = check_cmd
-            .output()
-            .await
-            .map_err(|e| AppError::Core(format!("Failed to execute calibox-core --check: {e}")))?;
-        if !check_out.status.success() {
-            let detail = String::from_utf8_lossy(&check_out.stderr)
-                .trim()
-                .to_string();
-            let err_msg = format!("Config check failed: {detail}");
+        if let Err(err) = check_config(app, state, &binary, &runtime_path, &compiled.yaml).await {
             crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
             let mut status = state.core_status.lock().await;
             status.state = CoreRunState::Error;
-            status.error = Some(err_msg.clone());
+            status.error = Some(err.to_string());
             emit_core_status(app, &status);
-            return Err(AppError::Core(err_msg));
+            return Err(err);
         }
     }
 
     cleanup_stale_pid(&state.paths.core_pid_file());
     let log_path = state.paths.core_log_file();
     rotate_log_if_needed(&log_path);
+    let log_start = std::fs::metadata(&log_path).map_or(0, |meta| meta.len());
 
     {
         let mut status = state.core_status.lock().await;
@@ -482,7 +602,14 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
             }
         };
 
-        if let Some(err_msg) = exited {
+        if let Some(fallback) = exited {
+            let err_msg = exit_reason(
+                &log_path,
+                log_start,
+                &compiled.yaml,
+                settings.language.starts_with("zh"),
+            )
+            .unwrap_or(fallback);
             let _ = std::fs::remove_file(state.paths.core_pid_file());
             *state.core_child.lock().await = None;
             crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
@@ -573,6 +700,9 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
 
 pub async fn restart_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
     let _guard = state.core_lock.lock().await;
+    if tun_needs_privilege(app, state).await? {
+        return Ok(state.core_status.lock().await.clone());
+    }
     let _ = stop_core_locked(app, state).await;
     start_core_locked(app, state).await
 }
@@ -596,7 +726,7 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
 
     let svc_managed = *state.windows_service_managed.lock().await;
     if !svc_managed {
-        validate_profile_yaml(state, &raw_yaml).await?;
+        validate_profile_yaml(app, state, &raw_yaml).await?;
     }
     #[cfg(target_os = "windows")]
     let target_work_dir = if svc_managed {
@@ -683,4 +813,37 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
         path: path_str,
         lines,
     })
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::{check_error_detail, exit_reason};
+
+    #[test]
+    fn names_the_port_that_is_in_use() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = taken.local_addr().unwrap().to_string();
+        let log = std::env::temp_dir().join(format!("calibox-log-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&log, "Error: old\nError: Address in use (os error 98)\n").unwrap();
+        let config = format!("api:\n  listen: {address}\n");
+        let reason = exit_reason(&log, 11, &config, false).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        assert!(reason.contains(&address), "{reason}");
+    }
+
+    #[test]
+    fn check_error_leaves_out_warnings() {
+        let stderr = "2026-12-26T03:56:20Z  WARN calibox: proxy.tun disabled\nWarnings (1 privilege degradation(s)):\n  [WARN priv.tun.disable] proxy.tun: proxy.tun disabled\nError: rule 277\n\nCaused by:\n    missing geosite.dat in /work\n";
+        assert_eq!(
+            check_error_detail(stderr, ""),
+            "rule 277: missing geosite.dat in /work"
+        );
+        assert_eq!(
+            check_error_detail(
+                "Error: dns\n\nCaused by:\n    0: ns\n    1: bad address\n",
+                ""
+            ),
+            "dns: ns: bad address"
+        );
+    }
 }

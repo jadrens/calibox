@@ -57,7 +57,7 @@ pub async fn create_subscription_profile(
         None,
         None,
     );
-    if let Err(e) = manager::validate_profile_yaml(&state, &yaml_content).await {
+    if let Err(e) = manager::validate_profile_yaml(&app, &state, &yaml_content).await {
         download::emit_progress(&app, Some(&id), "error", 0, None, Some(e.to_string()));
         return Err(e);
     }
@@ -141,7 +141,7 @@ pub async fn import_local_profile(
         None,
         None,
     );
-    if let Err(e) = manager::validate_profile_yaml(&state, &yaml_content).await {
+    if let Err(e) = manager::validate_profile_yaml(&app, &state, &yaml_content).await {
         download::emit_progress(&app, Some(&id), "error", 0, None, Some(e.to_string()));
         return Err(e);
     }
@@ -232,7 +232,7 @@ async fn refresh_profile_subscription_inner(
         None,
         None,
     );
-    if let Err(e) = manager::validate_profile_yaml(state, &yaml_content).await {
+    if let Err(e) = manager::validate_profile_yaml(app, state, &yaml_content).await {
         download::emit_progress(app, Some(id), "error", 0, None, Some(e.to_string()));
         return Err(e);
     }
@@ -377,7 +377,7 @@ pub async fn write_profile_yaml(
     yaml_content: String,
 ) -> AppResult<ProfileMeta> {
     store::validate_profile_id(&id)?;
-    manager::validate_profile_yaml(&state, &yaml_content).await?;
+    manager::validate_profile_yaml(&app, &state, &yaml_content).await?;
 
     let updated = {
         let _guard = state.profile_lock.lock().await;

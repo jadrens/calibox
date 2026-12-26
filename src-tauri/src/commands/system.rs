@@ -14,7 +14,7 @@ use crate::profile::store as profile_store;
 use crate::settings;
 use crate::state::{
     AppSettings, AppState, ConnectivityTargetResult, CoreRunState, OutboundIpInfo, ProfileMeta,
-    ResourceFileInfo, SystemProxyStatus, TunStatus, WebDavConfig,
+    ResourceFileInfo, SystemProxyStatus, TunPrivilegeRequest, TunStatus, WebDavConfig,
 };
 use crate::sysproxy;
 use crate::tun;
@@ -45,6 +45,13 @@ pub async fn set_tun_enabled(
     enabled: bool,
 ) -> AppResult<TunStatus> {
     tun::set_tun_enabled(&app, &state, enabled).await
+}
+
+#[tauri::command]
+pub async fn take_tun_privilege_request(
+    state: State<'_, AppState>,
+) -> AppResult<Option<TunPrivilegeRequest>> {
+    Ok(state.pending_tun_privilege.lock().await.take())
 }
 
 #[tauri::command]

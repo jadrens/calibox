@@ -15,19 +15,19 @@ pub enum AppError {
     #[error("HTTP error: {0}")]
     Http(reqwest::Error),
 
-    #[error("Core error: {0}")]
+    #[error("{0}")]
     Core(String),
 
-    #[error("Profile error: {0}")]
+    #[error("{0}")]
     Profile(String),
 
-    #[error("Platform error: {0}")]
+    #[error("{0}")]
     Platform(String),
 
-    #[error("Invalid input: {0}")]
+    #[error("{0}")]
     InvalidInput(String),
 
-    #[error("System proxy error: {0}")]
+    #[error("{0}")]
     SysProxy(String),
 }
 

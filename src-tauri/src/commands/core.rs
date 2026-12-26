@@ -39,10 +39,11 @@ pub async fn reload_core_config(app: AppHandle, state: State<'_, AppState>) -> A
 
 #[tauri::command]
 pub async fn validate_profile_yaml(
+    app: AppHandle,
     state: State<'_, AppState>,
     yaml_content: String,
 ) -> AppResult<()> {
-    manager::validate_profile_yaml(&state, &yaml_content).await
+    manager::validate_profile_yaml(&app, &state, &yaml_content).await
 }
 
 #[tauri::command]

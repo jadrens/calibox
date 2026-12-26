@@ -536,6 +536,13 @@ pub struct ProfileProgressEvent {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TunPrivilegeRequest {
+    Start,
+    Enable,
+}
+
 pub struct AppState {
     pub paths: AppPaths,
     pub settings: Mutex<AppSettings>,
@@ -551,6 +558,7 @@ pub struct AppState {
     pub pac_server_url: Mutex<Option<String>>,
     pub pac_shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
+    pub pending_tun_privilege: Mutex<Option<TunPrivilegeRequest>>,
     pub minimize_to_tray_flag: Arc<AtomicBool>,
     pub quitting_flag: Arc<AtomicBool>,
 }
@@ -587,6 +595,7 @@ impl AppState {
             pac_server_url: Mutex::new(None),
             pac_shutdown_tx: Mutex::new(None),
             pending_deep_links: Mutex::new(Vec::new()),
+            pending_tun_privilege: Mutex::new(None),
             minimize_to_tray_flag: Arc::new(AtomicBool::new(minimize_to_tray)),
             quitting_flag: Arc::new(AtomicBool::new(false)),
         }

@@ -5,6 +5,8 @@ export const TAURI_EVENTS = {
   CORE_LOG_LINE: 'core-log-line',
   SYSTEM_PROXY_CHANGED: 'system-proxy-changed',
   TUN_STATUS_CHANGED: 'tun-status-changed',
+  TUN_PRIVILEGE_REQUIRED: 'tun-privilege-required',
+  GEODATA_DOWNLOAD: 'geodata-download',
   DEEP_LINK_IMPORT: 'deep-link-import',
   OUTBOUND_MODE_CHANGED: 'outbound-mode-changed',
   PROXIES_UPDATED: 'proxies-updated',
@@ -59,6 +61,8 @@ export interface SystemProxyStatus {
   bypass: string;
   managed: boolean;
 }
+
+export type TunPrivilegeRequest = 'start' | 'enable';
 
 export interface TunStatus {
   enabled: boolean;

@@ -5,7 +5,7 @@ use crate::core::manager;
 use crate::error::{AppError, AppResult};
 use crate::platform;
 use crate::settings;
-use crate::state::{AppState, TunStatus};
+use crate::state::{AppState, TunPrivilegeRequest, TunStatus};
 
 async fn build_tun_status(
     state: &AppState,
@@ -56,6 +56,13 @@ pub async fn get_tun_status(state: &AppState) -> TunStatus {
         },
     };
     build_tun_status(state, &settings_snap, caps).await
+}
+
+/// The request is kept until the window takes it, because the window may still be loading.
+pub async fn request_privilege(app: &AppHandle, state: &AppState, request: TunPrivilegeRequest) {
+    *state.pending_tun_privilege.lock().await = Some(request);
+    crate::show_or_recreate_main_window(app);
+    let _ = app.emit("tun-privilege-required", ());
 }
 
 pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
@@ -112,6 +119,14 @@ pub async fn set_tun_enabled(
         return Err(AppError::Platform(
             "Virtual adapter (TUN) is not available on this host.".to_string(),
         ));
+    }
+
+    if enabled {
+        let status = get_tun_status(state).await;
+        if status.supported && !status.privilege_ready {
+            request_privilege(app, state, TunPrivilegeRequest::Enable).await;
+            return Ok(status);
+        }
     }
 
     {

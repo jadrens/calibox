@@ -28,6 +28,7 @@ export const zh: Record<string, string> = {
   'theme.light': '当前浅色主题（点击切换深色）',
   'theme.dark': '当前深色主题（点击跟随系统）',
   'theme.system': '当前跟随系统（点击切换浅色）',
+  'geodata.downloading': '首次使用，正在下载',
   'deeplink.title': '确认导入外部订阅链接',
   'deeplink.desc': '外部应用请求向 Calibox 导入以下订阅配置。请确认来源可信后再继续：',
   'deeplink.nameLabel': '配置名称',

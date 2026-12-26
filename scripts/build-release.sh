@@ -243,7 +243,7 @@ if [[ "${PLATFORM}" == "linux" ]]; then
       fi
       APPIMAGE_SRC="$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
       if [[ -n "${APPIMAGE_SRC}" ]]; then
-        cp "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"
+        cp --remove-destination "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"
         chmod +x "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"
       fi
     elif [[ "${STRICT_APPIMAGE}" -eq 1 ]]; then

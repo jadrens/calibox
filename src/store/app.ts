@@ -167,5 +167,5 @@ export function notify(message: string, tone: ToastItem['tone'] = 'info'): void 
   store.set(toastsAtom, (prev) => [...prev.slice(-4), { id, message, tone }]);
   window.setTimeout(() => {
     store.set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
-  }, 3200);
+  }, tone === 'error' ? 9000 : 3200);
 }

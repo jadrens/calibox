@@ -28,6 +28,7 @@ export const en: Record<string, string> = {
   'theme.light': 'Light theme (click for Dark)',
   'theme.dark': 'Dark theme (click for System)',
   'theme.system': 'System theme (click for Light)',
+  'geodata.downloading': 'First use, downloading',
   'deeplink.title': 'Confirm External Subscription Import',
   'deeplink.desc': 'An external link requested importing a subscription profile into Calibox. Only continue if you trust the source:',
   'deeplink.nameLabel': 'Profile Name',

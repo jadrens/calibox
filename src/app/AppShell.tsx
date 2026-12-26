@@ -31,6 +31,7 @@ import { ProxiesPage } from '~/components/proxies/ProxiesPage';
 import { RulesPage } from '~/components/rules/RulesPage';
 import { SettingsPage } from '~/components/settings/SettingsPage';
 import { Badge, Button, Modal, ToastHost } from '~/components/shared';
+import { TunPrivilegeDialog } from '~/components/shared/TunPrivilegeDialog';
 import { StatsPage } from '~/components/stats/StatsPage';
 import { UsersPage } from '~/components/users/UsersPage';
 import { useI18n } from '~/i18n';
@@ -201,6 +202,7 @@ export function AppShell() {
     track(tauriApi.onSystemProxyChanged(setSystemProxy));
     track(tauriApi.onTunStatusChanged(setTunStatus));
     track(tauriApi.onDeepLinkImport(enqueueDeepLink));
+    track(tauriApi.onGeodataDownload((name) => notify(`${tRef.current('geodata.downloading')} ${name}`)));
     track(
       tauriApi.onOutboundModeChanged((p) => {
         const m = p.mode?.toLowerCase();
@@ -639,6 +641,7 @@ export function AppShell() {
         </Modal>
       )}
 
+      <TunPrivilegeDialog />
       <ToastHost />
     </div>
   );

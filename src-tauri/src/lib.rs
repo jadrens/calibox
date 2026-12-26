@@ -125,9 +125,9 @@ pub fn show_or_recreate_main_window(app: &AppHandle) {
         return;
     }
 
-    let geometry = app.try_state::<AppState>().and_then(|s| {
-        tauri::async_runtime::block_on(async { s.settings.lock().await.window_geometry.clone() })
-    });
+    let geometry = app
+        .try_state::<AppState>()
+        .and_then(|s| s.settings.try_lock().ok()?.window_geometry.clone());
 
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Calibox")
@@ -336,6 +336,7 @@ pub fn run() {
             commands::system::set_system_proxy,
             commands::system::get_tun_status,
             commands::system::set_tun_enabled,
+            commands::system::take_tun_privilege_request,
             commands::system::prepare_tun_privilege,
             commands::system::remove_tun_service,
             // Profiles & deep links

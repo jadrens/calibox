@@ -115,7 +115,9 @@ export function OverviewPage() {
     try {
       const next = await tauriApi.restartCore();
       setCoreStatus(next);
-      notify(isZh ? '内核已重启' : 'Core restarted', 'success');
+      if (next.startedAt !== coreStatus.startedAt) {
+        notify(isZh ? '内核已重启' : 'Core restarted', 'success');
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -171,6 +173,8 @@ export function OverviewPage() {
     try {
       const st = await tauriApi.prepareTunPrivilege();
       setTunStatus(st);
+      if (!st.privilegeReady) throw new Error(st.hint);
+      if (isRunning) setCoreStatus(await tauriApi.restartCore());
       notify(isZh ? '内核权限已就绪' : 'Core privileges configured', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
@@ -294,8 +298,8 @@ export function OverviewPage() {
               </h2>
               <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
                 {isZh
-                  ? '当前配置文件存在无法加载的规则或节点，请前往配置页检查并修正。'
-                  : 'The active profile contains an invalid setting. Open Profiles to inspect or switch profiles.'}
+                  ? '请按下面的提示处理后重新启动。'
+                  : 'Fix the problem below, then start again.'}
               </p>
               {coreStatus.error && (
                 <div className="code-block" style={{ marginTop: 10, maxHeight: 90, fontSize: 11.5 }}>

@@ -704,8 +704,11 @@ select option {
 
 .m-toast {
   pointer-events: auto;
-  padding: 8px 15px;
-  border-radius: 999px;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 9px 15px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-md);

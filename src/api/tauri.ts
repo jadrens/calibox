@@ -23,6 +23,7 @@ import {
   type ProfileProgressEvent,
   type ResourceFileInfo,
   type SystemProxyStatus,
+  type TunPrivilegeRequest,
   type TunStatus,
   type UpdateProfileInput,
   type WebDavConfig,
@@ -46,6 +47,8 @@ export const tauriApi = {
   setSystemProxy: (enabled: boolean) => invoke<SystemProxyStatus>('set_system_proxy', { enabled }),
   getTunStatus: () => invoke<TunStatus>('get_tun_status'),
   setTunEnabled: (enabled: boolean) => invoke<TunStatus>('set_tun_enabled', { enabled }),
+  takeTunPrivilegeRequest: () =>
+    invoke<TunPrivilegeRequest | null>('take_tun_privilege_request'),
   prepareTunPrivilege: () => invoke<TunStatus>('prepare_tun_privilege'),
   removeTunService: () => invoke<TunStatus>('remove_tun_service'),
 
@@ -121,6 +124,10 @@ export const tauriApi = {
     listen<SystemProxyStatus>(TAURI_EVENTS.SYSTEM_PROXY_CHANGED, (e) => handler(e.payload)),
   onTunStatusChanged: (handler: (st: TunStatus) => void): Promise<UnlistenFn> =>
     listen<TunStatus>(TAURI_EVENTS.TUN_STATUS_CHANGED, (e) => handler(e.payload)),
+  onTunPrivilegeRequired: (handler: () => void): Promise<UnlistenFn> =>
+    listen(TAURI_EVENTS.TUN_PRIVILEGE_REQUIRED, () => handler()),
+  onGeodataDownload: (handler: (name: string) => void): Promise<UnlistenFn> =>
+    listen<string>(TAURI_EVENTS.GEODATA_DOWNLOAD, (e) => handler(e.payload)),
   onDeepLinkImport: (handler: (p: DeepLinkImportPayload) => void): Promise<UnlistenFn> =>
     listen<DeepLinkImportPayload>(TAURI_EVENTS.DEEP_LINK_IMPORT, (e) => handler(e.payload)),
   onOutboundModeChanged: (handler: (p: { mode: string }) => void): Promise<UnlistenFn> =>
