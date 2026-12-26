@@ -716,7 +716,7 @@ object VpnCore {
         }
         try {
             try {
-                exec(context, 30, env, kernel(context).getAbsolutePath(), "-V")
+                exec(context, CHECK_SECONDS, env, kernel(context).getAbsolutePath(), "-V")
             } catch (e: ExecException) {
                 // The compiler explains what it rejected; a bare "exit 1" would hide that.
                 throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)

@@ -13,6 +13,11 @@ adb shell mkdir -p "$work"
 adb push tools/rules.yaml "$work/config.yaml"
 adb shell "$core" --check -d "$work" -c "$work/config.yaml"
 adb shell ls "$work" | grep -i geosite.dat
+# Importing a profile in the app compiles it in a step of its own, which also needs the databases.
+adb shell mkdir -p "$work/import"
+adb shell "CALIBOX_PREPARE_INPUT=$work/config.yaml CALIBOX_PREPARE_OUTPUT=$work/import/out.yaml CALIBOX_PREPARE_WORKDIR=$work/import CALIBOX_PREPARE_MODE=vpn CALIBOX_PREPARE_DEFAULTS=1 $core -V"
+adb shell ls "$work/import" | grep -i geosite.dat
+adb shell test -s "$work/import/out.yaml"
 adb logcat -c
 adb shell am start -W -n "$app/dev.calibox.android.app.MainActivity"
 sleep 15
