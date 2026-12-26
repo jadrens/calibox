@@ -9,7 +9,7 @@ if command -v apt-get > /dev/null; then
   if [ "$format" = deb ]; then
     apt-get install -qy --no-install-recommends /dist/*.deb > /dev/null
   else
-    apt-get install -qy --no-install-recommends libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 > /dev/null
+    apt-get install -qy --no-install-recommends libgl1 libegl1 libgles2 libgbm1 libfontconfig1 libfribidi0 libharfbuzz0b libthai0 shared-mime-info > /dev/null
   fi
 elif command -v dnf > /dev/null; then
   dnf install -qy xorg-x11-server-Xvfb dbus-daemon ImageMagick procps-ng util-linux google-noto-sans-cjk-fonts
