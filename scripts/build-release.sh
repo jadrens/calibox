@@ -144,6 +144,29 @@ run_bounded() {
   fi
 }
 
+if [[ "$(uname -s)" == "Linux" ]]; then
+  CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${HOME}=/build --remap-path-prefix=${CARGO_HOME_DIR}=/cargo"
+  export CFLAGS="${CFLAGS:-} -ffile-prefix-map=${HOME}=/build"
+  export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=${HOME}=/build"
+fi
+
+repack_appimage_with_static_core() {
+  local appimage_dir="${BUNDLE_DIR}/appimage"
+  local image app_dir plugin
+  image="$(find "${appimage_dir}" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
+  app_dir="$(find "${appimage_dir}" -maxdepth 1 -type d -name '*.AppDir' | head -n 1)"
+  plugin="$(find "${XDG_CACHE_HOME:-${HOME}/.cache}/tauri" -type f -name 'linuxdeploy-plugin-appimage*.AppImage' | head -n 1)"
+  if [[ -z "${image}" || -z "${app_dir}" || -z "${plugin}" ]]; then
+    echo "Error: cannot repack the AppImage with the static core" >&2
+    exit 1
+  fi
+  install -m 755 "${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}" "${app_dir}/usr/bin/calibox-core"
+  rm -f "${image}"
+  APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true ARCH="${ARCH}" LDAI_OUTPUT="${image}" OUTPUT="${image}" \
+    run_bounded "${plugin}" --appdir "${app_dir}"
+}
+
 # 3. Stage licenses from repository & calibox-core
 mkdir -p "${LICENSES_DIR}" "${DIST_RELEASE_DIR}"
 if [[ -f "${ROOT_DIR}/LICENSE" ]]; then
@@ -215,6 +238,9 @@ if [[ "${PLATFORM}" == "linux" ]]; then
       --bundles appimage \
       --config src-tauri/bundle.linux.json \
       --config '{"build":{"beforeBuildCommand":""}}'; then
+      if [[ "${CALIBOX_CORE_TARGET:-}" == *-musl ]]; then
+        repack_appimage_with_static_core
+      fi
       APPIMAGE_SRC="$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
       if [[ -n "${APPIMAGE_SRC}" ]]; then
         cp "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"

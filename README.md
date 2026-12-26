@@ -58,6 +58,10 @@ Both local builds and GitHub Actions CI use `scripts/build-release.sh` and outpu
 # Build Linux packages (deb, rpm, and AppImage when linuxdeploy/FUSE is available)
 bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core
 
+# Bundle a static core that does not depend on the build host's glibc version
+CALIBOX_CORE_TARGET=x86_64-unknown-linux-musl \
+  bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core
+
 # Reuse an already-compiled calibox-core binary
 bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core --use-existing-core
 

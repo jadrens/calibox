@@ -36,6 +36,8 @@ if [[ -z "${TARGET_TRIPLE}" ]]; then
   TARGET_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
 fi
 
+CORE_TRIPLE="${CALIBOX_CORE_TARGET:-${TARGET_TRIPLE}}"
+
 EXT=""
 case "${TARGET_TRIPLE}" in
   *windows*) EXT=".exe" ;;
@@ -46,8 +48,8 @@ OUT_PATH="${BIN_DIR}/calibox-core-${TARGET_TRIPLE}${EXT}"
 
 if [[ "${USE_EXISTING}" -eq 1 ]]; then
   for candidate in \
-    "${CORE_TARGET_DIR}/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
-    "${CORE_DIR}/target/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
+    "${CORE_TARGET_DIR}/${CORE_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
+    "${CORE_DIR}/target/${CORE_TRIPLE}/${PROFILE}/calibox-core${EXT}" \
     "${CORE_DIR}/target/${PROFILE}/calibox-core${EXT}"; do
     if [[ -f "${candidate}" ]]; then
       cp "${candidate}" "${OUT_PATH}"
@@ -71,7 +73,7 @@ CARGO_ARGS=(
   --manifest-path "${CORE_DIR}/Cargo.toml"
   --target-dir "${CORE_TARGET_DIR}"
   --bin calibox-core
-  --target "${TARGET_TRIPLE}"
+  --target "${CORE_TRIPLE}"
   --locked
   -j "${CARGO_JOBS}"
 )
@@ -88,7 +90,7 @@ else
   cargo "${CARGO_ARGS[@]}"
 fi
 
-BUILT="${CORE_TARGET_DIR}/${TARGET_TRIPLE}/${PROFILE}/calibox-core${EXT}"
+BUILT="${CORE_TARGET_DIR}/${CORE_TRIPLE}/${PROFILE}/calibox-core${EXT}"
 if [[ ! -f "${BUILT}" ]]; then
   echo "Expected built binary at ${BUILT}" >&2
   exit 1
