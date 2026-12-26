@@ -395,7 +395,7 @@ p {
   transition: color 0.15s var(--ease);
 }
 
-.app-nav-item > :not(.nav-pill) {
+.app-nav-item > :not(.nav-pill, .ripple) {
   position: relative;
   z-index: 1;
 }
@@ -755,7 +755,7 @@ textarea.input {
   transition: color 0.2s var(--ease);
 }
 
-.seg button > span {
+.seg button > span:not(.ripple) {
   position: relative;
   z-index: 1;
 }
