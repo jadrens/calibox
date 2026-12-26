@@ -28,6 +28,17 @@ fn ensure_mapping<'a>(root: &'a mut Mapping, field: &str) -> &'a mut Mapping {
     root.get_mut(&k).and_then(Value::as_mapping_mut).unwrap()
 }
 
+/// A source that only the app sets is not updated by itself.
+fn set_update_url(source: &mut Mapping, url: &str) {
+    if source
+        .insert(key("url"), Value::String(url.to_string()))
+        .is_none()
+        && !source.contains_key(&key("interval"))
+    {
+        source.insert(key("interval"), Value::from(0));
+    }
+}
+
 pub fn default_tun_stack_for_os(is_windows: bool) -> &'static str {
     if is_windows {
         "smoltcp"
@@ -222,7 +233,7 @@ pub fn compile_profile_for_os(
             Value::String(work_dir.to_string_lossy().to_string()),
         );
         if let Some(ud) = ov.unified_delay {
-            cfg.insert(key("enable-unified-delay"), Value::Bool(ud));
+            cfg.insert(key("test-semirtt"), Value::Bool(ud));
         }
         if let Some(ref on_unpriv) = ov.on_unprivileged {
             let trimmed = on_unpriv.trim();
@@ -239,7 +250,7 @@ pub fn compile_profile_for_os(
             if !trimmed.is_empty() {
                 let updates = ensure_mapping(cfg, "updates");
                 let geoip = ensure_mapping(updates, "geoip");
-                geoip.insert(key("url"), Value::String(trimmed.to_string()));
+                set_update_url(geoip, trimmed);
             }
         }
         if let Some(ref geosite_url) = settings.geosite_url {
@@ -247,7 +258,7 @@ pub fn compile_profile_for_os(
             if !trimmed.is_empty() {
                 let updates = ensure_mapping(cfg, "updates");
                 let geosite = ensure_mapping(updates, "geosite");
-                geosite.insert(key("url"), Value::String(trimmed.to_string()));
+                set_update_url(geosite, trimmed);
             }
         }
     }
@@ -348,8 +359,8 @@ pub fn compile_profile_for_os(
             // Windows Wintun supports only `smoltcp` and a subset of routing options
             tun.insert(key("stack"), Value::String("smoltcp".to_string()));
             for linux_only in [
-                "enable-auto-redirect",
-                "enable-auto-route-lan",
+                "auto-redirect",
+                "auto-route-lan",
                 "exclude-interface",
                 "exclude-uid",
                 "exclude-uid-range",
@@ -410,21 +421,21 @@ pub fn compile_profile_for_os(
             }
         }
 
-        if !tun.contains_key(&key("enable-auto-route")) {
-            tun.insert(key("enable-auto-route"), Value::Bool(true));
+        if !tun.contains_key(&key("auto-route")) {
+            tun.insert(key("auto-route"), Value::Bool(true));
         }
         if let Some(strict) = ov.tun_strict_route {
-            tun.insert(key("enable-strict-route"), Value::Bool(strict));
-        } else if !tun.contains_key(&key("enable-strict-route")) {
-            tun.insert(key("enable-strict-route"), Value::Bool(true));
+            tun.insert(key("strict-route"), Value::Bool(strict));
+        } else if !tun.contains_key(&key("strict-route")) {
+            tun.insert(key("strict-route"), Value::Bool(true));
         }
         if !is_windows {
             if let Some(redir) = ov.tun_auto_redirect {
-                tun.insert(key("enable-auto-redirect"), Value::Bool(redir));
+                tun.insert(key("auto-redirect"), Value::Bool(redir));
             }
         }
-        if !tun.contains_key(&key("enable-endpoint-independent-nat")) {
-            tun.insert(key("enable-endpoint-independent-nat"), Value::Bool(true));
+        if !tun.contains_key(&key("fullcone")) {
+            tun.insert(key("fullcone"), Value::Bool(true));
         }
 
         let s = tun
@@ -492,7 +503,7 @@ pub fn compile_profile_for_os(
             }
         }
         if let Some(ipv6) = ov.dns_ipv6 {
-            dns.insert(key("enable-ipv6"), Value::Bool(ipv6));
+            dns.insert(key("ipv6"), Value::Bool(ipv6));
         }
     }
 
@@ -580,7 +591,7 @@ mod tests {
     const SAMPLE_NATIVE: &str = r#"
 config:
   mode: rule
-  enable-unified-delay: true
+  test-semirtt: true
   updates:
     core:
       url: https://updates.example.org/calibox-core
@@ -639,10 +650,7 @@ route:
         assert!(!linux_tun.contains_key(&key("enable")));
         assert_eq!(linux_tun[&key("inbound")].as_str(), Some("mixed-in"));
         assert_eq!(linux_tun[&key("stack")].as_str(), Some("mixed"));
-        assert_eq!(
-            linux_tun[&key("enable-auto-redirect")].as_bool(),
-            Some(true)
-        );
+        assert_eq!(linux_tun[&key("auto-redirect")].as_bool(), Some(true));
         assert_eq!(linux_tun[&key("mtu")].as_u64(), Some(1400));
 
         let win_compiled = compile_profile_for_os(
@@ -656,7 +664,7 @@ route:
         let win_doc: Value = serde_yaml_ng::from_str(&win_compiled.yaml).unwrap();
         let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
         assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));
-        assert!(!win_tun.contains_key(&key("enable-auto-redirect")));
+        assert!(!win_tun.contains_key(&key("auto-redirect")));
         assert!(win_doc["config"]["updates"]["core"].is_null());
     }
 
