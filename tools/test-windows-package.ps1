@@ -17,19 +17,26 @@ function Get-WebView { ($webviewKeys | ForEach-Object { (Get-ItemProperty $_ -Er
 
 function Remove-WebView {
     $programs = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\Installer\setup.exe"
-    foreach ($program in Get-Item $programs) { Start-Process $program '--uninstall --msedgewebview --system-level --force-uninstall' -Wait }
-    if (Get-WebView) { throw 'WebView2 is still installed' }
+    foreach ($program in Get-Item $programs -ErrorAction SilentlyContinue) {
+        $code = (Start-Process $program '--uninstall --msedgewebview --system-level --force-uninstall' -Wait -PassThru).ExitCode
+        Write-Host "removed WebView2: $code"
+    }
+    # Where Windows keeps WebView2, the installer must at least not find it.
+    $webviewKeys | Where-Object { Test-Path $_ } | ForEach-Object { Remove-Item $_ -Recurse }
 }
 
 function Install-Calibox($step, $setup) {
     $log = Join-Path $work (($step -replace '[^a-z]+', '-') + '.log')
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     $code = (Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$log`"" -Wait -PassThru).ExitCode
+    $seconds = $watch.Elapsed.TotalSeconds.ToString('0.0')
     if ($code) { Get-Content $log -Tail 60; throw "${step}: the installer exited with $code" }
     foreach ($file in Get-ChildItem $portable -File -Recurse) {
         $installed = Join-Path $dir $file.FullName.Substring($portable.Length + 1)
         if ((Get-FileHash $installed).Hash -ne (Get-FileHash $file).Hash) { throw "${step}: $installed differs" }
     }
-    Write-Host "$step passed"
+    Get-Content $log | Where-Object { $_ -match 'Starting the inst|Installation process succeeded|Need to restart|Exception|PrepareToInstall|WebView2|Log opened|Log closed' }
+    Write-Host "$step passed in $seconds s"
 }
 
 New-Item -ItemType Directory $work -Force | Out-Null

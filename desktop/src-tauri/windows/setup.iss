@@ -95,17 +95,46 @@ end;
 { Stops the app, the core and its service when they run from this folder, and waits until they are gone. }
 function StopCalibox: Boolean;
 var
-  Folder: String;
+  Locator, Wmi, Found, Item, Services: Variant;
+  Round, I, Left, Service: Integer;
+  Path: String;
 begin
-  Folder := ExpandConstant('{app}');
-  StringChangeEx(Folder, '''', '''''', True);
-  Result := PowerShell(
-    'function Running { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in ''' + Folder + '\calibox-desktop.exe'', ''' + Folder + '\calibox-core.exe'' }) }; ' +
-    'Running | Where-Object Name -eq calibox-desktop.exe | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
-    '$service = Get-CimInstance Win32_Service | Where-Object Name -eq calibox-core; ' +
-    'if ($service.ProcessId -and $service.ProcessId -in (Running).ProcessId) { Stop-Service calibox-core -Force -ErrorAction SilentlyContinue; Wait-Process -Id $service.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }; ' +
-    'Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
-    'foreach ($i in 1..20) { if (-not (Running)) { exit 0 }; Start-Sleep -Milliseconds 250 }; exit 1') = 0;
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Wmi := Locator.ConnectServer('.', 'root\cimv2');
+    Service := 0;
+    Services := Wmi.ExecQuery('SELECT ProcessId FROM Win32_Service WHERE Name = "calibox-core"');
+    if Services.Count > 0 then
+      Service := Services.ItemIndex(0).ProcessId;
+    for Round := 0 to 150 do begin
+      Left := 0;
+      Found := Wmi.ExecQuery('SELECT Handle, ProcessId, ExecutablePath FROM Win32_Process WHERE Name = "calibox-desktop.exe" OR Name = "calibox-core.exe"');
+      for I := 0 to Found.Count - 1 do begin
+        Item := Found.ItemIndex(I);
+        if VarIsNull(Item.ExecutablePath) then
+          Continue;
+        Path := Item.ExecutablePath;
+        if CompareText(ExtractFileDir(Path), ExpandConstant('{app}')) <> 0 then
+          Continue;
+        Left := Left + 1;
+        { The service gets ten seconds to restore the network. }
+        if Item.ProcessId <> Service then
+          Item.Terminate(0)
+        else if Round = 0 then
+          Wmi.Get('Win32_Service.Name="calibox-core"').StopService()
+        else if Round = 100 then
+          Item.Terminate(0);
+      end;
+      if Left = 0 then begin
+        Result := True;
+        Exit;
+      end;
+      Sleep(100);
+    end;
+  except
+    Log(GetExceptionMessage);
+  end;
 end;
 
 function HasWebView: Boolean;
@@ -138,10 +167,15 @@ begin
     Exit;
   end;
   Setup := ExpandConstant('{tmp}\webview2.exe');
-  if PowerShell('$s = Get-AuthenticodeSignature -LiteralPath ''' + Setup + '''; ' +
-    'if ($s.Status -ne ''Valid'' -or $s.SignerCertificate.Subject -notmatch ''O=Microsoft Corporation,'') { exit 1 }') <> 0 then
+  Code := PowerShell('$env:PSModulePath = $PSHOME + ''\Modules''; $s = Get-AuthenticodeSignature -LiteralPath ''' + Setup + '''; ' +
+    'if ($s.Status -ne ''Valid'' -or $s.SignerCertificate.Subject -notmatch ''O=Microsoft Corporation,'') { exit 1 }');
+  Log(Format('WebView2 signature check: %d', [Code]));
+  if Code <> 0 then
     Exit;
-  Result := Exec(Setup, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code) and HasWebView;
+  if not Exec(Setup, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log(SysErrorMessage(Code));
+  Log(Format('WebView2 installer: 0x%.8x', [Code]));
+  Result := HasWebView;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
