@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 
-const MAX_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 pub struct GeoFile {
     pub name: &'static str,
@@ -40,6 +40,11 @@ static GEO_FILES: [GeoFile; 3] = [
         error_marker: "no ASN.mmdb in ",
     },
 ];
+
+#[cfg(target_os = "windows")]
+pub fn file_names() -> impl Iterator<Item = &'static str> {
+    GEO_FILES.iter().map(|file| file.name)
+}
 
 pub fn missing_file(detail: &str, work_dir: &Path) -> Option<&'static GeoFile> {
     GEO_FILES

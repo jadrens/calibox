@@ -1679,6 +1679,10 @@ pub fn elevate_core_privileges(
         user_sid,
         dll_arg,
         lic_arg,
+        crate::state::AppPaths::resolve()
+            .work_dir
+            .to_string_lossy()
+            .to_string(),
     ];
 
     let res = if is_current_process_elevated() {
@@ -1719,7 +1723,7 @@ pub fn remove_core_privileges(
 }
 
 pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), ElevationExitCode> {
-    if args.len() < 7 {
+    if args.len() < 8 {
         return Err(ElevationExitCode::InvalidArguments);
     }
     let source_core_exe = PathBuf::from(&args[0]);
@@ -1733,6 +1737,7 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), Elevati
         .to_string();
     let staged_dll = args[5].trim();
     let staged_lic = args[6].trim();
+    let geodata_dir = PathBuf::from(&args[7]);
 
     let raw_secret = std::fs::read_to_string(&secret_file)
         .unwrap_or_default()
@@ -1807,6 +1812,16 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), Elevati
             .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
         apply_and_verify_dir_security(&licenses_dir, SERVICE_DIR_SDDL, true)
             .map_err(|e| classify_reparse_or(&e, ElevationExitCode::DirectoryPermissionFailed))?;
+
+        for name in crate::core::geodata::file_names() {
+            let source = geodata_dir.join(name);
+            if std::fs::metadata(&source)
+                .is_ok_and(|m| m.is_file() && m.len() <= crate::core::geodata::MAX_BYTES)
+            {
+                copy_file_no_reparse(&source, &data_dir.join(name))
+                    .map_err(|e| classify_reparse_or(&e, ElevationExitCode::FileCopyFailed))?;
+            }
+        }
 
         let dst_core_exe = service_dir.join(CORE_BINARY_NAME);
         let dst_wintun_dll = service_dir.join("wintun.dll");

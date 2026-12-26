@@ -533,14 +533,25 @@ fn cleanup_stale_pid(pid_file: &Path) {
     platform::cleanup_verified_pid_file(pid_file);
 }
 
-async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+struct PushError {
+    rejected: bool,
+    message: String,
+}
+
+async fn push_payload_reload(
+    controller: &ControllerConfig,
+    yaml_payload: &str,
+) -> Result<(), PushError> {
+    let failed = |e: reqwest::Error| PushError {
+        rejected: false,
+        message: e.without_url().to_string(),
+    };
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
         .no_proxy()
         .build()
-    else {
-        return false;
-    };
+        .map_err(failed)?;
     let url = format!("{}/configs", controller_base_url(controller));
     let mut req = client.put(&url).json(&serde_json::json!({
         "payload": yaml_payload
@@ -548,7 +559,95 @@ async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) 
     if !controller.secret.is_empty() {
         req = req.bearer_auth(&controller.secret);
     }
-    matches!(req.send().await, Ok(resp) if resp.status().is_success())
+    let resp = req.send().await.map_err(failed)?;
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(PushError {
+        rejected: status == reqwest::StatusCode::BAD_REQUEST,
+        message: format!("HTTP {status}"),
+    })
+}
+
+#[cfg(target_os = "windows")]
+async fn start_service_and_find_controller(
+    candidates: &[ControllerConfig],
+) -> AppResult<ControllerConfig> {
+    for attempt in 0..2 {
+        tokio::task::spawn_blocking(move || {
+            if attempt > 0 {
+                platform::windows::stop_core_service()?;
+            }
+            platform::windows::start_core_service()
+        })
+        .await
+        .map_err(|e| AppError::Core(format!("Service start join error: {e}")))?
+        .map_err(AppError::Core)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+        while tokio::time::Instant::now() < deadline {
+            for candidate in candidates {
+                if wait_for_controller_ready(candidate, Duration::from_millis(50))
+                    .await
+                    .is_some()
+                {
+                    return Ok(candidate.clone());
+                }
+            }
+        }
+    }
+    Err(AppError::Core(
+        "The Windows service started, but it does not answer the app. Remove the service in Settings and authorize it again.".to_string(),
+    ))
+}
+
+/// The service starts with its own small configuration, so the first request uses the password
+/// from the app settings and not the one in the profile. Its data directory is only writable by
+/// administrators: when it lacks the rule data, the service is set up again.
+#[cfg(target_os = "windows")]
+async fn start_service_with_profile(
+    settings: &crate::state::AppSettings,
+    binary: &Path,
+    profile_controller: &ControllerConfig,
+    yaml: &str,
+) -> AppResult<()> {
+    let own = ControllerConfig {
+        host: settings.controller_host.trim().to_string(),
+        port: settings.controller_port,
+        secret: settings.controller_secret.trim().to_string(),
+        ..ControllerConfig::default()
+    };
+    let candidates = [own, profile_controller.clone()];
+    let controller = start_service_and_find_controller(&candidates).await?;
+    let mut result = push_payload_reload(&controller, yaml).await;
+    if result.as_ref().is_err_and(|e| e.rejected) {
+        let binary = binary.to_path_buf();
+        let listen = format!(
+            "{}:{}",
+            settings.controller_host.trim(),
+            settings.controller_port
+        );
+        let secret = settings.controller_secret.clone();
+        let is_zh = settings.language.starts_with("zh");
+        tokio::task::spawn_blocking(move || {
+            platform::elevate_core_privileges(&binary, &listen, &secret)
+        })
+        .await
+        .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?
+        .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
+        let controller = start_service_and_find_controller(&candidates).await?;
+        result = push_payload_reload(&controller, yaml).await;
+    }
+    result.map_err(|e| {
+        AppError::Core(if settings.language.starts_with("zh") {
+            format!("Windows 服务已启动，但没有接受这个配置：{}", e.message)
+        } else {
+            format!(
+                "The Windows service started, but it did not accept the profile: {}",
+                e.message
+            )
+        })
+    })
 }
 
 pub async fn start_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
@@ -620,8 +719,9 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     tokio::fs::create_dir_all(&state.paths.work_dir).await?;
     write_private_file_sync(&runtime_path, compiled.yaml.as_bytes())?;
 
-    // Validate compiled runtime.yaml before starting (on Windows unprivileged mode, skip check failure if service will run elevated)
-    if !use_windows_service {
+    if use_windows_service {
+        validate_profile_yaml(app, state, &raw_yaml).await?;
+    } else {
         check_config(app, state, &binary, &runtime_path, &compiled.yaml).await?;
     }
 
@@ -647,17 +747,8 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     if use_windows_service {
         #[cfg(target_os = "windows")]
         {
-            tokio::task::spawn_blocking(crate::platform::windows::start_core_service)
-                .await
-                .map_err(|e| AppError::Core(format!("Service start join error: {e}")))?
-                .map_err(AppError::Core)?;
-            let _ = wait_for_controller_ready(&effective_controller, Duration::from_secs(6)).await;
-            if !push_payload_reload(&effective_controller, &compiled.yaml).await {
-                return Err(AppError::Core(
-                    "Windows service started, but applying profile configuration failed."
-                        .to_string(),
-                ));
-            }
+            start_service_with_profile(&settings, &binary, &effective_controller, &compiled.yaml)
+                .await?;
             *state.windows_service_managed.lock().await = true;
             pid = None;
         }
@@ -868,7 +959,9 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
 
     let controller = state.core_status.lock().await.controller.clone();
     let reload_ok = if svc_managed {
-        push_payload_reload(&controller, &compiled.yaml).await
+        push_payload_reload(&controller, &compiled.yaml)
+            .await
+            .is_ok()
     } else {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(6))
@@ -892,6 +985,9 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
             status.active_profile_name = Some(active_meta.name);
             status.proxy_port = compiled.proxy_port;
             status.tun_enabled = compiled.tun_enabled;
+            if settings.manual_controller.is_none() {
+                status.controller = compiled.controller.clone();
+            }
             save_session(state, &status);
             emit_core_status(app, &status);
         }

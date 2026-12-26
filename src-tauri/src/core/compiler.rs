@@ -204,7 +204,7 @@ pub fn compile_profile_for_os(
     settings: &AppSettings,
     work_dir: &Path,
     is_windows: bool,
-    strip_core_self_update: bool,
+    for_service: bool,
 ) -> AppResult<CompiledProfile> {
     let mut doc: Value = serde_yaml_ng::from_str(raw_yaml)?;
     let root = doc
@@ -548,17 +548,11 @@ pub fn compile_profile_for_os(
         }
     }
 
-    // 8. When targeting an elevated Windows Service, never allow user YAML to self-replace core binary
-    if strip_core_self_update {
-        if let Some(root_map) = doc.as_mapping_mut() {
-            if let Some(updates) = root_map
-                .get_mut(&key("config"))
-                .and_then(Value::as_mapping_mut)
-                .and_then(|c| c.get_mut(&key("updates")))
-                .and_then(Value::as_mapping_mut)
-            {
-                updates.remove(&key("core"));
-            }
+    // 8. The Windows service never replaces its own binary, and the core refuses update sources
+    // that it was not started with.
+    if for_service {
+        if let Some(config) = doc.get_mut("config").and_then(Value::as_mapping_mut) {
+            config.remove(&key("updates"));
         }
     }
 
@@ -658,7 +652,7 @@ route:
         let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
         assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));
         assert!(!win_tun.contains_key(&key("enable-auto-redirect")));
-        assert!(win_doc["config"]["updates"]["core"].is_null());
+        assert!(win_doc["config"]["updates"].is_null());
     }
 
     #[test]
