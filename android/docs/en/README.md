@@ -8,7 +8,7 @@
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
   <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64%20%7C%20x86__64-3DDC84" alt="Android 8.0 and newer, arm64 and x86_64"></a>
   <a href="https://github.com/jadrens/calibox-core"><img src="https://img.shields.io/badge/Core-calibox--core-DEA584?logo=rust&logoColor=white" alt="calibox-core"></a>
-  <a href="#license"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="calibox: MITNC-1.1"></a>
 </p>
 <p align="center"><a href="../../README.md">简体中文</a> · <a href="../technical-reference.md">Technical reference</a></p>
 
@@ -70,6 +70,6 @@ Host tests require the Kotlin compiler (`kotlinc`) on your `PATH`. Run `./build.
 
 ## License
 
-- calibox code in this repository is licensed under the [MIT License](../../LICENSE).
+- calibox code in this repository is licensed under [MITNC-1.1](../../../LICENSE).
 - Third-party components retain their own licenses; see the [third-party notices and licenses](../../android/app/src/main/assets/licenses/).
 - The bundled [calibox-core](https://github.com/jadrens/calibox-core) binary follows its upstream repository licensing terms.

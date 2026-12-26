@@ -187,18 +187,13 @@ repack_appimage_with_static_core() {
 
 # 3. Stage licenses from repository & calibox-core
 mkdir -p "${LICENSES_DIR}" "${DIST_RELEASE_DIR}"
-if [[ -f "${ROOT_DIR}/LICENSE" ]]; then
-  cp "${ROOT_DIR}/LICENSE" "${LICENSES_DIR}/LICENSE.txt"
-elif [[ -f "${CORE_DIR}/LICENSE" ]]; then
-  cp "${CORE_DIR}/LICENSE" "${LICENSES_DIR}/LICENSE.txt"
-else
-  echo "Error: LICENSE file not found in repository or ${CORE_DIR}" >&2
-  exit 1
-fi
+cp "${ROOT_DIR}/../LICENSE" "${LICENSES_DIR}/LICENSE.txt"
 
 if [[ -n "${CORE_PACKAGE}" ]]; then
+  cp "${CORE_PACKAGE}"/LICENSE* "${LICENSES_DIR}/calibox-core-LICENSE.txt"
   cp "${CORE_PACKAGE}"/NOTICE* "${LICENSES_DIR}/NOTICE.txt"
 elif [[ -f "${CORE_DIR}/NOTICE" ]]; then
+  cp "${CORE_DIR}/LICENSE" "${LICENSES_DIR}/calibox-core-LICENSE.txt"
   cp "${CORE_DIR}/NOTICE" "${LICENSES_DIR}/NOTICE.txt"
 else
   echo "Error: calibox-core NOTICE file not found at ${CORE_DIR}/NOTICE" >&2
@@ -341,6 +336,7 @@ entries = {
     "Calibox/WinDivert64.sys": drv_dir / "WinDivert64.sys",
     "Calibox/wintun.dll": drv_dir / "wintun.dll",
     "Calibox/licenses/LICENSE.txt": lic_dir / "LICENSE.txt",
+    "Calibox/licenses/calibox-core-LICENSE.txt": lic_dir / "calibox-core-LICENSE.txt",
     "Calibox/licenses/NOTICE.txt": lic_dir / "NOTICE.txt",
     "Calibox/licenses/WinDivert-LICENSE.txt": lic_dir / "WinDivert-LICENSE.txt",
     "Calibox/licenses/Wintun-LICENSE.txt": lic_dir / "Wintun-LICENSE.txt",

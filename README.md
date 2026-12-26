@@ -56,6 +56,6 @@ cd desktop && bun install && bash scripts/build-release.sh --platform linux --ar
 
 ## 许可证
 
-- `android/`：[MIT](android/LICENSE)
-- `desktop/`：[GPL-3.0-or-later](desktop/LICENSE)
-- calibox-core 与第三方组件遵循各自的许可证。
+- calibox（`android/` 和 `desktop/`）：[MITNC-1.1](LICENSE)，全称 MIT + No Capture License。源码公开，但不属于 OSI 认可的开源许可证，其中列出了不获授权的对象。
+- 安装包内的 [calibox-core](https://github.com/jadrens/calibox-core) 是独立运行的程序，采用 GPL-3.0-or-later。
+- 第三方组件遵循各自的许可证。

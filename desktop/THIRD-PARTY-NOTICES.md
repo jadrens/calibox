@@ -1,8 +1,12 @@
 # Third-Party Licenses & Notices
 
-## Calibox Desktop & `calibox-core`
+## Calibox Desktop
 
-Calibox Desktop and `calibox-core` are distributed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See `LICENSE.txt` (or `LICENSE`) and `NOTICE.txt` for full license terms and upstream component attributions.
+Calibox Desktop is distributed under the MIT + No Capture License (`LicenseRef-MITNC-1.1`), see `LICENSE.txt`.
+
+## `calibox-core`
+
+The packages include [calibox-core](https://github.com/jadrens/calibox-core), a separate program under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). Its source is in that repository. See `calibox-core-LICENSE.txt` and `NOTICE.txt` for its license and upstream attributions.
 
 ## WinDivert (Windows Packages)
 

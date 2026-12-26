@@ -49,6 +49,6 @@ See each directory's README for required tools and other options.
 
 ## License
 
-- `android/`: [MIT](android/LICENSE)
-- `desktop/`: [GPL-3.0-or-later](desktop/LICENSE)
-- calibox-core and third-party components keep their own licenses.
+- calibox (`android/` and `desktop/`): [MITNC-1.1](LICENSE), the MIT + No Capture License. The source is available, but this is not an OSI-approved open source license: it names parties that get no rights.
+- [calibox-core](https://github.com/jadrens/calibox-core) in the packages is a separate program under GPL-3.0-or-later.
+- Third-party components keep their own licenses.

@@ -8,7 +8,7 @@
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64%20%7C%20x86__64-3DDC84" alt="Android 8.0 及以上，arm64 与 x86_64"></a>
   <a href="https://github.com/jadrens/calibox-core"><img src="https://img.shields.io/badge/Core-calibox--core-DEA584?logo=rust&logoColor=white" alt="calibox-core"></a>
-  <a href="#许可证"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
+  <a href="#许可证"><img src="https://img.shields.io/badge/License-MITNC--1.1-red" alt="calibox: MITNC-1.1"></a>
 </p>
 <p align="center"><a href="docs/en/README.md">English</a> · <a href="docs/zh/technical-reference.md">技术参考</a></p>
 
@@ -70,6 +70,6 @@ bash tests/run.sh
 
 ## 许可证
 
-- 本仓库中的 calibox 代码采用 [MIT 许可证](LICENSE)。
+- 本仓库中的 calibox 代码采用 [MITNC-1.1 许可证](../LICENSE)。
 - 第三方组件保留各自原有许可证，详见[第三方声明与许可证](android/app/src/main/assets/licenses/)。
-- 内置的 [calibox-core](https://github.com/jadrens/calibox-core) 内核遵循其上游仓库的许可说明。
+- 内置的 [calibox-core](https://github.com/jadrens/calibox-core) 内核是独立程序，采用 GPL-3.0-or-later。

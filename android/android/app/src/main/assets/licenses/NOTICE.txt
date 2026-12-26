@@ -1,6 +1,7 @@
 calibox third-party notices
 
-calibox-core: https://github.com/jadrens/calibox-core
+calibox-core: https://github.com/jadrens/calibox-core — GPL-3.0-or-later; a separate program,
+its source is in that repository. License: calibox-core-GPL-3.0.txt.
 The bundled core's provenance and SHA-256 are recorded in assets/payload/manifest.json.
 Build recipe: tools/build_core.py.
 

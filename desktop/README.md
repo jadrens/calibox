@@ -95,4 +95,4 @@ Builds succeed unsigned when no signing variables are set. When signing is confi
 
 ## License
 
-Calibox Desktop and `calibox-core` are licensed under **GPL-3.0-or-later** (`LICENSE`). See `THIRD-PARTY-NOTICES.md` and bundled `licenses/` for WinDivert and Wintun license terms.
+Calibox Desktop is licensed under [MITNC-1.1](../LICENSE). `calibox-core` in the packages is a separate program under **GPL-3.0-or-later**. See `THIRD-PARTY-NOTICES.md` and bundled `licenses/` for WinDivert and Wintun license terms.
