@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
+import { NodeName } from '~/components/NodeName';
 import { NodeSheet } from '~/components/NodeSheet';
 import { Button, Page, Select } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
@@ -248,7 +249,9 @@ function QuickGroups() {
         const delay = resolveDelay(proxies, g.name);
         return (
           <button key={g.name} type="button" className="quick" onClick={() => setOpen(g.name)}>
-            <span className="clip">{parseGroupName(g.name).displayName}</span>
+            <span className="clip">
+              <NodeName name={parseGroupName(g.name).displayName} group />
+            </span>
             <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : tr('自动分配', 'Automatic')}</span>
             <span className="num" style={{ color: delayColor(delay) }}>
               {formatDelayText(delay, isZh)}

@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   closeAction: 'light',
   autoUpdateProfiles: true,
   autoConvertClashProfiles: true,
+  showRegionFlags: true,
+  foldRelayNodes: true,
   coreBinaryPath: null,
   controllerHost: '127.0.0.1',
   controllerPort: 9090,

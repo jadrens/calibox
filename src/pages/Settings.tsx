@@ -1,50 +1,19 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { RotateCcw } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
-import { Button, Field, KeyValue, Page, Segmented, Select, Switch, Tabs, Tag } from '~/components/ui';
+import { useSettings } from '~/app/useSettings';
+import { NodeDisplay } from '~/components/NodeDisplay';
+import { Button, Field, KeyValue, Page, Segmented, Select, SettingRow, Switch, Tabs, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, notify, platformInfoAtom, refreshAll, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
 import type { RuntimeOverrideItem } from '~/types/calibox';
 import type { AppSettings, CloseAction, ResourceFileInfo, ThemeMode } from '~/types/ipc';
 import { formatBytes } from '~/utils/format';
-
-function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="setting">
-      <span>
-        {label}
-        {hint && <small>{hint}</small>}
-      </span>
-      <span className="row" style={{ flex: 'none', maxWidth: '65%' }}>
-        {children}
-      </span>
-    </div>
-  );
-}
-
-function useSettings() {
-  const [settings, setSettings] = useAtom(appSettingsAtom);
-  const update = useCallback(
-    (patch: Partial<AppSettings>, done?: string) =>
-      attempt(async () => {
-        const next = { ...settings, ...patch };
-        setSettings(next);
-        try {
-          setSettings(await tauriApi.updateAppSettings(next));
-        } catch (err) {
-          setSettings(settings);
-          throw err;
-        }
-      }, done),
-    [settings, setSettings],
-  );
-  return { settings, update };
-}
 
 function TextSetting({ value, placeholder, label, width = 260, type, onSave }: {
   value: string;
@@ -95,43 +64,43 @@ function General() {
   return (
     <div className="narrow">
       <section className="section">
-      <Row label={tr('关闭窗口时', 'When the window is closed')} hint={closing[settings.closeAction]?.[1]}>
+      <SettingRow label={tr('关闭窗口时', 'When the window is closed')} hint={closing[settings.closeAction]?.[1]}>
         <Select
           label={tr('关闭窗口时', 'When the window is closed')}
           value={settings.closeAction}
           onChange={(closeAction) => void update({ closeAction })}
           options={Object.entries(closing).map(([key, [name]]) => ({ value: key as CloseAction, label: name }))}
         />
-      </Row>
-      <Row label={tr('开机自动打开', 'Open at login')}>
+      </SettingRow>
+      <SettingRow label={tr('开机自动打开', 'Open at login')}>
         <Switch
           checked={autostart}
           label={tr('开机自动打开', 'Open at login')}
           onChange={(v) => void attempt(async () => setAutostart(await tauriApi.setAutostartEnabled(v)))}
         />
-      </Row>
-      <Row label={tr('打开程序时启动内核', 'Start the core when the app opens')}>
+      </SettingRow>
+      <SettingRow label={tr('打开程序时启动内核', 'Start the core when the app opens')}>
         <Switch
           checked={settings.startCoreOnLaunch}
           label={tr('打开程序时启动内核', 'Start the core when the app opens')}
           onChange={(v) => void update({ startCoreOnLaunch: v })}
         />
-      </Row>
-      <Row label={tr('自动更新订阅', 'Update subscriptions automatically')}>
+      </SettingRow>
+      <SettingRow label={tr('自动更新订阅', 'Update subscriptions automatically')}>
         <Switch
           checked={settings.autoUpdateProfiles}
           label={tr('自动更新订阅', 'Update subscriptions automatically')}
           onChange={(v) => void update({ autoUpdateProfiles: v })}
         />
-      </Row>
-      <Row label={tr('转换其他格式的配置', 'Convert other profile formats')} hint="Clash, Xray, sing-box">
+      </SettingRow>
+      <SettingRow label={tr('转换其他格式的配置', 'Convert other profile formats')} hint="Clash, Xray, sing-box">
         <Switch
           checked={settings.autoConvertClashProfiles}
           label={tr('转换其他格式的配置', 'Convert other profile formats')}
           onChange={(v) => void update({ autoConvertClashProfiles: v })}
         />
-      </Row>
-      <Row label={tr('语言', 'Language')}>
+      </SettingRow>
+      <SettingRow label={tr('语言', 'Language')}>
         <Segmented
           value={settings.language.startsWith('zh') ? 'zh-CN' : 'en-US'}
           label={tr('语言', 'Language')}
@@ -141,14 +110,14 @@ function General() {
             { value: 'en-US', label: 'English' },
           ]}
         />
-      </Row>
-      <Row label={tr('打开文件夹', 'Open a folder')}>
+      </SettingRow>
+      <SettingRow label={tr('打开文件夹', 'Open a folder')}>
         {folders.map(([id, name]) => (
           <Button key={id} small onClick={() => void attempt(() => tauriApi.openAppDir(id))}>
             {name}
           </Button>
         ))}
-      </Row>
+      </SettingRow>
       </section>
     </div>
   );
@@ -179,7 +148,7 @@ function NetworkSettings() {
     <div className="narrow">
       <section className="section">
         <h2>{tr('系统代理', 'System proxy')}</h2>
-        <Row label={tr('方式', 'Method')} hint={tr('脱机模式只能用「地址和端口」，会自动切换。', 'Detached mode only supports address and port and switches by itself.')}>
+        <SettingRow label={tr('方式', 'Method')} hint={tr('脱机模式只能用「地址和端口」，会自动切换。', 'Detached mode only supports address and port and switches by itself.')}>
           <Segmented
             value={settings.systemProxyMode === 'pac' ? 'pac' : 'manual'}
             label={tr('方式', 'Method')}
@@ -189,15 +158,15 @@ function NetworkSettings() {
               { value: 'pac', label: tr('PAC 脚本', 'PAC script') },
             ]}
           />
-        </Row>
-        <Row label={tr('不走代理的地址', 'Addresses that skip the proxy')}>
+        </SettingRow>
+        <SettingRow label={tr('不走代理的地址', 'Addresses that skip the proxy')}>
           <TextSetting
             width={360}
             label={tr('不走代理的地址', 'Addresses that skip the proxy')}
             value={settings.systemProxyBypass}
             onSave={(systemProxyBypass) => void update({ systemProxyBypass })}
           />
-        </Row>
+        </SettingRow>
         {settings.systemProxyMode === 'pac' && (
           <div style={{ paddingTop: 12 }}>
             <Field label={tr('PAC 脚本，留空使用默认脚本', 'PAC script; leave empty for the default')}>
@@ -213,7 +182,7 @@ function NetworkSettings() {
       </section>
       <section className="section">
         <h2>TUN</h2>
-        <Row
+        <SettingRow
           label={tr('权限', 'Permission')}
           hint={
             windows && tun.capabilities.includes('service-outdated')
@@ -244,8 +213,8 @@ function NetworkSettings() {
               {tun.privilegeReady ? tr('重新授权', 'Authorize again') : tr('授权', 'Authorize')}
             </Button>
           )}
-        </Row>
-        <Row label={tr('协议栈', 'Network stack')}>
+        </SettingRow>
+        <SettingRow label={tr('协议栈', 'Network stack')}>
           <Select
             label={tr('协议栈', 'Network stack')}
             value={windows ? 'smoltcp' : (over.tunStack ?? 'mixed')}
@@ -253,8 +222,8 @@ function NetworkSettings() {
             onChange={(tunStack) => setOver({ tunStack })}
             options={['mixed', 'system', 'smoltcp'].map((value) => ({ value, label: value }))}
           />
-        </Row>
-        <Row label={tr('网卡名称', 'Adapter name')}>
+        </SettingRow>
+        <SettingRow label={tr('网卡名称', 'Adapter name')}>
           <TextSetting
             width={150}
             label={tr('网卡名称', 'Adapter name')}
@@ -262,8 +231,8 @@ function NetworkSettings() {
             value={over.tunDevice ?? ''}
             onSave={(v) => setOver({ tunDevice: v || null })}
           />
-        </Row>
-        <Row label="MTU">
+        </SettingRow>
+        <SettingRow label="MTU">
           <TextSetting
             width={150}
             type="number"
@@ -272,7 +241,7 @@ function NetworkSettings() {
             value={over.tunMtu ? String(over.tunMtu) : ''}
             onSave={(v) => setOver({ tunMtu: Number.parseInt(v, 10) || null })}
           />
-        </Row>
+        </SettingRow>
       </section>
       <section className="section">
         <h2>{tr('附加规则', 'Extra rules')}</h2>
@@ -325,9 +294,9 @@ function CoreSettings() {
     await load();
   };
   const toggle = (key: string, label: string, hint?: string) => (
-    <Row label={label} hint={hint}>
+    <SettingRow label={label} hint={hint}>
       <Switch checked={Boolean(config?.[key])} label={label} onChange={(v) => void change(() => caliboxApi.patchConfigs(api, { [key]: v }))} />
-    </Row>
+    </SettingRow>
   );
 
   return (
@@ -335,7 +304,7 @@ function CoreSettings() {
       {running && config && (
         <section className="section">
           <h2>{tr('正在运行的内核', 'Running core')}</h2>
-          <Row label={tr('日志级别', 'Log level')}>
+          <SettingRow label={tr('日志级别', 'Log level')}>
             <Select
               label={tr('日志级别', 'Log level')}
               value={String(config['log-level'] ?? 'info')}
@@ -348,11 +317,11 @@ function CoreSettings() {
                 { value: 'silent', label: tr('不记录', 'Silent') },
               ]}
             />
-          </Row>
+          </SettingRow>
           {toggle('sniffing', tr('嗅探域名', 'Sniff domains'), tr('从流量里识别域名，用来匹配规则。', 'Reads domain names from traffic so rules can match.'))}
           {toggle('unified-delay', tr('统一延迟', 'Unified delay'), tr('测速时不算握手时间。', 'Leaves handshake time out of delay tests.'))}
           {toggle('persist-runtime-config', tr('重启后保留这些修改', 'Keep these changes after a restart'))}
-          <Row label={tr('维护', 'Maintenance')}>
+          <SettingRow label={tr('维护', 'Maintenance')}>
             <Button small onClick={() => void change(() => caliboxApi.flushDns(api), tr('DNS 缓存已清空', 'DNS cache cleared'))}>
               {tr('清 DNS 缓存', 'Clear DNS')}
             </Button>
@@ -362,7 +331,7 @@ function CoreSettings() {
             <Button small onClick={() => void change(() => caliboxApi.notifyNetworkChanged(api), tr('已重新连接', 'Reconnected'))}>
               {tr('重连节点', 'Reconnect nodes')}
             </Button>
-          </Row>
+          </SettingRow>
           {overrides.length > 0 && (
             <>
               <div className="subhead" style={{ marginTop: 14 }}>
@@ -410,7 +379,7 @@ function CoreSettings() {
       )}
       <section className="section">
         <h2>{tr('程序', 'Program')}</h2>
-        <Row label={tr('内核位置', 'Core location')} hint={tr('留空使用自带的内核。', 'Leave empty to use the bundled core.')}>
+        <SettingRow label={tr('内核位置', 'Core location')} hint={tr('留空使用自带的内核。', 'Leave empty to use the bundled core.')}>
           <TextSetting
             width={250}
             label={tr('内核位置', 'Core location')}
@@ -427,7 +396,7 @@ function CoreSettings() {
           >
             {tr('选择', 'Browse')}
           </Button>
-        </Row>
+        </SettingRow>
         <KeyValue label={tr('正在使用', 'In use')}>{status.binaryPath || platform?.coreBinaryPath || '—'}</KeyValue>
         <KeyValue label={tr('控制地址', 'Controller')}>
           {status.controller.host}:{status.controller.port}
@@ -501,7 +470,7 @@ function Backup() {
     <div className="narrow">
       <section className="section">
         <h2>{tr('本地文件', 'Local file')}</h2>
-        <Row label={tr('设置和全部配置', 'Settings and all profiles')} hint={tr('文件里有订阅链接和密码，注意保管。', 'The file contains subscription links and passwords. Keep it safe.')}>
+        <SettingRow label={tr('设置和全部配置', 'Settings and all profiles')} hint={tr('文件里有订阅链接和密码，注意保管。', 'The file contains subscription links and passwords. Keep it safe.')}>
           <Button
             disabled={busy}
             onClick={() =>
@@ -526,7 +495,7 @@ function Backup() {
           >
             {tr('恢复', 'Restore')}
           </Button>
-        </Row>
+        </SettingRow>
       </section>
       <section className="section stack">
         <h2>WebDAV</h2>
@@ -562,7 +531,7 @@ function Appearance() {
   return (
     <div className="narrow">
       <section className="section">
-      <Row label={tr('主题', 'Theme')}>
+      <SettingRow label={tr('主题', 'Theme')}>
         <Segmented
           value={settings.themeMode}
           label={tr('主题', 'Theme')}
@@ -573,11 +542,11 @@ function Appearance() {
             { value: 'dark', label: tr('深色', 'Dark') },
           ]}
         />
-      </Row>
-      <Row label={tr('深色时用纯黑背景', 'Pure black in dark theme')}>
+      </SettingRow>
+      <SettingRow label={tr('深色时用纯黑背景', 'Pure black in dark theme')}>
         <Switch checked={settings.pureBlack} label={tr('深色时用纯黑背景', 'Pure black in dark theme')} onChange={(pureBlack) => void update({ pureBlack })} />
-      </Row>
-      <Row label={tr('强调色', 'Accent colour')}>
+      </SettingRow>
+      <SettingRow label={tr('强调色', 'Accent colour')}>
         <span className="row" style={{ gap: 12, marginRight: 8 }}>
           {ACCENT_PRESETS.map((p) => (
             <button
@@ -603,7 +572,11 @@ function Appearance() {
             else notify(tr('请填写 #RRGGBB 格式的颜色', 'Enter a colour like #RRGGBB'), 'error');
           }}
         />
-      </Row>
+      </SettingRow>
+      </section>
+      <section className="section">
+        <h2>{tr('节点页', 'Nodes page')}</h2>
+        <NodeDisplay />
       </section>
       <section className="section">
         <h2>{tr('快捷键', 'Shortcuts')}</h2>

@@ -58,6 +58,7 @@ export interface ProxyItem {
   hidden?: boolean;
   fixed?: string;
   udp?: boolean;
+  'switch-behavior'?: string;
   history?: DelayHistoryItem[];
 }
 

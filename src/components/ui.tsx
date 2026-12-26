@@ -228,6 +228,20 @@ export function Select<T extends string>({
   );
 }
 
+export function SettingRow({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="setting">
+      <span>
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
+      <span className="row" style={{ flex: 'none', maxWidth: '65%' }}>
+        {children}
+      </span>
+    </div>
+  );
+}
+
 export function KeyValue({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="kv">

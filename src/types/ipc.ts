@@ -119,6 +119,8 @@ export interface AppSettings {
   closeAction: CloseAction;
   autoUpdateProfiles: boolean;
   autoConvertClashProfiles: boolean;
+  showRegionFlags: boolean;
+  foldRelayNodes: boolean;
   coreBinaryPath: string | null;
   controllerHost: string;
   controllerPort: number;

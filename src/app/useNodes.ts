@@ -32,6 +32,17 @@ export function useNodes() {
     setTesting((prev) => prev.filter((k) => k !== key));
   };
 
+  const testAll = async (names: string[]) => {
+    const queue = [...names];
+    const worker = async () => {
+      for (let name = queue.shift(); name; name = queue.shift()) {
+        const group = name;
+        await test(group, () => caliboxApi.testGroupDelay(api, group));
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  };
+
   return {
     proxies,
     dialers,
@@ -39,6 +50,7 @@ export function useNodes() {
     load,
     groups: useMemo(() => orderProxyGroups(proxies ?? {}, mode), [proxies, mode]),
     testGroup: (name: string) => test(name, () => caliboxApi.testGroupDelay(api, name)),
+    testAll,
     testNode: (name: string) => test(name, () => caliboxApi.testProxyDelay(api, name)),
     unpin: (name: string) => test(name, () => caliboxApi.unpinGroup(api, name)),
     select: async (group: string, node: string) => {
