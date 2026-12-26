@@ -279,7 +279,7 @@ pub fn resolve_core_binary(
     if let Some(raw) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(raw);
         if p.is_file() {
-            return Ok(p);
+            return Ok(os_impl::post_resolve_core_binary(p));
         }
         return Err("Configured calibox-core binary path was not found.".to_string());
     }
@@ -299,6 +299,13 @@ pub fn resolve_core_binary(
 
     // 3. Sidecar next to executable or in binaries/
     if let Some(dir) = app_exe_dir {
+        #[cfg(target_os = "linux")]
+        if let Some(prefix) = dir.parent() {
+            let packaged = prefix.join("lib/calibox").join(CORE_BINARY_NAME);
+            if packaged.is_file() {
+                return Ok(os_impl::post_resolve_core_binary(packaged));
+            }
+        }
         for name in &names {
             let direct = dir.join(name);
             if direct.is_file() {
@@ -354,10 +361,10 @@ pub fn resolve_core_binary(
         }
     }
 
-    // 6. On Linux, check if a privileged copy already exists at /usr/local/lib/calibox/calibox-core
+    // 6. On Linux, check if a privileged copy already exists in the data directory
     #[cfg(target_os = "linux")]
     {
-        let priv_copy = PathBuf::from(linux::PRIVILEGED_CORE_PATH);
+        let priv_copy = linux::privileged_core_path();
         if priv_copy.is_file() {
             return Ok(priv_copy);
         }

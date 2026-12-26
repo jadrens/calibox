@@ -161,7 +161,7 @@ repack_appimage_with_static_core() {
     echo "Error: cannot repack the AppImage with the static core" >&2
     exit 1
   fi
-  install -m 755 "${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}" "${app_dir}/usr/bin/calibox-core"
+  install -m 755 "${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}" "${app_dir}/usr/lib/calibox/calibox-core"
   rm -f "${image}"
   APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true ARCH="${ARCH}" LDAI_OUTPUT="${image}" OUTPUT="${image}" \
     run_bounded "${plugin}" --appdir "${app_dir}"
@@ -214,11 +214,14 @@ if [[ "${PLATFORM}" == "linux" ]]; then
     bash "${ROOT_DIR}/scripts/build-sidecar.sh" "${SIDECAR_ARGS[@]}"
 
   export CARGO_BUILD_JOBS="${CARGO_JOBS}"
+  CORE_FILES="{\"/usr/lib/calibox/calibox-core\":\"binaries/calibox-core-${TARGET_TRIPLE}\"}"
+  CORE_CONFIG="{\"bundle\":{\"linux\":{\"deb\":{\"files\":${CORE_FILES}},\"rpm\":{\"files\":${CORE_FILES}},\"appimage\":{\"files\":${CORE_FILES}}}}}"
   # Build deb and rpm first (no external FUSE/network tool downloads required)
   run_bounded bunx tauri build \
     --target "${TARGET_TRIPLE}" \
     --bundles deb,rpm \
     --config src-tauri/bundle.linux.json \
+    --config "${CORE_CONFIG}" \
     --config '{"build":{"beforeBuildCommand":""}}'
 
   BUNDLE_DIR="${ROOT_DIR}/src-tauri/target/${TARGET_TRIPLE}/release/bundle"
@@ -237,6 +240,7 @@ if [[ "${PLATFORM}" == "linux" ]]; then
       --target "${TARGET_TRIPLE}" \
       --bundles appimage \
       --config src-tauri/bundle.linux.json \
+      --config "${CORE_CONFIG}" \
       --config '{"build":{"beforeBuildCommand":""}}'; then
       if [[ "${CALIBOX_CORE_TARGET:-}" == *-musl ]]; then
         repack_appimage_with_static_core

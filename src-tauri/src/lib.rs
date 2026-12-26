@@ -19,6 +19,13 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use state::{AppPaths, AppState, DeepLinkImportPayload, WindowGeometry};
 
 pub fn handle_early_cli_args() -> Option<i32> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("SUDO_UID").is_some() && platform::linux::is_running_as_root() {
+        eprintln!(
+            "请不要用 sudo 运行 Calibox。直接打开即可，需要权限时程序会弹窗询问。\nDo not run Calibox with sudo. Open it as your own user; it asks for approval when needed."
+        );
+        return Some(1);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first().map(String::as_str)?;
     match first {

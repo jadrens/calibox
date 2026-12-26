@@ -28,7 +28,7 @@ Cross-platform desktop client for **`calibox-core`** on **Windows (x86_64)** and
 ### Linux (`x86_64`)
 
 - Supports `.deb`, `.rpm`, and `.AppImage` distributions.
-- **Capability Elevation (`setcap`)**: Grants `cap_net_admin,cap_net_bind_service,cap_net_raw` to `calibox-core` via `pkexec`. When running from a read-only FUSE `.AppImage` or non-writable location, Calibox installs a root-owned (`0755`) copy at `/usr/local/lib/calibox/calibox-core`, verifies its SHA-256 against the bundled sidecar on launch, and applies capabilities there without running the UI as `root`.
+- **Capability Elevation (`setcap`)**: Grants `cap_net_admin,cap_net_bind_service,cap_net_raw` to `calibox-core` via `pkexec`. The `.deb` and `.rpm` packages keep the core in `/usr/lib/calibox/`. For an `.AppImage`, Calibox puts a root-owned copy in `~/.local/share/dev.calibox.desktop/core/`, checks its SHA-256 before granting capabilities and on every launch, and writes nothing to system directories. The UI never runs as `root`; starting it with `sudo` is refused.
 - **Autostart & Tray**: Automatically rewrites ephemeral `/tmp/.mount_*` paths in `~/.config/autostart/*.desktop` to `$APPIMAGE`.
 
 ## Development

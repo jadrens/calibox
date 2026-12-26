@@ -201,6 +201,13 @@ async fn check_config(
     }
 }
 
+/// Missing privileges are not a mistake in the profile. The app asks for them when the core starts.
+fn without_privilege_errors(config: &str) -> AppResult<String> {
+    let mut root: Value = serde_yaml_ng::from_str(config)?;
+    root["config"]["on-unprivileged"] = Value::from("degrade");
+    Ok(serde_yaml_ng::to_string(&root)?)
+}
+
 pub async fn validate_profile_yaml(
     app: &AppHandle,
     state: &AppState,
@@ -214,8 +221,9 @@ pub async fn validate_profile_yaml(
     let tmp_dir = state.paths.work_dir.join("tmp");
     tokio::fs::create_dir_all(&tmp_dir).await?;
     let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
-    write_private_file_sync(&tmp_yaml, compiled.yaml.as_bytes())?;
-    let result = check_config(app, state, &binary, &tmp_yaml, &compiled.yaml).await;
+    let config = without_privilege_errors(&compiled.yaml)?;
+    write_private_file_sync(&tmp_yaml, config.as_bytes())?;
+    let result = check_config(app, state, &binary, &tmp_yaml, &config).await;
     let _ = tokio::fs::remove_file(&tmp_yaml).await;
     result
 }
@@ -817,7 +825,16 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
 
 #[cfg(test)]
 mod check_tests {
-    use super::{check_error_detail, exit_reason};
+    use super::{check_error_detail, exit_reason, without_privilege_errors};
+
+    #[test]
+    fn import_check_ignores_missing_privileges() {
+        let config = without_privilege_errors("config:\n  mode: rule\n").unwrap();
+        assert_eq!(
+            config,
+            "config:\n  mode: rule\n  on-unprivileged: degrade\n"
+        );
+    }
 
     #[test]
     fn names_the_port_that_is_in_use() {

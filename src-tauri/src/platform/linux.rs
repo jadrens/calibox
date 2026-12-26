@@ -17,8 +17,12 @@ use super::{is_valid_lan_ipv4, sha256_file_cached, PlatformCapabilities};
 pub const PLATFORM_NAME: &str = "linux";
 pub const CORE_BINARY_NAME: &str = "calibox-core";
 
-pub const PRIVILEGED_CORE_DIR: &str = "/usr/local/lib/calibox";
-pub const PRIVILEGED_CORE_PATH: &str = "/usr/local/lib/calibox/calibox-core";
+pub fn privileged_core_path() -> PathBuf {
+    crate::state::AppPaths::resolve()
+        .data_dir
+        .join("core")
+        .join(CORE_BINARY_NAME)
+}
 
 const FULL_CAPS: &str = "cap_net_admin,cap_net_bind_service,cap_net_raw,cap_bpf,cap_perfmon=+eip";
 const BASE_CAPS: &str = "cap_net_admin,cap_net_bind_service,cap_net_raw=+eip";
@@ -31,7 +35,7 @@ const KNOWN_CAPS: &[&str] = &[
     "cap_perfmon",
 ];
 
-fn is_running_as_root() -> bool {
+pub fn is_running_as_root() -> bool {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|content| {
@@ -45,12 +49,11 @@ fn is_running_as_root() -> bool {
 
 /// Returns true when `binary_path` cannot or should not hold file capabilities in-place:
 /// - AppImage FUSE mount (`/tmp/.mount_*` or `$APPIMAGE` set), where `setcap` fails on SquashFS
-/// - Non-root-owned file or parent directory (granting `cap_net_admin` inside a user-writable
-///   directory allows unprivileged rename/replace; copying to root-owned `/usr/local/lib/calibox`
-///   with `0755` prevents tampering).
+/// - Non-root-owned file or parent directory. The copy belongs to root, so its content cannot be
+///   changed, and a file that replaces it has no capabilities.
 pub fn needs_privileged_copy(binary_path: &Path) -> bool {
     let path_str = binary_path.to_string_lossy();
-    if path_str == PRIVILEGED_CORE_PATH {
+    if binary_path == privileged_core_path() {
         return false;
     }
     if path_str.starts_with("/tmp/.mount_") || std::env::var_os("APPIMAGE").is_some() {
@@ -68,9 +71,9 @@ pub fn needs_privileged_copy(binary_path: &Path) -> bool {
 }
 
 /// If the resolved sidecar lives in an AppImage or user directory, prefer the root-owned
-/// `/usr/local/lib/calibox/calibox-core` copy ONLY when its SHA-256 matches the bundled sidecar.
+/// copy in the data directory ONLY when its SHA-256 matches the bundled sidecar.
 pub fn post_resolve_core_binary(found: PathBuf) -> PathBuf {
-    post_resolve_with_privileged_path(found, Path::new(PRIVILEGED_CORE_PATH))
+    post_resolve_with_privileged_path(found, &privileged_core_path())
 }
 
 pub fn is_tun_supported() -> bool {
@@ -121,7 +124,8 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         };
     }
 
-    let priv_copy_path = Path::new(PRIVILEGED_CORE_PATH);
+    let priv_copy = privileged_core_path();
+    let priv_copy_path = priv_copy.as_path();
     let priv_copy_secure = priv_copy_path.is_file() && is_root_owned_readonly_file(priv_copy_path);
     let priv_copy_state = if priv_copy_secure && binary_path != priv_copy_path {
         match sha256_file_cached(binary_path) {
@@ -156,10 +160,9 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         "/dev/net/tun is missing; load the tun kernel module before enabling TUN.".to_string()
     } else if !has_net_admin {
         if priv_copy_state == PrivilegedCoreState::Outdated && needs_privileged_copy(&effective) {
-            "calibox-core was updated; re-authorize to update the root-protected copy under /usr/local/lib/calibox."
-                .to_string()
+            "calibox-core was updated; re-authorize to update its protected copy.".to_string()
         } else if needs_privileged_copy(&effective) {
-            "Authorize to install a root-protected calibox-core copy under /usr/local/lib/calibox and grant Linux capabilities."
+            "Authorize to keep a protected copy of calibox-core in the data directory and grant it Linux capabilities."
                 .to_string()
         } else {
             "Authorize to grant Linux capabilities (CAP_NET_ADMIN, CAP_NET_BIND_SERVICE, CAP_NET_RAW, CAP_BPF, CAP_PERFMON)."
@@ -197,37 +200,52 @@ fn map_pkexec_failure(status: std::process::ExitStatus, stderr: &str) -> Elevati
     }
 }
 
-fn install_privileged_copy_and_setcap(binary_path: &Path) -> Result<PathBuf, ElevationError> {
-    // Positional args avoid any shell interpolation issues with spaces or special characters.
-    let script = r#"
-install -d -o root -g root -m 0755 "$2"
-tmp="$3.tmp.$$"
-trap 'rm -f "$tmp"' EXIT
-install -o root -g root -m 0755 "$1" "$tmp"
-if ! setcap "$4" "$tmp" 2>/dev/null; then
-  setcap "$5" "$tmp"
-fi
-mv -f "$tmp" "$3"
-trap - EXIT
+/// Runs as root with the core on stdin, because root cannot read the FUSE mount of an AppImage.
+/// The user owns the target directory, so the file is built in a directory that only root can
+/// enter, and reaches its place with capabilities only after its hash was checked.
+const INSTALL_SCRIPT: &str = r#"
+umask 077
+cd -P "$1"
+[ "$(stat -c %u .)" = "$PKEXEC_UID" ]
+parent=$(stat -c %d:%i .)
+dir=$(mktemp -d ./.authorize.XXXXXX)
+cd -P "$dir"
+[ "$(stat -c %u:%a .)" = 0:700 ]
+[ "$(stat -c %d:%i ..)" = "$parent" ]
+trap 'rm -f core; cd -P ..; rmdir "$dir"' EXIT
+cat > core
+echo "$2  core" | sha256sum -c - >/dev/null
+chmod 755 core
+setcap "$3" core 2>/dev/null || setcap "$4" core
+mv -fT core ../calibox-core
 "#;
 
-    let out = Command::new("pkexec")
-        .args(["/bin/sh", "-ceu", script, "calibox-elevate"])
-        .arg(binary_path)
-        .args([
-            PRIVILEGED_CORE_DIR,
-            PRIVILEGED_CORE_PATH,
-            FULL_CAPS,
-            BASE_CAPS,
-        ])
-        .output()
-        .map_err(|_| ElevationError::ElevationLaunchFailed)?;
+fn install_privileged_copy_and_setcap(binary_path: &Path) -> Result<PathBuf, ElevationError> {
+    let failed = |e: std::io::Error| ElevationError::LinuxCapabilityFailed(e.to_string());
+    let target = privileged_core_path();
+    let dir = target.parent().ok_or(ElevationError::CoreBinaryMissing)?;
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let core = std::fs::read(binary_path).map_err(failed)?;
+    let hash = sha256_file_cached(binary_path).map_err(ElevationError::LinuxCapabilityFailed)?;
 
+    let mut child = Command::new("pkexec")
+        .args(["/bin/sh", "-ceu", INSTALL_SCRIPT, "calibox-authorize"])
+        .arg(dir)
+        .args([hash.as_str(), FULL_CAPS, BASE_CAPS])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| ElevationError::ElevationLaunchFailed)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(&core);
+    }
+    let out = child.wait_with_output().map_err(failed)?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(map_pkexec_failure(out.status, &stderr));
     }
-    Ok(PathBuf::from(PRIVILEGED_CORE_PATH))
+    Ok(target)
 }
 
 pub fn elevate_core_privileges(
@@ -255,7 +273,7 @@ pub fn elevate_core_privileges(
         if full_out.status.code() == Some(126) || full_out.status.code() == Some(127) {
             return Err(map_pkexec_failure(full_out.status, &stderr));
         }
-        // Read-only /usr on immutable Linux distros (e.g. Silverblue, SteamOS): fall back to /usr/local/lib/calibox
+        // Read-only /usr on immutable Linux distros (e.g. Silverblue, SteamOS): fall back to the data directory
         if stderr.contains("Read-only file system") || stderr.contains("Operation not supported") {
             let target = install_privileged_copy_and_setcap(binary_path)?;
             return Ok(check_core_privileges(&target));
@@ -470,7 +488,7 @@ mod tests {
     #[test]
     fn parses_getcap_output() {
         let caps = parse_getcap_output(
-            "/usr/local/lib/calibox/calibox-core cap_net_admin,cap_net_bind_service,cap_net_raw,cap_bpf,cap_perfmon=eip",
+            "/usr/lib/calibox/calibox-core cap_net_admin,cap_net_bind_service,cap_net_raw,cap_bpf,cap_perfmon=eip",
         );
         assert!(caps.contains(&"cap_net_admin".to_string()));
         assert!(caps.contains(&"cap_bpf".to_string()));
