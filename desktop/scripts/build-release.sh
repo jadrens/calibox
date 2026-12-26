@@ -294,9 +294,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
     TARGET_TRIPLE="${CPU}-pc-windows-msvc"
   fi
 
-  NO_WINDIVERT='{}'
   if [[ "${ARCH}" == arm64 ]]; then
-    NO_WINDIVERT='{"bundle":{"resources":{"resources/windows-driver/WinDivert.dll":null,"resources/windows-driver/WinDivert64.sys":null,"resources/licenses/WinDivert-LICENSE.txt":null}}}'
     rm -f "${WIN_DRIVER_DIR}"/WinDivert* "${LICENSES_DIR}/WinDivert-LICENSE.txt"
   fi
   if [[ -n "${CORE_PACKAGE}" ]]; then
@@ -316,36 +314,21 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
 
   export CARGO_BUILD_JOBS="${CARGO_JOBS}"
 
-  if [[ "${PLATFORM}" == "windows" ]]; then
-    EXTRA_WIN_CFG='{"build":{"beforeBuildCommand":""}}'
-    if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then
-      EXTRA_WIN_CFG="$("${PYTHON_BIN}" -c 'import json,os; print(json.dumps({"build":{"beforeBuildCommand":""},"bundle":{"windows":{"certificateThumbprint":os.environ["WINDOWS_CERTIFICATE_THUMBPRINT"]}}}))')"
-    fi
-    run_bounded bunx tauri build \
-      --target "${TARGET_TRIPLE}" \
-      --bundles nsis \
-      --config src-tauri/bundle.windows.json \
-      --config "${NO_WINDIVERT}" \
-      --config "${EXTRA_WIN_CFG}"
-
-    BUNDLE_DIR="${ROOT_DIR}/src-tauri/target/${TARGET_TRIPLE}/release/bundle"
-    NSIS_SRC="$(find "${BUNDLE_DIR}/nsis" -maxdepth 1 -type f -name '*.exe' | head -n 1)"
-    if [[ -z "${NSIS_SRC}" ]]; then
-      echo "Error: expected NSIS installer under ${BUNDLE_DIR}/nsis" >&2
-      exit 1
-    fi
-    cp "${NSIS_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-setup.exe"
-  else
-    run_bounded cargo build \
-      --manifest-path "${ROOT_DIR}/src-tauri/Cargo.toml" \
-      --target "${TARGET_TRIPLE}" \
-      --features tauri/custom-protocol \
-      --release \
-      -j "${CARGO_JOBS}"
-  fi
+  run_bounded cargo build \
+    --manifest-path "${ROOT_DIR}/src-tauri/Cargo.toml" \
+    --target "${TARGET_TRIPLE}" \
+    --features tauri/custom-protocol \
+    --release \
+    -j "${CARGO_JOBS}"
 
   APP_EXE="${ROOT_DIR}/src-tauri/target/${TARGET_TRIPLE}/release/calibox-desktop.exe"
   CORE_EXE="${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}.exe"
+  sign_windows() {
+    if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then
+      MSYS_NO_PATHCONV=1 signtool sign /sha1 "${WINDOWS_CERTIFICATE_THUMBPRINT}" /fd sha256 /tr http://timestamp.digicert.com /td sha256 "$1"
+    fi
+  }
+  sign_windows "${APP_EXE}"
   PORTABLE_ZIP="${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-portable.zip"
 
   "${PYTHON_BIN}" -c '
@@ -374,6 +357,11 @@ with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(src, arcname)
 print(f"Created portable archive: {out_zip}")
 ' "${APP_EXE}" "${CORE_EXE}" "${WIN_DRIVER_DIR}" "${LICENSES_DIR}" "${PORTABLE_ZIP}"
+
+  if [[ "${PLATFORM}" == "windows" ]]; then
+    "${PYTHON_BIN}" "${ROOT_DIR}/scripts/build-installer.py" "${PORTABLE_ZIP}" "${VERSION}" "${ARCH}"
+    sign_windows "${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-setup.exe"
+  fi
 else
   echo "Unsupported --platform: ${PLATFORM}" >&2
   exit 1

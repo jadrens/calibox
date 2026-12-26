@@ -192,6 +192,9 @@ jobs:
         with:
           workspaces: desktop/src-tauri
           key: release-windows-${{ matrix.arch }}
+      - name: Install Inno Setup
+        shell: pwsh
+        run: tools/install-inno-setup.ps1
       - name: Build
         working-directory: desktop
         env:
@@ -202,34 +205,9 @@ jobs:
           python ../tools/fetch-core.py windows-${{ matrix.arch }} "$(cygpath -m "$core")"
           bun install --frozen-lockfile
           bash scripts/build-release.sh --platform windows --arch ${{ matrix.arch }} --core-package "$core"
-      - name: Start the portable app, then install and remove it
+      - name: Install, update and remove it
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dist = Resolve-Path desktop/dist-release
-          function Start-Calibox($exe) {
-            $app = Start-Process $exe -PassThru
-            Start-Sleep 15
-            if ($app.HasExited) { throw "$exe exited with $($app.ExitCode)" }
-            Stop-Process -Id $app.Id -Force
-            Get-Process calibox-core -ErrorAction SilentlyContinue | Stop-Process -Force
-            Start-Sleep 2
-          }
-          Expand-Archive "$dist/*-portable.zip" portable
-          & portable/Calibox/calibox-core.exe -V
-          if ($LASTEXITCODE) { throw 'the portable core does not run' }
-          Start-Calibox (Resolve-Path portable/Calibox/calibox-desktop.exe)
-          $setup = Get-Item "$dist/*-setup.exe"
-          $code = (Start-Process $setup /S -Wait -PassThru).ExitCode
-          if ($code) { throw "the installer exited with $code" }
-          $dir = "$env:ProgramFiles\Calibox"
-          Get-ChildItem $dir | Format-Table Name, Length
-          & "$dir\calibox-core.exe" -V
-          if ($LASTEXITCODE) { throw 'the installed core does not run' }
-          Start-Calibox "$dir\calibox-desktop.exe"
-          Start-Process "$dir\uninstall.exe" /S -Wait
-          Start-Sleep 10
-          if (Test-Path "$dir\calibox-desktop.exe") { throw 'the app is still installed' }
+        run: tools/test-windows-package.ps1 desktop/dist-release
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}

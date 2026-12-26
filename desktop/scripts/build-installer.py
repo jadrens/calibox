@@ -1,0 +1,19 @@
+"""Builds the Windows installer next to a portable package: build-installer.py <zip> <version> <arch>"""
+
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+package, version, arch = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3]
+script = pathlib.Path(__file__).resolve().parent.parent / "src-tauri/windows/setup.iss"
+compiler = os.environ.get("ISCC", r"C:\InnoSetup\ISCC.exe")
+with tempfile.TemporaryDirectory() as folder:
+    with zipfile.ZipFile(package) as files:
+        files.extractall(folder)
+    subprocess.run(
+        [compiler, "/Qp", f"/DName={version}", f"/DArch={arch}", f"/DSource={folder}\\Calibox", f"/O{package.parent}", str(script)],
+        check=True,
+    )

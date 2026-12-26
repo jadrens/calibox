@@ -77,7 +77,7 @@ CALIBOX_CORE_TARGET=x86_64-unknown-linux-musl \
 # Reuse an already-compiled calibox-core binary
 bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../../calibox-core --use-existing-core
 
-# Build Windows NSIS installer + portable zip (run on Windows x86_64 with MSVC + NASM + Python 3)
+# Build Windows installer + portable zip (run on Windows x86_64 with MSVC + NASM + Python 3 + Inno Setup 7, see tools/install-inno-setup.ps1)
 bash scripts/build-release.sh --platform windows --arch x86_64 --core-dir ../../calibox-core
 
 # Use a published core (--arch x86_64 or arm64), as the releases do
