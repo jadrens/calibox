@@ -1,6 +1,6 @@
 name: Release
 
-# A tag like alpha-0.1.0 checks, builds, tests and publishes a release. It must match VERSION.
+# A tag like alpha-v0.1.0 checks, builds, tests and publishes a release. It must match VERSION.
 # The core comes from the calibox-core release in core.sha256. Runs without a tag stop before publishing.
 # When only Linux or Windows tests failed, and not because of the packages, repeat these and publish without
 # building again:

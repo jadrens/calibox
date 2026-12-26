@@ -114,7 +114,7 @@ m = re.search(r"^version\s*=\s*\"([^\"]+)\"", cargo_txt, re.M)
 if not m or m.group(1).strip() != pkg_ver:
     sys.exit(f"Version mismatch between package.json ({pkg_ver}) and src-tauri/Cargo.toml")
 release = (root.parent / "VERSION").read_text(encoding="utf-8").strip()
-if release.split("-", 1)[-1] != pkg_ver:
+if release.split("-", 1)[-1].removeprefix("v") != pkg_ver:
     sys.exit(f"VERSION ({release}) does not match package.json ({pkg_ver})")
 print(release)
 ' "${ROOT_DIR}")"
