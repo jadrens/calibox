@@ -12,8 +12,17 @@ function Start-Calibox($exe) {
     $app
 }
 
-function Install-Calibox($step) {
-    $log = Join-Path $work "$step.log"
+$webviewKeys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+function Get-WebView { ($webviewKeys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv }) | Select-Object -First 1 }
+
+function Remove-WebView {
+    $programs = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\Installer\setup.exe"
+    foreach ($program in Get-Item $programs) { Start-Process $program '--uninstall --msedgewebview --system-level --force-uninstall' -Wait }
+    if (Get-WebView) { throw 'WebView2 is still installed' }
+}
+
+function Install-Calibox($step, $setup) {
+    $log = Join-Path $work (($step -replace '[^a-z]+', '-') + '.log')
     $code = (Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$log`"" -Wait -PassThru).ExitCode
     if ($code) { Get-Content $log -Tail 60; throw "${step}: the installer exited with $code" }
     foreach ($file in Get-ChildItem $portable -File -Recurse) {
@@ -26,7 +35,8 @@ function Install-Calibox($step) {
 New-Item -ItemType Directory $work -Force | Out-Null
 Expand-Archive "$Dist/*-portable.zip" $work
 $portable = (Get-Item "$work/Calibox").FullName
-$setup = Get-Item "$Dist/*-setup.exe"
+$small = Get-Item "$Dist/*-setup.exe"
+$full = Get-Item "$Dist/*-setup-webview2.exe"
 
 & "$portable\calibox-core.exe" -V
 if ($LASTEXITCODE) { throw 'the core does not run' }
@@ -36,7 +46,13 @@ $app = Start-Calibox "$portable\calibox-desktop.exe"
 Stop-Process -Id $app.Id -Force
 Get-Process calibox-core -ErrorAction SilentlyContinue | Stop-Process -Force
 
-Install-Calibox 'installation'
+# The small installer downloads WebView2, the other one contains it.
+foreach ($setup in $small, $full) {
+    Remove-WebView
+    Install-Calibox "installation with $($setup.Name)" $setup
+    Write-Host "WebView2 $(Get-WebView)"
+    if (-not (Get-WebView)) { throw 'WebView2 is missing' }
+}
 if ((Get-Item 'HKLM:\Software\Classes\calibox\shell\open\command').GetValue('') -ne "`"$dir\calibox-desktop.exe`" `"%1`"") { throw 'wrong link handler' }
 
 # The app and the service lock the files, so an update has to stop both.
@@ -44,7 +60,7 @@ New-Service calibox-core -BinaryPathName "`"$dir\calibox-core.exe`" --service --
 Start-Service calibox-core
 $app = Start-Calibox "$dir\calibox-desktop.exe"
 if ((Get-Service calibox-core).Status -ne 'Running') { throw 'the service does not run' }
-Install-Calibox 'update'
+Install-Calibox 'update' $small
 if (-not $app.HasExited -or (Get-Service calibox-core).Status -ne 'Stopped') { throw 'the update did not stop Calibox' }
 
 Start-Service calibox-core

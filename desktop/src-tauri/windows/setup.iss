@@ -1,5 +1,6 @@
 ﻿; Builds the installer with Inno Setup 7 from the files of the portable package:
 ;   ISCC /DName=<version> /DArch=<x86_64|arm64> /DSource=<folder> /O<folder> setup.iss
+; /DWebView=<file> adds Microsoft's offline WebView2 installer, for computers without a network.
 #define Number GetVersionNumbersString(Source + "\calibox-desktop.exe")
 #define Id "dev.calibox.desktop"
 
@@ -35,7 +36,11 @@ CloseApplicationsFilter=*.exe,*.dll,*.sys
 RestartApplications=no
 SetupLogging=yes
 UsedUserAreasWarning=no
+#ifdef WebView
+OutputBaseFilename=calibox-{#Name}-windows-{#Arch}-setup-webview2
+#else
 OutputBaseFilename=calibox-{#Name}-windows-{#Arch}-setup
+#endif
 
 [Languages]
 Name: en; MessagesFile: compiler:Default.isl
@@ -54,6 +59,9 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+#ifdef WebView
+Source: "{#WebView}"; DestName: "webview2.exe"; Flags: dontcopy nocompression solidbreak
+#endif
 
 [Icons]
 Name: "{autoprograms}\Calibox"; Filename: "{app}\calibox-desktop.exe"; AppUserModelID: "{#Id}"
@@ -120,7 +128,11 @@ begin
   WizardForm.PreparingLabel.Caption := CustomMessage('WebView');
   WizardForm.PreparingLabel.Visible := True;
   try
+#ifdef WebView
+    ExtractTemporaryFile('webview2.exe');
+#else
     DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'webview2.exe', '', nil);
+#endif
   except
     Log(GetExceptionMessage);
     Exit;
