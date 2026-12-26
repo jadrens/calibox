@@ -1,6 +1,7 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { useAtomValue } from 'jotai';
 import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Empty, Field, Menu, type MenuState, Modal, Page, Segmented, Switch, Tag } from '~/components/ui';
@@ -320,7 +321,7 @@ export function ProfilesPage() {
         const used = sub ? sub.upload + sub.download : 0;
         const percent = sub?.total ? Math.min(100, (used / sub.total) * 100) : 0;
         return (
-          <div key={p.id} className="profile">
+          <div key={p.id} className={`card profile ${p.active ? 'on' : ''}`}>
             <button
               type="button"
               role="radio"
@@ -380,9 +381,11 @@ export function ProfilesPage() {
           </div>
         );
       })}
-      {menu && <Menu menu={menu} onClose={() => setMenu(null)} />}
+      <Menu menu={menu} onClose={() => setMenu(null)} />
+      <AnimatePresence>
       {(adding || settings) && (
         <SubscriptionDialog
+          key="settings"
           profile={settings ?? undefined}
           first={profiles?.length === 0}
           onClose={() => {
@@ -391,8 +394,9 @@ export function ProfilesPage() {
           }}
         />
       )}
-      {editing && <Editor profile={editing} onClose={() => setEditing(null)} />}
-      {preview && <Preview preview={preview} onClose={() => setPreview(null)} />}
+      {editing && <Editor key="editor" profile={editing} onClose={() => setEditing(null)} />}
+      {preview && <Preview key="preview" preview={preview} onClose={() => setPreview(null)} />}
+      </AnimatePresence>
     </Page>
   );
 }

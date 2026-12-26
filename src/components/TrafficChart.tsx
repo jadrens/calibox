@@ -19,9 +19,22 @@ export function TrafficChart() {
   const max = niceMax(Math.max(10240, ...samples.map((s) => Math.max(s.up, s.down))));
   const last = TRAFFIC_SAMPLES - 1;
   const offset = TRAFFIC_SAMPLES - samples.length;
-  const points = (key: 'up' | 'down') =>
-    samples.map((s, i) => `${offset + i},${(100 - (s[key] / max) * 94).toFixed(2)}`).join(' L');
-  const down = points('down');
+  const curve = (key: 'up' | 'down') => {
+    const y = samples.map((s) => 100 - (s[key] / max) * 94);
+    const slope = (i: number) => {
+      const before = y[i] - y[i - 1];
+      const after = y[i + 1] - y[i];
+      return before * after > 0 ? (2 * before * after) / (before + after) : 0;
+    };
+    return y.reduce((path, value, i) => {
+      const x = offset + i;
+      if (i === 0) return `M${x},${value.toFixed(2)}`;
+      const from = (y[i - 1] + slope(i - 1) / 3).toFixed(2);
+      const to = (value - slope(i) / 3).toFixed(2);
+      return `${path} C${(x - 2 / 3).toFixed(2)},${from} ${(x - 1 / 3).toFixed(2)},${to} ${x},${value.toFixed(2)}`;
+    }, '');
+  };
+  const down = curve('down');
   const at = hover === null ? undefined : samples[hover - offset];
   const line = { fill: 'none', strokeWidth: 2, strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke' } as const;
 
@@ -44,9 +57,15 @@ export function TrafficChart() {
       <svg viewBox={`0 0 ${last} 100`} preserveAspectRatio="none" aria-hidden="true">
         {samples.length > 1 && (
           <>
-            <path d={`M${offset},100 L${down} L${last},100 Z`} fill="var(--download)" opacity={0.1} />
-            <path d={`M${down}`} stroke="var(--download)" {...line} />
-            <path d={`M${points('up')}`} stroke="var(--upload)" {...line} />
+            <defs>
+              <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="var(--download)" stopOpacity={0.32} />
+                <stop offset="1" stopColor="var(--download)" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <path d={`${down} L${last},100 L${offset},100 Z`} fill="url(#fill)" />
+            <path d={down} stroke="var(--download)" {...line} />
+            <path d={curve('up')} stroke="var(--upload)" {...line} />
           </>
         )}
       </svg>

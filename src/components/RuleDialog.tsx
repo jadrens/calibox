@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
-import { Button, Field, Modal } from '~/components/ui';
+import { Button, Field, Modal, Select } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, attempt } from '~/store/app';
 
@@ -63,13 +63,13 @@ export function RuleDialog({ rule = '', note = '', onClose, onDone }: { rule?: s
         </Field>
         <div className="pair">
           <Field label={tr('插入位置', 'Slot')}>
-            <select className="select" value={slot} onChange={(e) => setSlot(e.target.value)}>
-              {(slots.length ? slots : ['default']).map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            <Select
+              className="wide"
+              label={tr('插入位置', 'Position')}
+              value={slot}
+              onChange={setSlot}
+              options={(slots.length ? slots : ['default']).map((s) => ({ value: s, label: s }))}
+            />
           </Field>
           <Field label={tr('优先级，小的在前', 'Priority, lower first')}>
             <input className="input num" type="number" value={priority} onChange={(e) => setPriority(e.target.value)} />

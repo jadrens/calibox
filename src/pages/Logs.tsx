@@ -3,7 +3,7 @@ import { FolderOpen, Pause, Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
-import { Button, Empty, Page, SearchBox, Segmented } from '~/components/ui';
+import { Button, Empty, Page, SearchBox, Segmented, Select } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { attempt, logEntriesAtom, logLevelAtom, logPausedAtom } from '~/store/app';
 
@@ -56,12 +56,17 @@ export function LogsPage() {
           <SearchBox value={search} placeholder={tr('搜索日志', 'Search logs')} onChange={setSearch} />
           {source === 'live' ? (
             <>
-              <select className="select" aria-label={tr('级别', 'Level')} value={level} onChange={(e) => setLevel(e.target.value)}>
-                <option value="debug">{tr('全部', 'All')}</option>
-                <option value="info">{tr('信息以上', 'Info and up')}</option>
-                <option value="warning">{tr('警告以上', 'Warnings and up')}</option>
-                <option value="error">{tr('只看错误', 'Errors only')}</option>
-              </select>
+              <Select
+                label={tr('级别', 'Level')}
+                value={level}
+                onChange={setLevel}
+                options={[
+                  { value: 'debug', label: tr('全部', 'All') },
+                  { value: 'info', label: tr('信息以上', 'Info and up') },
+                  { value: 'warning', label: tr('警告以上', 'Warnings and up') },
+                  { value: 'error', label: tr('只看错误', 'Errors only') },
+                ]}
+              />
               <Button icon={paused ? tr('继续', 'Resume') : tr('暂停', 'Pause')} onClick={() => setPaused((v) => !v)}>
                 {paused ? <Play size={14} /> : <Pause size={14} />}
               </Button>
@@ -91,7 +96,7 @@ export function LogsPage() {
             {live.map((e) => (
               <div key={e.id} className="log">
                 <span className="muted">{e.time}</span>
-                <span style={{ color: colors[e.type] ?? 'var(--text-muted)' }}>{names[e.type] ?? e.type}</span>
+                <span style={{ color: colors[e.type] ?? 'var(--on-surface-variant)' }}>{names[e.type] ?? e.type}</span>
                 <span>{e.payload}</span>
               </div>
             ))}

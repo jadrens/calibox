@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
-import { Button, Field, KeyValue, Page, Segmented, Switch, Tabs, Tag } from '~/components/ui';
+import { Button, Field, KeyValue, Page, Segmented, Select, Switch, Tabs, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, notify, platformInfoAtom, refreshAll, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
@@ -94,19 +94,14 @@ function General() {
 
   return (
     <div className="narrow">
+      <section className="section">
       <Row label={tr('关闭窗口时', 'When the window is closed')} hint={closing[settings.closeAction]?.[1]}>
-        <select
-          className="select"
-          aria-label={tr('关闭窗口时', 'When the window is closed')}
+        <Select
+          label={tr('关闭窗口时', 'When the window is closed')}
           value={settings.closeAction}
-          onChange={(e) => void update({ closeAction: e.target.value as CloseAction })}
-        >
-          {Object.entries(closing).map(([key, [name]]) => (
-            <option key={key} value={key}>
-              {name}
-            </option>
-          ))}
-        </select>
+          onChange={(closeAction) => void update({ closeAction })}
+          options={Object.entries(closing).map(([key, [name]]) => ({ value: key as CloseAction, label: name }))}
+        />
       </Row>
       <Row label={tr('开机自动打开', 'Open at login')}>
         <Switch
@@ -154,6 +149,7 @@ function General() {
           </Button>
         ))}
       </Row>
+      </section>
     </div>
   );
 }
@@ -250,17 +246,13 @@ function NetworkSettings() {
           )}
         </Row>
         <Row label={tr('协议栈', 'Network stack')}>
-          <select
-            className="select"
-            aria-label={tr('协议栈', 'Network stack')}
+          <Select
+            label={tr('协议栈', 'Network stack')}
             value={windows ? 'smoltcp' : (over.tunStack ?? 'mixed')}
             disabled={windows}
-            onChange={(e) => setOver({ tunStack: e.target.value })}
-          >
-            {!windows && <option value="mixed">mixed</option>}
-            {!windows && <option value="system">system</option>}
-            <option value="smoltcp">smoltcp</option>
-          </select>
+            onChange={(tunStack) => setOver({ tunStack })}
+            options={['mixed', 'system', 'smoltcp'].map((value) => ({ value, label: value }))}
+          />
         </Row>
         <Row label={tr('网卡名称', 'Adapter name')}>
           <TextSetting
@@ -344,18 +336,18 @@ function CoreSettings() {
         <section className="section">
           <h2>{tr('正在运行的内核', 'Running core')}</h2>
           <Row label={tr('日志级别', 'Log level')}>
-            <select
-              className="select"
-              aria-label={tr('日志级别', 'Log level')}
+            <Select
+              label={tr('日志级别', 'Log level')}
               value={String(config['log-level'] ?? 'info')}
-              onChange={(e) => void change(() => caliboxApi.patchConfigs(api, { 'log-level': e.target.value }))}
-            >
-              <option value="debug">{tr('调试', 'Debug')}</option>
-              <option value="info">{tr('信息', 'Info')}</option>
-              <option value="warning">{tr('警告', 'Warning')}</option>
-              <option value="error">{tr('错误', 'Error')}</option>
-              <option value="silent">{tr('不记录', 'Silent')}</option>
-            </select>
+              onChange={(level) => void change(() => caliboxApi.patchConfigs(api, { 'log-level': level }))}
+              options={[
+                { value: 'debug', label: tr('调试', 'Debug') },
+                { value: 'info', label: tr('信息', 'Info') },
+                { value: 'warning', label: tr('警告', 'Warning') },
+                { value: 'error', label: tr('错误', 'Error') },
+                { value: 'silent', label: tr('不记录', 'Silent') },
+              ]}
+            />
           </Row>
           {toggle('sniffing', tr('嗅探域名', 'Sniff domains'), tr('从流量里识别域名，用来匹配规则。', 'Reads domain names from traffic so rules can match.'))}
           {toggle('unified-delay', tr('统一延迟', 'Unified delay'), tr('测速时不算握手时间。', 'Leaves handshake time out of delay tests.'))}
@@ -569,6 +561,7 @@ function Appearance() {
   const { settings, update } = useSettings();
   return (
     <div className="narrow">
+      <section className="section">
       <Row label={tr('主题', 'Theme')}>
         <Segmented
           value={settings.themeMode}
@@ -611,7 +604,8 @@ function Appearance() {
           }}
         />
       </Row>
-      <section className="section" style={{ marginTop: 26 }}>
+      </section>
+      <section className="section">
         <h2>{tr('快捷键', 'Shortcuts')}</h2>
         <KeyValue label="Ctrl + 1–9">{tr('切换页面', 'Switch pages')}</KeyValue>
         <KeyValue label="Ctrl + F  ·  /">{tr('搜索', 'Search')}</KeyValue>
@@ -640,7 +634,7 @@ export function SettingsPage() {
           { value: 'appearance', label: tr('外观', 'Appearance') },
         ]}
       />
-      <div className="scroll">
+      <div key={section} className="scroll page-in">
         <Section />
       </div>
     </Page>

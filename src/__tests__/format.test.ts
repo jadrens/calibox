@@ -22,7 +22,7 @@ describe('format utilities', () => {
     expect(formatTunStackLabel('system', false)).toBe('System stack');
   });
   it('applies 200ms/500ms latency color thresholds and timeout labels', () => {
-    expect(delayColor(null)).toBe('var(--text-muted)');
+    expect(delayColor(null)).toBe('var(--on-surface-variant)');
     expect(delayColor(0)).toBe('var(--danger)');
     expect(delayColor(180)).toBe('var(--success)');
     expect(delayColor(200)).toBe('var(--success)');
@@ -47,8 +47,8 @@ describe('format utilities', () => {
   });
 
   it('colors subscription and user quotas at >80% and >95%', () => {
-    expect(quotaBarColor(50)).toBe('var(--accent)');
-    expect(quotaBarColor(80)).toBe('var(--accent)');
+    expect(quotaBarColor(50)).toBe('var(--primary)');
+    expect(quotaBarColor(80)).toBe('var(--primary)');
     expect(quotaBarColor(85)).toBe('var(--warning)');
     expect(quotaBarColor(96)).toBe('var(--danger)');
   });

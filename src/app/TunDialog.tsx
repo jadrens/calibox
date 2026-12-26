@@ -1,4 +1,5 @@
 import { useAtomValue, useSetAtom } from 'jotai';
+import { AnimatePresence } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Modal } from '~/components/ui';
@@ -37,7 +38,6 @@ export function TunDialog() {
     };
   }, []);
 
-  if (!request) return null;
   const start = request === 'start';
 
   const run = async (action: () => Promise<void>) => {
@@ -66,7 +66,8 @@ export function TunDialog() {
   };
 
   return (
-    <Modal
+    <AnimatePresence>
+    {request && <Modal
       title={tr('TUN 需要管理员授权', 'TUN needs administrator approval')}
       onClose={() => !busy && setRequest(null)}
       footer={
@@ -100,6 +101,7 @@ export function TunDialog() {
               'TUN routes all traffic through a virtual adapter. Approving lets the core manage the network. You enter your password once, and again after a core update.',
             )}
       </p>
-    </Modal>
+    </Modal>}
+    </AnimatePresence>
   );
 }

@@ -15,12 +15,14 @@
     "build:release": "bash scripts/build-release.sh"
   },
   "dependencies": {
+    "@material/material-color-utilities": "^0.4.0",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-autostart": "^2.3.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-opener": "^2.2.0",
     "jotai": "^2.12.2",
     "lucide-react": "^0.487.0",
+    "motion": "^15.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

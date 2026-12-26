@@ -1,10 +1,11 @@
 import { useAtomValue } from 'jotai';
 import { Plus, Trash2 } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { useCore, useRefresh } from '~/app/useCore';
 import { RuleDialog } from '~/components/RuleDialog';
-import { Button, CoreStopped, Empty, Page, SearchBox, Switch, Tabs, Tag } from '~/components/ui';
+import { Button, CoreStopped, Empty, Page, SearchBox, Select, Switch, Tabs, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
 import type { DnsQueryResponse, RouteRulesView, RuleItem } from '~/types/calibox';
@@ -34,11 +35,7 @@ function DnsTest() {
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <select className="select" aria-label={tr('记录类型', 'Record type')} value={type} onChange={(e) => setType(e.target.value)}>
-          {DNS_TYPES.map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
+        <Select label={tr('记录类型', 'Record type')} value={type} onChange={setType} options={DNS_TYPES.map((t) => ({ value: t, label: t }))} />
         <Button kind="primary" type="submit" disabled={!name.trim()}>
           {tr('查询', 'Look up')}
         </Button>
@@ -243,7 +240,7 @@ export function RulesPage() {
             </table>
           </div>
         ))}
-      {adding && <RuleDialog onClose={() => setAdding(false)} onDone={() => void load()} />}
+      <AnimatePresence>{adding && <RuleDialog onClose={() => setAdding(false)} onDone={() => void load()} />}</AnimatePresence>
     </Page>
   );
 }

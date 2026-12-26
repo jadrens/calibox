@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { AnimatePresence, MotionConfig } from 'motion/react';
 import { type ComponentType, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
@@ -245,8 +246,6 @@ function DeepLinkDialog() {
   const [busy, setBusy] = useState(false);
   const link = queue[0];
   useEffect(() => setName(link?.name ?? ''), [link]);
-  if (!link) return null;
-
   const close = () => setQueue((prev) => prev.slice(1));
   const confirm = async () => {
     setBusy(true);
@@ -254,7 +253,7 @@ function DeepLinkDialog() {
       () =>
         tauriApi.createSubscriptionProfile({
           name: name.trim() || tr('导入的订阅', 'Imported subscription'),
-          url: link.url,
+          url: link?.url ?? '',
           downloadProxy: { mode: 'direct' },
           updateIntervalHours: 24,
           autoUpdate: true,
@@ -270,7 +269,8 @@ function DeepLinkDialog() {
   };
 
   return (
-    <Modal
+    <AnimatePresence>
+    {link && <Modal
       title={tr('导入这个订阅？', 'Import this subscription?')}
       onClose={close}
       footer={
@@ -291,7 +291,8 @@ function DeepLinkDialog() {
         </Field>
         <div className="code">{link.url}</div>
       </div>
-    </Modal>
+    </Modal>}
+    </AnimatePresence>
   );
 }
 
@@ -300,17 +301,22 @@ export function AppShell() {
   useLiveData();
   useTheme();
   useShortcuts();
-  const Current = PAGES[useAtomValue(activeTabAtom)];
+  const tab = useAtomValue(activeTabAtom);
+  const Current = PAGES[tab];
   return (
+    <MotionConfig reducedMotion="user" transition={{ type: 'spring', bounce: 0.14, visualDuration: 0.32 }}>
     <div className="app">
       <Sidebar />
       <main className="app-content">
-        <Current />
+        <div key={tab} className="page page-in">
+          <Current />
+        </div>
       </main>
       <DeepLinkDialog />
       <TunDialog />
       <ConfirmHost />
       <ToastHost />
     </div>
+    </MotionConfig>
   );
 }

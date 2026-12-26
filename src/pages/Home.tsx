@@ -1,27 +1,25 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { ChevronDown, Copy, RefreshCw } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { caliboxApi } from '~/api/calibox';
+import { ChevronRight, Copy, RefreshCw } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { useCore, useRefresh } from '~/app/useCore';
-import { Button, Page, Segmented } from '~/components/ui';
+import { useCore } from '~/app/useCore';
+import { useNodes } from '~/app/useNodes';
+import { NodeSheet } from '~/components/NodeSheet';
+import { Button, Page, Select } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
-  activeGroupAtom,
   activeTabAtom,
-  apiConfigAtom,
   attempt,
   memorySampleAtom,
   notify,
-  outboundModeAtom,
   platformInfoAtom,
   profilesAtom,
   refreshAll,
   trafficHistoryAtom,
   warningsAtom,
 } from '~/store/app';
-import type { ProxyItem } from '~/types/calibox';
 import type { ConnectivityTargetResult, OutboundIpInfo } from '~/types/ipc';
 import {
   delayColor,
@@ -29,7 +27,6 @@ import {
   formatDelayText,
   formatHumanWarning,
   formatSpeedParts,
-  orderProxyGroups,
   resolveDelay,
 } from '~/utils/format';
 import { parseGroupName } from '~/utils/relayNames';
@@ -41,28 +38,21 @@ function ProfileSelect() {
   const active = profiles.find((p) => p.active);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="title-select">
+    <Select
+      className="title-select"
+      label={tr('当前配置', 'Current profile')}
+      value={active?.id ?? ''}
+      disabled={busy}
+      onChange={async (id) => {
+        setBusy(true);
+        await attempt(() => tauriApi.activateProfile(id), tr('已切换配置', 'Profile switched'));
+        setBusy(false);
+        refreshAll();
+      }}
+      options={profiles.map((p) => ({ value: p.id, label: p.name }))}
+    >
       <h1 className="clip">{active?.name ?? tr('选择配置', 'Choose a profile')}</h1>
-      <ChevronDown size={16} className="muted" style={{ flex: 'none' }} />
-      <select
-        aria-label={tr('当前配置', 'Current profile')}
-        value={active?.id ?? ''}
-        disabled={busy}
-        onChange={async (e) => {
-          setBusy(true);
-          await attempt(() => tauriApi.activateProfile(e.target.value), tr('已切换配置', 'Profile switched'));
-          setBusy(false);
-          refreshAll();
-        }}
-      >
-        {!active && <option value="">{tr('选择配置', 'Choose a profile')}</option>}
-        {profiles.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-    </div>
+    </Select>
   );
 }
 
@@ -107,7 +97,6 @@ function FirstRun() {
       <form className="row" style={{ width: '100%' }} onSubmit={submit}>
         <input
           className="input grow"
-          style={{ height: 38 }}
           placeholder="https://"
           aria-label={tr('订阅链接', 'Subscription link')}
           value={url}
@@ -246,67 +235,29 @@ function Speeds() {
   );
 }
 
-function QuickGroups({ title = true }: { title?: boolean }) {
+function QuickGroups() {
   const { tr, isZh } = useI18n();
-  const api = useAtomValue(apiConfigAtom);
-  const mode = useAtomValue(outboundModeAtom);
-  const setTab = useSetAtom(activeTabAtom);
-  const setGroup = useSetAtom(activeGroupAtom);
-  const [proxies, setProxies] = useState<Record<string, ProxyItem>>({});
-  const load = useCallback(async () => {
-    const res = await attempt(() => caliboxApi.getProxies(api));
-    if (res) setProxies(res.proxies ?? {});
-  }, [api]);
-  useEffect(() => void load(), [load]);
-  useRefresh(load);
-  const groups = useMemo(() => orderProxyGroups(proxies, mode), [proxies, mode]);
-
+  const nodes = useNodes();
+  const [open, setOpen] = useState<string | null>(null);
+  const proxies = nodes.proxies ?? {};
   return (
-    <section>
-      {title && <div className="subhead">{tr('策略组', 'Groups')}</div>}
-      {groups.length === 0 && <p className="muted">{tr('这个配置没有策略组。', 'This profile has no groups.')}</p>}
-      {groups.map((g) => {
+    <section className="card">
+      <div className="subhead">{tr('策略组', 'Groups')}</div>
+      {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{tr('这个配置没有策略组。', 'This profile has no groups.')}</p>}
+      {nodes.groups.map((g) => {
         const delay = resolveDelay(proxies, g.name);
-        const selectable = !['LoadBalance', 'Relay'].includes(g.type);
         return (
-          <div key={g.name} className="quick">
-            <button
-              type="button"
-              className="link clip"
-              title={g.name}
-              onClick={() => {
-                setGroup(g.name);
-                setTab('proxies');
-              }}
-            >
-              {parseGroupName(g.name).displayName}
-            </button>
-            {selectable ? (
-              <select
-                className="select bare"
-                aria-label={tr(`${g.name} 使用的节点`, `Node for ${g.name}`)}
-                value={g.now ?? ''}
-                onChange={async (e) => {
-                  await attempt(() => caliboxApi.selectProxy(api, g.name, e.target.value));
-                  await load();
-                  void tauriApi.syncTrayProxies().catch(() => {});
-                }}
-              >
-                {(g.all ?? []).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="muted clip">{g.now}</span>
-            )}
-            <span className="num" style={{ color: delayColor(delay), textAlign: 'right' }}>
+          <button key={g.name} type="button" className="quick" onClick={() => setOpen(g.name)}>
+            <span className="clip">{parseGroupName(g.name).displayName}</span>
+            <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : tr('自动分配', 'Automatic')}</span>
+            <span className="num" style={{ color: delayColor(delay) }}>
               {formatDelayText(delay, isZh)}
             </span>
-          </div>
+            <ChevronRight size={16} className="muted" />
+          </button>
         );
       })}
+      <AnimatePresence>{open && <NodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
     </section>
   );
 }
@@ -334,8 +285,8 @@ function NetworkFacts() {
   };
 
   return (
-    <div className="stack" style={{ gap: 22 }}>
-      <section>
+    <>
+      <section className="card">
         <div className="subhead">
           {tr('连通检测', 'Connectivity')}
           <Button small disabled={busy} onClick={() => void check()}>
@@ -358,7 +309,7 @@ function NetworkFacts() {
           </div>
         ))}
       </section>
-      <section>
+      <section className="card">
         <div className="subhead">
           {tr('代理地址', 'Proxy address')}
           <Button
@@ -385,16 +336,13 @@ function NetworkFacts() {
           </div>
         ))}
       </section>
-    </div>
+    </>
   );
 }
 
 export function HomePage() {
-  const { tr } = useI18n();
   const { running } = useCore();
   const [profiles] = useAtom(profilesAtom);
-  const [view, setView] = useState<'groups' | 'network'>('groups');
-  const narrow = useNarrow();
 
   if (!running) {
     return (
@@ -406,39 +354,16 @@ export function HomePage() {
   return (
     <Page title={<ProfileSelect />}>
       <Warnings />
-      <Speeds />
-      <TrafficChart />
-      {narrow ? (
-        <div className="stack">
-          <Segmented
-            value={view}
-            label={tr('显示内容', 'View')}
-            onChange={setView}
-            options={[
-              { value: 'groups', label: tr('策略组', 'Groups') },
-              { value: 'network', label: tr('网络', 'Network') },
-            ]}
-          />
-          {view === 'groups' ? <QuickGroups title={false} /> : <NetworkFacts />}
-        </div>
-      ) : (
-        <div className="home-columns">
-          <QuickGroups />
+      <div className="home stagger">
+        <section className="card home-traffic">
+          <Speeds />
+          <TrafficChart />
+        </section>
+        <QuickGroups />
+        <div className="home-side">
           <NetworkFacts />
         </div>
-      )}
+      </div>
     </Page>
   );
-}
-
-function useNarrow() {
-  const query = '(max-width: 980px)';
-  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const sync = () => setNarrow(media.matches);
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
-  return narrow;
 }

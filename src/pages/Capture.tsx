@@ -1,11 +1,12 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { Plus, Trash2 } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
-import { Button, CoreStopped, Empty, Field, KeyValue, Modal, Page, SearchBox, Switch, Tabs } from '~/components/ui';
+import { Button, Chip, CoreStopped, Empty, Field, KeyValue, Modal, Page, SearchBox, Select, Switch, Tabs } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt, captureActiveAtom, notify } from '~/store/app';
 import type {
@@ -141,15 +142,15 @@ function Requests() {
     <>
       <div className="row wrap" style={{ paddingBottom: 10 }}>
         <SearchBox value={query} placeholder={tr('搜索地址', 'Search URLs')} onChange={setQuery} />
-        <select className="select" aria-label={tr('请求方法', 'Method')} value={method} onChange={(e) => setMethod(e.target.value)}>
-          <option value="">{tr('全部方法', 'Any method')}</option>
-          {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT'].map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-        <Button kind="quiet" aria-pressed={decrypted} onClick={() => setDecrypted((v) => !v)}>
+        <Select
+          label={tr('请求方法', 'Method')}
+          value={method}
+          onChange={setMethod}
+          options={['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT'].map((m) => ({ value: m, label: m || tr('全部方法', 'Any method') }))}
+        />
+        <Chip on={decrypted} onClick={() => setDecrypted((v) => !v)}>
           {tr('只看已解密', 'Decrypted only')}
-        </Button>
+        </Chip>
         <span className="grow" />
         <Button
           disabled={rows.length === 0}
@@ -177,7 +178,7 @@ function Requests() {
             <table className="table num">
               <thead>
                 <tr>
-                  <th style={{ width: 64 }}>{tr('方法', 'Method')}</th>
+                  <th style={{ width: 96 }}>{tr('方法', 'Method')}</th>
                   <th style={{ width: 52 }}>{tr('状态', 'Status')}</th>
                   <th>{tr('地址', 'URL')}</th>
                   <th className="right" style={{ width: 78 }}>
@@ -255,22 +256,28 @@ function RewriteDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
         </Field>
         <div className="pair">
           <Field label={tr('改什么', 'Part')}>
-            <select className="select" value={rule.kind} onChange={(e) => set({ kind: e.target.value })}>
-              <option value="request-header">{tr('请求头', 'Request header')}</option>
-              <option value="response-header">{tr('响应头', 'Response header')}</option>
-              <option value="url">{tr('地址', 'URL')}</option>
-              <option value="request-body">{tr('请求正文', 'Request body')}</option>
-              <option value="response-body">{tr('响应正文', 'Response body')}</option>
-            </select>
+            <Select
+              className="wide"
+              label={tr('改什么', 'What to change')}
+              value={rule.kind}
+              onChange={(kind) => set({ kind })}
+              options={[
+                { value: 'request-header', label: tr('请求头', 'Request header') },
+                { value: 'response-header', label: tr('响应头', 'Response header') },
+                { value: 'url', label: tr('地址', 'URL') },
+                { value: 'request-body', label: tr('请求正文', 'Request body') },
+                { value: 'response-body', label: tr('响应正文', 'Response body') },
+              ]}
+            />
           </Field>
           <Field label={tr('怎么改', 'Action')}>
-            <select className="select" value={rule.action} onChange={(e) => set({ action: e.target.value })}>
-              {Object.entries(actions).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            <Select
+              className="wide"
+              label={tr('怎么改', 'Action')}
+              value={rule.action}
+              onChange={(action) => set({ action })}
+              options={Object.entries(actions).map(([value, label]) => ({ value, label }))}
+            />
           </Field>
         </div>
         <Field label={tr('头部名称、跳转地址或要替换的内容', 'Header name, redirect URL or text to replace')}>
@@ -397,7 +404,7 @@ function Decrypt() {
           </table>
         )}
       </section>
-      {adding && <RewriteDialog onClose={() => setAdding(false)} onDone={loadRules} />}
+      <AnimatePresence>{adding && <RewriteDialog onClose={() => setAdding(false)} onDone={loadRules} />}</AnimatePresence>
     </div>
   );
 }

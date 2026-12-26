@@ -8,16 +8,19 @@ import {
   LogOut,
   Moon,
   Network,
+  Power,
   Radar,
   RotateCcw,
   Route,
   ScrollText,
   Settings,
   Sun,
+  Waypoints,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { Button, Menu, type MenuState, Segmented, Switch, Tag } from '~/components/ui';
+import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, type AppTab } from '~/store/app';
 import { formatDuration } from '~/utils/format';
@@ -43,10 +46,23 @@ function Uptime({ startedAt }: { startedAt: string | null }) {
     return () => clearInterval(timer);
   }, []);
   if (!startedAt) return null;
+  return formatDuration(Math.max(0, (now - Date.parse(startedAt)) / 1000), isZh);
+}
+
+function Tile({ on, icon, label, hint, disabled, onChange }: {
+  on: boolean;
+  icon: ReactNode;
+  label: string;
+  hint: string;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
   return (
-    <span className="num muted" style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 400 }}>
-      {formatDuration(Math.max(0, (now - Date.parse(startedAt)) / 1000), isZh)}
-    </span>
+    <button type="button" role="switch" className="tile" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}>
+      {icon}
+      <span className="clip">{label}</span>
+      <small className="clip">{hint}</small>
+    </button>
   );
 }
 
@@ -68,7 +84,7 @@ export function Sidebar() {
   }[status.state];
   const dot = status.state === 'starting' || status.state === 'stopping' ? 'busy' : status.state;
   const dark = document.documentElement.dataset.theme === 'dark';
-  const pending = (on: boolean) => (on && !running ? tr('启动后生效', 'Applies on start') : null);
+  const action = running ? tr('停止', 'Stop') : status.state === 'error' ? tr('点这里重试', 'Click to retry') : tr('点这里启动', 'Click to start');
 
   const openLeaveMenu = (e: React.MouseEvent) =>
     setMenu({
@@ -86,64 +102,66 @@ export function Sidebar() {
 
   return (
     <aside className="side">
-      <div className="power">
-        <div className="power-state">
-          <span className={`dot ${dot}`} />
-          <span>{stateText}</span>
-          {running && <Uptime startedAt={status.startedAt} />}
+      <div className={`power ${dot}`}>
+        <button
+          type="button"
+          className="power-button"
+          disabled={busy}
+          title={action}
+          aria-label={action}
+          onClick={() => void (running ? core.stop() : core.start())}
+        >
+          {busy ? <Spinner /> : <Power size={22} strokeWidth={2.4} />}
+        </button>
+        <div className="grow">
+          <b className="clip">{stateText}</b>
+          <small className="num clip">{running ? <Uptime startedAt={status.startedAt} /> : !busy && action}</small>
         </div>
-        <div className="row">
-          {running || status.state === 'stopping' ? (
-            <Button disabled={busy} onClick={() => void core.stop()}>
-              {tr('停止', 'Stop')}
-            </Button>
-          ) : (
-            <Button kind="primary" disabled={busy} onClick={() => void core.start()}>
-              {busy ? tr('请稍候…', 'Please wait…') : status.state === 'error' ? tr('重试', 'Retry') : tr('启动', 'Start')}
-            </Button>
-          )}
-          {running && (
-            <Button icon={tr('重启内核', 'Restart the core')} disabled={busy} onClick={() => void core.restart()}>
-              <RotateCcw size={15} />
-            </Button>
-          )}
-        </div>
+        {running && (
+          <Button kind="quiet" icon={tr('重启内核', 'Restart the core')} disabled={busy} onClick={() => void core.restart()}>
+            <RotateCcw size={16} />
+          </Button>
+        )}
       </div>
 
-      <div className="takeover">
-        <div className="toggle">
-          <span>
-            {tr('系统代理', 'System proxy')}
-            {pending(proxy.enabled) && <small className="muted">{pending(proxy.enabled)}</small>}
-          </span>
-          <Switch checked={proxy.enabled} label={tr('系统代理', 'System proxy')} disabled={busy} onChange={(v) => void core.setProxy(v)} />
-        </div>
-        <div className="toggle">
-          <span>
-            TUN
-            {!tun.supported ? (
-              <small className="muted">{tr('这台电脑不支持', 'Not available here')}</small>
-            ) : tun.enabled && !tun.privilegeReady ? (
-              <small style={{ color: 'var(--warning)' }}>{tr('还没有授权', 'Not authorized yet')}</small>
-            ) : (
-              pending(tun.enabled) && <small className="muted">{pending(tun.enabled)}</small>
-            )}
-          </span>
-          <Switch checked={tun.enabled} label="TUN" disabled={busy || !tun.supported} onChange={(v) => void core.setTun(v)} />
-        </div>
-        <div style={{ display: 'grid', marginTop: 4 }}>
-          <Segmented
-            value={core.mode}
-            label={tr('分流模式', 'Routing mode')}
-            onChange={(m) => void core.setMode(m)}
-            options={[
-              { value: 'rule', label: tr('规则', 'Rule') },
-              { value: 'global', label: tr('全局', 'Global') },
-              { value: 'direct', label: tr('直连', 'Direct') },
-            ]}
-          />
-        </div>
+      <div className="tiles">
+        <Tile
+          on={proxy.enabled}
+          icon={<Globe size={18} />}
+          label={tr('系统代理', 'Proxy')}
+          hint={proxy.enabled ? (running ? tr('已开启', 'On') : tr('启动后生效', 'On after start')) : tr('已关闭', 'Off')}
+          disabled={busy}
+          onChange={(v) => void core.setProxy(v)}
+        />
+        <Tile
+          on={tun.enabled}
+          icon={<Waypoints size={18} />}
+          label="TUN"
+          hint={
+            !tun.supported
+              ? tr('不支持', 'Unavailable')
+              : tun.enabled && !tun.privilegeReady
+                ? tr('还没有授权', 'Not authorized')
+                : tun.enabled
+                  ? running
+                    ? tr('已开启', 'On')
+                    : tr('启动后生效', 'On after start')
+                  : tr('已关闭', 'Off')
+          }
+          disabled={busy || !tun.supported}
+          onChange={(v) => void core.setTun(v)}
+        />
       </div>
+      <Segmented
+        value={core.mode}
+        label={tr('分流模式', 'Routing mode')}
+        onChange={(m) => void core.setMode(m)}
+        options={[
+          { value: 'rule', label: tr('规则', 'Rule') },
+          { value: 'global', label: tr('全局', 'Global') },
+          { value: 'direct', label: tr('直连', 'Direct') },
+        ]}
+      />
 
       <nav className="nav" aria-label={tr('页面', 'Pages')}>
         {NAV.map(({ id, zh, en, icon: Icon }) => (
@@ -154,7 +172,8 @@ export function Sidebar() {
             aria-current={tab === id ? 'page' : undefined}
             onClick={() => setTab(id)}
           >
-            <Icon size={16} />
+            {tab === id && <motion.i layoutId="nav" className="nav-pill" />}
+            <Icon size={18} />
             <span className="grow">{tr(zh, en)}</span>
             {id === 'capture' && capturing && <Tag tone="warning">{tr('进行中', 'On')}</Tag>}
           </button>
@@ -164,22 +183,21 @@ export function Sidebar() {
       <div className="side-foot">
         <Button
           kind="quiet"
-          small
           icon={dark ? tr('换成浅色', 'Use light theme') : tr('换成深色', 'Use dark theme')}
           onClick={() =>
             void attempt(async () => setSettings(await tauriApi.updateAppSettings({ ...settings, themeMode: dark ? 'light' : 'dark' })))
           }
         >
-          {dark ? <Sun size={15} /> : <Moon size={15} />}
+          {dark ? <Sun size={17} /> : <Moon size={17} />}
         </Button>
-        <Button kind="quiet" small icon={tr('关闭或退出', 'Close or quit')} onClick={openLeaveMenu}>
-          <LogOut size={15} />
+        <Button kind="quiet" icon={tr('关闭或退出', 'Close or quit')} onClick={openLeaveMenu}>
+          <LogOut size={17} />
         </Button>
         <span className="muted num clip" style={{ marginLeft: 'auto', fontSize: 11.5 }}>
           {status.version?.replace(/^calibox-core\s+/i, '')}
         </span>
       </div>
-      {menu && <Menu menu={menu} onClose={() => setMenu(null)} />}
+      <Menu menu={menu} onClose={() => setMenu(null)} />
     </aside>
   );
 }

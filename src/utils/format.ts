@@ -54,7 +54,7 @@ export function formatDuration(seconds: number, isZh = false): string {
 }
 
 export function delayColor(delay: number | undefined | null): string {
-  if (delay === undefined || delay === null) return 'var(--text-muted)';
+  if (delay === undefined || delay === null) return 'var(--on-surface-variant)';
   if (delay <= 0) return 'var(--danger)';
   if (delay <= 200) return 'var(--success)';
   if (delay <= 500) return 'var(--warning)';
@@ -144,7 +144,7 @@ export function formatExpireDate(
 export function quotaBarColor(percent: number): string {
   if (percent > 95) return 'var(--danger)';
   if (percent > 80) return 'var(--warning)';
-  return 'var(--accent)';
+  return 'var(--primary)';
 }
 
 export function formatProfileSource(source: string, isZh: boolean): string {

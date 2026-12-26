@@ -1,5 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { Pause, Play, X } from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { useCore } from '~/app/useCore';
@@ -185,8 +186,10 @@ export function ConnectionsPage() {
           </table>
         </div>
       )}
-      {selected && (
+      <AnimatePresence>
+        {selected && (
         <Modal
+          key="detail"
           title={hostOf(selected)}
           onClose={() => setSelected(null)}
           footer={
@@ -223,8 +226,9 @@ export function ConnectionsPage() {
           </KeyValue>
           <KeyValue label={tr('时长', 'Age')}>{age(selected)}</KeyValue>
         </Modal>
-      )}
-      {draft && <RuleDialog {...draft} onClose={() => setDraft(null)} />}
+        )}
+        {draft && <RuleDialog key="rule" {...draft} onClose={() => setDraft(null)} />}
+      </AnimatePresence>
     </Page>
   );
 }

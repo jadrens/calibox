@@ -1,9 +1,30 @@
 import { useAtom, useAtomValue } from 'jotai';
-import { Check, CircleAlert, Info, Search, X } from 'lucide-react';
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, CircleAlert, Info, Search, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useCore } from '~/app/useCore';
 import { useI18n } from '~/i18n';
 import { confirmAtom, dismissToast, toastsAtom } from '~/store/app';
+
+const layers: Array<() => void> = [];
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') layers[layers.length - 1]?.();
+});
+
+export function useLayer(onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const run = () => close.current();
+    layers.push(run);
+    return () => {
+      layers.splice(layers.indexOf(run), 1);
+      before?.focus({ preventScroll: true });
+    };
+  }, []);
+}
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   kind?: 'primary' | 'danger' | 'quiet';
@@ -53,11 +74,13 @@ export function Segmented<T extends string>({
   options: Option<T>[];
   onChange: (next: T) => void;
 }) {
+  const id = useId();
   return (
     <div className="seg" role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
-          {o.label}
+          {o.value === value && <motion.i layoutId={id} className="seg-thumb" />}
+          <span>{o.label}</span>
         </button>
       ))}
     </div>
@@ -73,11 +96,13 @@ export function Tabs<T extends string>({
   options: Option<T>[];
   onChange: (next: T) => void;
 }) {
+  const id = useId();
   return (
     <div className="tabs" role="tablist">
       {options.map((o) => (
         <button key={o.value} type="button" role="tab" aria-selected={o.value === value} onClick={() => onChange(o.value)}>
           {o.label}
+          {o.value === value && <motion.i layoutId={id} className="tab-line" />}
         </button>
       ))}
     </div>
@@ -141,6 +166,68 @@ export function CoreStopped({ title }: { title: string }) {
   );
 }
 
+export function Spinner() {
+  return (
+    <svg className="spinner" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+    </svg>
+  );
+}
+
+export function Chip({ on, children, onClick }: { on: boolean; children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className="chip" aria-pressed={on} onClick={onClick}>
+      {on && <Check size={14} />}
+      {children}
+    </button>
+  );
+}
+
+export function Select<T extends string>({
+  value,
+  label,
+  options,
+  disabled,
+  className = '',
+  children,
+  onChange,
+}: {
+  value: T;
+  label: string;
+  options: Option<T>[];
+  disabled?: boolean;
+  className?: string;
+  children?: ReactNode;
+  onChange: (next: T) => void;
+}) {
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className={`select ${className}`}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        disabled={disabled}
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          setMenu({
+            x: box.left,
+            y: box.bottom + 4,
+            width: box.width,
+            items: options.map((o) => ({ label: o.label, checked: o.value === value, run: () => o.value !== value && onChange(o.value) })),
+          });
+        }}
+      >
+        {children ?? <span className="clip">{options.find((o) => o.value === value)?.label ?? value}</span>}
+        <ChevronDown size={16} />
+      </button>
+      <Menu menu={menu} onClose={() => setMenu(null)} />
+    </>
+  );
+}
+
 export function KeyValue({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="kv">
@@ -174,22 +261,24 @@ export function Modal({
 }) {
   const { tr } = useI18n();
   const box = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
+  useLayer(onClose);
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
     const target = box.current?.querySelector<HTMLElement>('.modal-body input, .modal-body textarea, footer .primary');
     (target ?? box.current)?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      before?.focus();
-    };
   }, []);
-  return (
-    <div className="backdrop">
-      <div ref={box} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+  return createPortal(
+    <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: 0.18 }}>
+      <motion.div
+        ref={box}
+        tabIndex={-1}
+        className={`modal ${wide ? 'wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        initial={{ y: 32, scale: 0.94 }}
+        animate={{ y: 0, scale: 1 }}
+        exit={{ y: 12, scale: 0.97, transition: { duration: 0.15 } }}
+      >
         <header>
           <h2 className="clip">{title}</h2>
           <Button kind="quiet" small icon={tr('关闭', 'Close')} onClick={onClose}>
@@ -198,81 +287,107 @@ export function Modal({
         </header>
         <div className="modal-body">{children}</div>
         {footer && <footer>{footer}</footer>}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 
 export function ConfirmHost() {
   const { tr } = useI18n();
   const [request, setRequest] = useAtom(confirmAtom);
-  if (!request) return null;
   const close = () => setRequest(null);
   return (
-    <Modal
-      title={request.title}
-      onClose={close}
-      footer={
-        <>
-          <Button onClick={close}>{tr('取消', 'Cancel')}</Button>
-          <Button
-            kind="danger"
-            onClick={() => {
-              close();
-              void request.run();
-            }}
-          >
-            {request.action}
-          </Button>
-        </>
-      }
-    >
-      <p className="muted">{request.body}</p>
-    </Modal>
+    <AnimatePresence>
+      {request && (
+        <Modal
+          title={request.title}
+          onClose={close}
+          footer={
+            <>
+              <Button kind="quiet" onClick={close}>
+                {tr('取消', 'Cancel')}
+              </Button>
+              <Button
+                kind="danger"
+                onClick={() => {
+                  close();
+                  void request.run();
+                }}
+              >
+                {request.action}
+              </Button>
+            </>
+          }
+        >
+          <p className="muted">{request.body}</p>
+        </Modal>
+      )}
+    </AnimatePresence>
   );
 }
 
-export type MenuItem = { label: ReactNode; hint?: ReactNode; danger?: boolean; run: () => unknown };
-export type MenuState = { x: number; y: number; items: MenuItem[] };
+export type MenuItem = { label: ReactNode; checked?: boolean; danger?: boolean; run: () => unknown };
+export type MenuState = { x: number; y: number; width?: number; items: MenuItem[] };
 
-export function Menu({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
+function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: menu.x, top: menu.y });
-  useEffect(() => {
-    const rect = box.current?.getBoundingClientRect();
-    if (rect) {
-      setPos({
-        left: Math.max(8, Math.min(menu.x, window.innerWidth - rect.width - 8)),
-        top: Math.max(8, Math.min(menu.y, window.innerHeight - rect.height - 8)),
-      });
-      box.current?.querySelector('button')?.focus();
-    }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menu, onClose]);
+  useLayer(onClose);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    setPos({
+      left: Math.max(8, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8)),
+      top: Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)),
+    });
+    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector('button'))?.focus();
+  }, [menu]);
+  const move = (e: ReactKeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step || !box.current) return;
+    e.preventDefault();
+    const list = [...box.current.querySelectorAll('button')];
+    list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length]?.focus();
+  };
+  const picking = menu.items.some((item) => item.checked !== undefined);
   return (
-    <>
+    <div onClick={(e) => e.stopPropagation()}>
       <div className="shade" onClick={onClose} />
-      <div ref={box} className="menu" role="menu" style={pos}>
+      <motion.div
+        ref={box}
+        className="menu"
+        role="menu"
+        style={{ ...pos, minWidth: menu.width, transformOrigin: 'top' }}
+        initial={{ opacity: 0, scaleY: 0.7, y: -6 }}
+        animate={{ opacity: 1, scaleY: 1, y: 0 }}
+        exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.1 } }}
+        transition={{ type: 'spring', bounce: 0.1, visualDuration: 0.2 }}
+        onKeyDown={move}
+      >
         {menu.items.map((item, i) => (
           <button
             key={i}
             type="button"
-            role="menuitem"
+            role={picking ? 'menuitemradio' : 'menuitem'}
+            aria-checked={picking ? Boolean(item.checked) : undefined}
             className={item.danger ? 'danger' : ''}
             onClick={() => {
               onClose();
               void item.run();
             }}
           >
-            <span className="clip">{item.label}</span>
-            {item.hint}
+            <span className="clip grow">{item.label}</span>
+            {item.checked && <Check size={16} />}
           </button>
         ))}
-      </div>
-    </>
+      </motion.div>
+    </div>
   );
+}
+
+export function Menu({ menu, onClose }: { menu: MenuState | null; onClose: () => void }) {
+  return createPortal(<AnimatePresence>{menu && <MenuBox menu={menu} onClose={onClose} />}</AnimatePresence>, document.body);
 }
 
 export function ToastHost() {
@@ -280,21 +395,24 @@ export function ToastHost() {
   const toasts = useAtomValue(toastsAtom);
   return (
     <div className="toasts" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className="toast">
-          {t.tone === 'success' ? (
-            <Check size={15} color="var(--success)" />
-          ) : t.tone === 'error' ? (
-            <CircleAlert size={15} color="var(--danger)" />
-          ) : (
-            <Info size={15} color="var(--accent)" />
-          )}
-          <span>{t.message}</span>
-          <button type="button" className="muted" aria-label={tr('关闭', 'Close')} onClick={() => dismissToast(t.id)}>
-            <X size={14} />
-          </button>
-        </div>
-      ))}
+      <AnimatePresence mode="popLayout">
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            className={`toast ${t.tone}`}
+            initial={{ opacity: 0, y: 40, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
+          >
+            {t.tone === 'success' ? <Check size={17} /> : t.tone === 'error' ? <CircleAlert size={17} /> : <Info size={17} />}
+            <span>{t.message}</span>
+            <button type="button" aria-label={tr('关闭', 'Close')} onClick={() => dismissToast(t.id)}>
+              <X size={16} />
+            </button>
+          </motion.div>
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

@@ -14,9 +14,8 @@ describe('palette', () => {
   });
 
   it('uses a black background only when asked', () => {
-    expect(computeThemeTokens('calibox', false).surface).toBe('#ffffff');
-    expect(computeThemeTokens('calibox', true).bg).not.toBe('#000000');
-    expect(computeThemeTokens('calibox', true, { pureBlack: true }).bg).toBe('#000000');
+    expect(computeThemeTokens('calibox', true).surface).not.toBe('#000000');
+    expect(computeThemeTokens('calibox', true, { pureBlack: true }).surface).toBe('#000000');
   });
 
   it('meets WCAG 4.5:1 body contrast for all text across all presets', () => {
@@ -27,13 +26,15 @@ describe('palette', () => {
         [true, true],
       ] as const) {
         const t = computeThemeTokens(preset.id, dark, { pureBlack });
-        for (const bg of [t.bg, t.surface, t.surface2]) {
-          expect(contrastRatio(t.text, bg)).toBeGreaterThanOrEqual(4.5);
-          expect(contrastRatio(t.textMuted, bg)).toBeGreaterThanOrEqual(4.5);
+        for (const bg of [t.surface, t.surfaceContainerLow, t.surfaceContainer, t.surfaceContainerHigh]) {
+          expect(contrastRatio(t.onSurface, bg)).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(t.onSurfaceVariant, bg)).toBeGreaterThanOrEqual(4.5);
         }
-        expect(contrastRatio(t.accent, t.surface)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(t.onAccent, t.accent)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(t.onAccentSoft, t.accentSoft)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t.primary, t.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t.onPrimary, t.primary)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t.onPrimaryContainer, t.primaryContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t.onSecondaryContainer, t.secondaryContainer)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t.inverseOnSurface, t.inverseSurface)).toBeGreaterThanOrEqual(4.5);
       }
     }
   });

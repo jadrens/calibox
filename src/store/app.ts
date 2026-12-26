@@ -166,7 +166,6 @@ export const trafficHistoryAtom = atom<TrafficSample[]>([]);
 export const memorySampleAtom = atom<MemorySample>({ inuse: 0, oslimit: 0 });
 export const warningsAtom = atom<RuntimeWarning[]>([]);
 export const profilesAtom = atom<ProfileMeta[] | null>(null);
-export const activeGroupAtom = atom('');
 export const logEntriesAtom = atom<LogEntry[]>([]);
 export const logLevelAtom = atom('info');
 export const logPausedAtom = atom(false);
