@@ -323,6 +323,8 @@ entries = {
     "Calibox/licenses/Wintun-LICENSE.txt": lic_dir / "Wintun-LICENSE.txt",
     "Calibox/licenses/THIRD-PARTY-NOTICES.md": lic_dir / "THIRD-PARTY-NOTICES.md",
 }
+if b"WebView2Loader.dll" in app_exe.read_bytes():
+    entries["Calibox/WebView2Loader.dll"] = app_exe.with_name("WebView2Loader.dll")
 with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
     for arcname, src in entries.items():
         if not src.is_file():
