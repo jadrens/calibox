@@ -24,7 +24,7 @@ if [ "$format" = AppImage ]; then
   export APPIMAGE_EXTRACT_AND_RUN=1
 else
   /usr/lib/calibox/calibox-core -V
-  ! ldd /usr/bin/calibox-desktop | grep 'not found'
+  if ldd /usr/bin/calibox-desktop | grep 'not found'; then exit 1; fi
 fi
 
 useradd -m tester

@@ -12,5 +12,5 @@ adb shell am start -W -n "$app/dev.calibox.android.app.MainActivity"
 sleep 15
 adb exec-out screencap -p > shots/android.png
 adb logcat -d > shots/logcat.txt
-! grep -A20 'FATAL EXCEPTION' shots/logcat.txt
+if grep -A20 'FATAL EXCEPTION' shots/logcat.txt; then exit 1; fi
 adb shell pidof "$app"
