@@ -734,6 +734,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     }
 
     if let Some(watched_pid) = pid {
+        platform::write_verified_pid_file(&state.paths.core_pid_file(), watched_pid);
         spawn_unexpected_exit_watcher(app.clone(), watched_pid);
     }
 
