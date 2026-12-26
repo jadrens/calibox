@@ -1033,7 +1033,10 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
 
 #[cfg(test)]
 mod check_tests {
-    use super::{check_error_detail, exit_reason, without_privilege_errors};
+    use super::{
+        check_error_detail, exit_reason, geodata_download, without_privilege_errors,
+        GeodataDownload,
+    };
 
     #[test]
     fn import_check_ignores_missing_privileges() {
