@@ -8,6 +8,11 @@ core=$(adb shell "ls /data/app/*/$app-*/lib/*/libcalibox.so 2>/dev/null || true"
 [ -n "$core" ] || core=$(adb shell pm path "$app" | sed 's/^package://; s#/base.apk.*#/lib/x86_64/libcalibox.so#' | tr -d '\r')
 adb shell "$core" -V | grep calibox-core
 # A new installation has no rule databases, so the check has to download the ones the rules need.
+# The emulator can be up before it can look up names.
+for _ in {1..30}; do
+  if adb shell ping -c 1 -W 1 cdn.jsdelivr.net 2>&1 | grep '^PING'; then break; fi
+  sleep 2
+done
 work=/data/local/tmp/calibox
 adb shell mkdir -p "$work"
 adb push tools/rules.yaml "$work/config.yaml"
