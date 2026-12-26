@@ -6,6 +6,7 @@ import type {
   CoreStatus,
   CoreUpdate,
   DeepLinkImportPayload,
+  GeodataDownload,
   PlatformInfo,
   ProfileMeta,
   SystemProxyStatus,
@@ -183,6 +184,7 @@ export const logPausedAtom = atom(false);
 export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);
+export const geodataDownloadAtom = atom<GeodataDownload | null>(null);
 
 export function notify(message: string, tone: ToastItem['tone'] = 'info', duration = tone === 'error' ? 9000 : 3200, link?: ToastLink): void {
   const store = getDefaultStore();

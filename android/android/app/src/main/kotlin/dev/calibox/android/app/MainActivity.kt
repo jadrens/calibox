@@ -25,6 +25,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.*
+import dev.calibox.android.GeoDownload
 import dev.calibox.android.Lang
 import dev.calibox.android.PanelActivity
 import dev.calibox.android.R
@@ -275,9 +276,49 @@ class MainActivity : Activity() {
         return false
     }
 
+    /** While the core downloads a database for the rules, starting it takes longer. */
+    var downloading: Boolean = false
+        private set
+    private var downloadBar: View? = null
+    private var downloadText: TextView? = null
+    private var downloadProgress: ProgressBar? = null
+    private val downloads = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = showDownload(GeoDownload.from(intent))
+    }
+
+    private fun buildDownloadBar(): View {
+        val bar = Ui.vertical(this)
+        bar.setPadding(Ui.dp(this, 20f), Ui.dp(this, 4f), Ui.dp(this, 20f), Ui.dp(this, 8f))
+        downloadText = Ui.text(this, "", 13f, R.color.app_on_surface)
+        bar.addView(downloadText, Ui.matchWidth())
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        val primary = ColorStateList.valueOf(Ui.color(this, R.color.app_primary))
+        progress.max = 1000
+        progress.progressTintList = primary
+        progress.indeterminateTintList = primary
+        bar.addView(progress, Ui.margins(Ui.matchWidth(), this, 0f, 6f, 0f, 0f))
+        downloadProgress = progress
+        bar.visibility = View.GONE
+        downloadBar = bar
+        return bar
+    }
+
+    private fun showDownload(progress: GeoDownload?) {
+        downloading = progress != null
+        downloadBar?.visibility = if (progress != null) View.VISIBLE else View.GONE
+        if (progress == null) return
+        downloadText?.text = progress.text()
+        downloadProgress?.isIndeterminate = progress.total <= 0
+        if (progress.total > 0) downloadProgress?.progress = (progress.received * 1000 / progress.total).toInt()
+    }
+
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onResume() {
         super.onResume()
         resumed = true
+        val filter = android.content.IntentFilter(GeoDownload.ACTION)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloads, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(downloads, filter)
         if (current >= 0) pages[current].onShow()
         main.removeCallbacks(statusPoll)
         main.post(statusPoll)
@@ -285,6 +326,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        unregisterReceiver(downloads)
+        showDownload(null)
         main.removeCallbacks(statusPoll)
         if (current >= 0) pages[current].onHide()
         super.onPause()
@@ -794,6 +837,7 @@ class MainActivity : Activity() {
         actions = Ui.horizontal(this)
         header!!.addView(actions, Ui.wrap())
         root.addView(header, Ui.matchWidth())
+        root.addView(buildDownloadBar(), Ui.matchWidth())
 
         // The navigation floats over the content, which scrolls on underneath it.
         val body = FrameLayout(this)

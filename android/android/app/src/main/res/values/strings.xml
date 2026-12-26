@@ -513,6 +513,7 @@
     <string name="profile_with_headers">With headers: %s</string>
     <string name="profile_stage_connecting">Connecting…</string>
     <string name="profile_stage_reading">Reading file…</string>
+    <string name="geo_downloading">Downloading rule database %1$s  %2$s</string>
     <string name="profile_stage_downloading">Downloading…</string>
     <string name="profile_stage_checking">Checking with the kernel…</string>
     <string name="profile_stage_reloading">Reloading the core…</string>

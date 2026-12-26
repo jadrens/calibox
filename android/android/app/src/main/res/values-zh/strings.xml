@@ -500,6 +500,7 @@
     <string name="profile_with_headers">附加请求头：%s</string>
     <string name="profile_stage_connecting">正在连接…</string>
     <string name="profile_stage_reading">正在读取文件…</string>
+    <string name="geo_downloading">正在下载规则数据库 %1$s  %2$s</string>
     <string name="profile_stage_downloading">正在下载…</string>
     <string name="profile_stage_checking">正在用内核检查…</string>
     <string name="profile_stage_reloading">正在重载内核…</string>

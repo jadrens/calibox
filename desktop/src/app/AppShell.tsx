@@ -21,6 +21,7 @@ import {
   attempt,
   captureActiveAtom,
   coreStatusAtom,
+  geodataDownloadAtom,
   logEntriesAtom,
   logLevelAtom,
   logPausedAtom,
@@ -71,6 +72,7 @@ function useBackendState() {
   const setMode = useSetAtom(outboundModeAtom);
   const setLinks = useSetAtom(pendingDeepLinkQueueAtom);
   const setProfiles = useSetAtom(profilesAtom);
+  const setGeodata = useSetAtom(geodataDownloadAtom);
   const text = useRef(tr);
   text.current = tr;
 
@@ -100,11 +102,7 @@ function useBackendState() {
     track(tauriApi.onTunStatusChanged(setTun));
     track(tauriApi.onDeepLinkImport(enqueue));
     track(tauriApi.onProfilesUpdated(() => void loadProfiles()));
-    track(
-      tauriApi.onGeodataDownload((name) =>
-        notify(text.current(`首次使用，正在下载 ${name}`, `First use, downloading ${name}`)),
-      ),
-    );
+    track(tauriApi.onGeodataDownload(setGeodata));
     track(
       tauriApi.onOutboundModeChanged(({ mode }) => {
         const next = mode?.toLowerCase();

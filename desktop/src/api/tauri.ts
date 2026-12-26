@@ -15,6 +15,7 @@ import {
   type CoreUpdate,
   type CreateSubscriptionProfileInput,
   type DeepLinkImportPayload,
+  type GeodataDownload,
   type ImportLocalProfileInput,
   type LogTailResult,
   type OutboundIpInfo,
@@ -127,8 +128,8 @@ export const tauriApi = {
     listen<TunStatus>(TAURI_EVENTS.TUN_STATUS_CHANGED, (e) => handler(e.payload)),
   onTunPrivilegeRequired: (handler: () => void): Promise<UnlistenFn> =>
     listen(TAURI_EVENTS.TUN_PRIVILEGE_REQUIRED, () => handler()),
-  onGeodataDownload: (handler: (name: string) => void): Promise<UnlistenFn> =>
-    listen<string>(TAURI_EVENTS.GEODATA_DOWNLOAD, (e) => handler(e.payload)),
+  onGeodataDownload: (handler: (progress: GeodataDownload | null) => void): Promise<UnlistenFn> =>
+    listen<GeodataDownload | null>(TAURI_EVENTS.GEODATA_DOWNLOAD, (e) => handler(e.payload)),
   onDeepLinkImport: (handler: (p: DeepLinkImportPayload) => void): Promise<UnlistenFn> =>
     listen<DeepLinkImportPayload>(TAURI_EVENTS.DEEP_LINK_IMPORT, (e) => handler(e.payload)),
   onOutboundModeChanged: (handler: (p: { mode: string }) => void): Promise<UnlistenFn> =>

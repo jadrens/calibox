@@ -1263,7 +1263,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                         if (!target(status)) activity.toast(activity.getString(R.string.status_wait_timeout))
                         return@Done
                     }
-                    waitForState(target, stillDown, attempt + 1, fast)
+                    waitForState(target, stillDown, if (activity.downloading) attempt else attempt + 1, fast)
                 })
         }, delayMs)
     }

@@ -195,7 +195,7 @@ class VpnCoreService : VpnService() {
         }
     }
 
-    private fun startingNotification(): Notification? {
+    private fun startingNotification(detail: String? = null): Notification? {
         StatusService.createChannel(this)
         val open = PendingIntent.getActivity(
             this, 3,
@@ -205,11 +205,20 @@ class VpnCoreService : VpnService() {
         return Notification.Builder(this, StatusService.CHANNEL)
             .setSmallIcon(R.drawable.ic_calibox_status)
             .setContentTitle(getString(R.string.app_name) + " · " + getString(R.string.vpn_notif_starting))
+            .setContentText(detail)
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
+    }
+
+    private fun showDownload(progress: GeoDownload) {
+        synchronized(lock) {
+            if (!activeWorker()) return
+            getSystemService<NotificationManager?>(NotificationManager::class.java)!!
+                .notify(StatusService.NOTIFICATION_ID, startingNotification(progress.text()))
+        }
     }
 
     /**
@@ -242,7 +251,12 @@ class VpnCoreService : VpnService() {
                 val answered: Boolean
                 try {
                     val withTun = synchronized(lock) { tun != null }
-                    val controller = VpnCore.writeLaunchConfig(this, withTun)
+                    val controller = try {
+                        GeoDownload.listener = { progress -> if (progress != null) showDownload(progress) }
+                        VpnCore.writeLaunchConfig(this, withTun)
+                    } finally {
+                        GeoDownload.listener = null
+                    }
                     process = launch(controller, withTun)
                     answered = waitForApi(process, controller, withTun)
                 } catch (e: IOException) {

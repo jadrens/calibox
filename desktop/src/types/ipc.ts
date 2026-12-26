@@ -12,6 +12,13 @@ export const TAURI_EVENTS = {
   TRAY_COPY_PROXY_ENV: 'tray-copy-proxy-env',
 } as const;
 
+export interface GeodataDownload {
+  name: string;
+  received: number;
+  /** 0 if it is not known. */
+  total: number;
+}
+
 export type CoreRunState = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
 export type CloseAction = 'hide' | 'light' | 'detach' | 'quit';
 export type ThemeMode = 'system' | 'light' | 'dark';

@@ -601,6 +601,11 @@ object VpnCore {
         return if (file != null && file.isFile()) "${file.lastModified()}:${file.length()}" else "missing"
     }
 
+    private fun geoFiles(context: Context): String {
+        val names = workDir(context).list().orEmpty().map { it.lowercase() }
+        return listOf("geoip.dat", "geosite.dat", "asn.mmdb").filter { it in names }.joinToString(",")
+    }
+
     @Throws(IOException::class)
     fun writeLaunchConfig(context: Context, tun: kotlin.Boolean): ControllerInfo {
         val output = launchConfig(context)
@@ -611,6 +616,8 @@ object VpnCore {
             "ov=${fileStamp(override)}",
             "opt=${fileStamp(optionsFile(context))}",
             "bin=${fileStamp(kernel(context))}",
+            // Without its databases the profile is prepared again, which downloads them.
+            "geo=${geoFiles(context)}",
             "tun=${if (tun) 1 else 0}"
         ).joinToString("|")
         val stampFile = File(dir(context), "launch_config.stamp")
@@ -814,16 +821,30 @@ object VpnCore {
     ): String {
         val builder = ProcessBuilder(*command).directory(context.getCacheDir()).redirectErrorStream(true)
         builder.environment().putAll(env)
+        builder.environment().put("NO_COLOR", "1")
         val process = builder.start()
+        var downloading = false
         val output = ByteArrayOutputStream()
         val reader = Thread(Runnable {
             try {
                 process.getInputStream().use { input ->
                     val buffer = ByteArray(4096)
+                    val line = ByteArrayOutputStream()
                     var count: Int
                     while ((input.read(buffer).also { count = it }) != -1) {
                         synchronized(output) {
                             if (output.size() < 1024 * 1024) output.write(buffer, 0, count)
+                        }
+                        for (i in 0 until count) {
+                            if (buffer[i] != '\n'.code.toByte()) {
+                                if (line.size() < 4096) line.write(buffer[i].toInt())
+                                continue
+                            }
+                            GeoDownload.parse(line.toString("UTF-8"))?.let {
+                                downloading = true
+                                GeoDownload.report(context, it)
+                            }
+                            line.reset()
                         }
                     }
                 }
@@ -841,6 +862,8 @@ object VpnCore {
             process.destroyForcibly()
             Thread.currentThread().interrupt()
             throw IOException(Lang.text(R.string.err_command_interrupted), e)
+        } finally {
+            if (downloading) GeoDownload.report(context, null)
         }
         val text: String
         synchronized(output) {

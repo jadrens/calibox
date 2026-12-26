@@ -227,7 +227,32 @@ fn check_error_detail(stderr: &str, stdout: &str) -> String {
         .join(": ")
 }
 
-/// Collects the output and tells the window when the core downloads a database for the rules.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct GeodataDownload {
+    name: String,
+    received: u64,
+    /// 0 if it is not known.
+    total: u64,
+}
+
+/// Reads the progress of a database download from a log line of the core.
+fn geodata_download(line: &str) -> Option<GeodataDownload> {
+    let (_, fields) = line.split_once("downloading a missing database")?;
+    let field = |name: &str| {
+        fields
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix(name)?.strip_prefix('='))
+            .map(|value| value.trim_matches('"'))
+    };
+    let number = |name| field(name).and_then(|value| value.parse().ok());
+    Some(GeodataDownload {
+        name: field("file")?.to_string(),
+        received: number("received").unwrap_or(0),
+        total: number("total").unwrap_or(0),
+    })
+}
+
+/// Collects the output and tells the window how far the core is with a database for the rules.
 async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>) -> String {
     let mut text = String::new();
     let Some(pipe) = pipe else {
@@ -241,9 +266,8 @@ async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>
         .is_ok_and(|n| n > 0)
     {
         let part = String::from_utf8_lossy(&line);
-        if let Some((_, rest)) = part.split_once("downloading a missing database") {
-            let name = rest.split('=').next_back().unwrap_or_default();
-            let _ = app.emit("geodata-download", name.trim().trim_matches('"'));
+        if let Some(progress) = geodata_download(&part) {
+            let _ = app.emit("geodata-download", Some(progress));
         }
         text.push_str(&part);
         line.clear();
@@ -279,6 +303,7 @@ async fn check_config(
         read_check_output(app, stderr),
         child.wait()
     );
+    let _ = app.emit("geodata-download", None::<GeodataDownload>);
     if status.map_err(failed)?.success() {
         return Ok(());
     }
@@ -1029,6 +1054,20 @@ mod check_tests {
         let reason = exit_reason(&log, 11, &config, false).unwrap();
         std::fs::remove_file(&log).unwrap();
         assert!(reason.contains(&address), "{reason}");
+    }
+
+    #[test]
+    fn reads_the_progress_of_a_database_download() {
+        let line = "2026-12-27T03:56:20Z  INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=1024 total=4096\n";
+        assert_eq!(
+            geodata_download(line),
+            Some(GeodataDownload {
+                name: "geosite.dat".to_string(),
+                received: 1024,
+                total: 4096
+            })
+        );
+        assert_eq!(geodata_download("INFO database installed file=\"a\""), None);
     }
 
     #[test]

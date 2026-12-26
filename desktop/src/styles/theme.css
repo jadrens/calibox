@@ -1301,6 +1301,23 @@ textarea.input {
   color: var(--inverse-primary);
 }
 
+.toast-download {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+}
+
+.toast-download progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--inverse-primary);
+}
+
+.toast-download small {
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
 .toast-link {
   flex: none;
   color: var(--inverse-primary);

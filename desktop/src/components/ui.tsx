@@ -1,11 +1,12 @@
 import { useAtom, useAtomValue } from 'jotai';
-import { Check, ChevronDown, CircleAlert, Info, Search, X } from 'lucide-react';
+import { Check, ChevronDown, CircleAlert, Download, Info, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useCore } from '~/app/useCore';
 import { useI18n } from '~/i18n';
-import { confirmAtom, dismissToast, toastsAtom } from '~/store/app';
+import { confirmAtom, dismissToast, geodataDownloadAtom, toastsAtom } from '~/store/app';
+import { formatBytes } from '~/utils/format';
 
 const layers: Array<() => void> = [];
 window.addEventListener('keydown', (e) => {
@@ -407,9 +408,31 @@ export function Menu({ menu, onClose }: { menu: MenuState | null; onClose: () =>
 export function ToastHost() {
   const { tr } = useI18n();
   const toasts = useAtomValue(toastsAtom);
+  const geodata = useAtomValue(geodataDownloadAtom);
   return (
     <div className="toasts" aria-live="polite">
       <AnimatePresence mode="popLayout">
+        {geodata && (
+          <motion.div
+            key="geodata"
+            layout
+            className="toast info"
+            initial={{ opacity: 0, y: 40, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
+          >
+            <Download size={17} />
+            <div className="toast-download">
+              <span>{tr(`正在下载规则数据库 ${geodata.name}`, `Downloading rule database ${geodata.name}`)}</span>
+              <progress max={geodata.total || undefined} value={geodata.total ? geodata.received : undefined} />
+              <small>
+                {geodata.received > 0
+                  ? formatBytes(geodata.received) + (geodata.total ? ` / ${formatBytes(geodata.total)}` : '')
+                  : tr('正在连接…', 'Connecting…')}
+              </small>
+            </div>
+          </motion.div>
+        )}
         {toasts.map((t) => (
           <motion.div
             key={t.id}
