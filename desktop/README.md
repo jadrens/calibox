@@ -64,21 +64,21 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 `package.json` (`"version"`) is the single version source of truth across the frontend, `Cargo.toml` (`build.rs` check), `tauri.conf.json`, and release artifact filenames.
 
-Both local builds and GitHub Actions CI use `scripts/build-release.sh` and output artifacts plus `SHA256SUMS` to `dist-release/`:
+Run these from `desktop/`. Both local builds and GitHub Actions use `scripts/build-release.sh` and output artifacts plus `SHA256SUMS` to `dist-release/`:
 
 ```bash
 # Build Linux packages (deb, rpm, and AppImage when linuxdeploy/FUSE is available)
-bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core
+bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../../calibox-core
 
 # Bundle a static core that does not depend on the build host's glibc version
 CALIBOX_CORE_TARGET=x86_64-unknown-linux-musl \
-  bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core
+  bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../../calibox-core
 
 # Reuse an already-compiled calibox-core binary
-bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../calibox-core --use-existing-core
+bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../../calibox-core --use-existing-core
 
 # Build Windows NSIS installer + portable zip (run on Windows x86_64 with MSVC + NASM + Python 3)
-bash scripts/build-release.sh --platform windows --arch x86_64 --core-dir ../calibox-core
+bash scripts/build-release.sh --platform windows --arch x86_64 --core-dir ../../calibox-core
 ```
 
 ### Optional Release Signing Environment Variables

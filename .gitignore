@@ -1,0 +1,16 @@
+/worktree/
+.ai-data/
+.ai-criteria/
+.agents/
+.claude/
+.codex/
+.idea/
+.vscode/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.log
+.DS_Store
+Thumbs.db

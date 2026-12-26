@@ -1,21 +1,43 @@
 name: Android
+
 on:
   push:
+    branches: ['**']
+    paths: ['android/**', '.github/workflows/android.yml']
   pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
-    inputs:
-      release:
-        description: Build a signed release with configured repository secrets
-        type: boolean
-        default: false
+
 permissions:
   contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CALIBOX_CORE_REF: 5c68daf7be386b6d96b0f7341bca75f53d5566e1
+  RUST_VERSION: 1.96.0
+  CARGO_TERM_COLOR: never
+
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: calibox/android
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: calibox
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jadrens/calibox-core
+          ref: ${{ env.CALIBOX_CORE_REF }}
+          path: calibox-core
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,7 +49,17 @@ jobs:
         with:
           packages: platform-tools
       - name: Install pinned Android toolchain
-        run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+        working-directory: ${{ github.workspace }}
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: calibox-core
+          key: android-core
       - name: Install Kotlin compiler for host tests
         working-directory: ${{ runner.temp }}
         run: |
@@ -40,6 +72,7 @@ jobs:
       - name: Build from clean checkout
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
+          CARGO_BUILD_JOBS: '4'
         run: ./build.sh
       - name: Lint and verify packaged payload
         run: |
@@ -53,26 +86,12 @@ jobs:
             exit 1
           fi
           grep -F 'Required payload missing' missing-payload.log
-      - name: Signed release
-        if: github.event_name == 'workflow_dispatch' && inputs.release
-        env:
-          KEYSTORE_BASE64: ${{ secrets.CALIBOX_KEYSTORE_BASE64 }}
-          CALIBOX_KEYSTORE: ${{ runner.temp }}/calibox-release.keystore
-          CALIBOX_STORE_PASSWORD: ${{ secrets.CALIBOX_STORE_PASSWORD }}
-          CALIBOX_KEY_ALIAS: ${{ secrets.CALIBOX_KEY_ALIAS }}
-          CALIBOX_KEY_PASSWORD: ${{ secrets.CALIBOX_KEY_PASSWORD }}
-        run: |
-          test -n "$KEYSTORE_BASE64"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CALIBOX_KEYSTORE"
-          ./android/gradlew -p android :app:assembleRelease --no-daemon
-          install -m 644 android/app/build/outputs/apk/release/app-release.apk dist/calibox-release.apk
-          python3 tools/verify_apk.py dist/calibox-release.apk
       - name: Artifact checksums
         run: sha256sum dist/*.apk > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: calibox-arm64
           path: |
-            dist/*.apk
-            dist/SHA256SUMS
-            android/app/build/reports/lint-results-debug.*
+            calibox/android/dist/*.apk
+            calibox/android/dist/SHA256SUMS
+            calibox/android/android/app/build/reports/lint-results-debug.*

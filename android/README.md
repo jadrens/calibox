@@ -37,16 +37,16 @@ calibox 将 Rust 编写的 [calibox-core](https://github.com/jadrens/calibox-cor
 
 构建需要 JDK 21、Python 3.12、带 `aarch64-linux-android` target 的 Rust 工具链、Android SDK Platform 35、Build Tools 36.0.0、Android NDK、CMake 与 Ninja，并将它们加入 `PATH`。首次构建需要联网。
 
-[tools/build_core.py](tools/build_core.py) 默认从同级目录 `../../calibox-core`（相对于仓库内 `tools/` 即仓库旁边的 `../calibox-core`）读取 Rust 内核源码；如需指定其他路径，可先单独运行 `python3 tools/build_core.py --source <calibox-core路径>`：
+[tools/build_core.py](tools/build_core.py) 默认从本仓库旁边的 `calibox-core` 目录读取 Rust 内核源码；如需指定其他路径，可先单独运行 `python3 tools/build_core.py --source <calibox-core路径>`：
 
 ```sh
 git clone https://github.com/jadrens/calibox-core.git
 git clone https://github.com/jadrens/calibox.git
-cd calibox
+cd calibox/android
 sdkmanager 'platforms;android-35' 'build-tools;36.0.0'
 export ANDROID_HOME=/path/to/android-sdk
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<version>"
-python3 tools/build_core.py --source ../calibox-core
+python3 tools/build_core.py --source ../../calibox-core
 ./build.sh
 ```
 

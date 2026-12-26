@@ -37,16 +37,16 @@ Requires **Android 8.0 (API 26) or later** on an **arm64-v8a** device.
 
 Building requires JDK 21, Python 3.12, Rust with the `aarch64-linux-android` target, Android SDK Platform 35, Build Tools 36.0.0, Android NDK, CMake, and Ninja on your `PATH`. The first build requires network access.
 
-[`tools/build_core.py`](../../tools/build_core.py) expects the `calibox-core` Rust workspace alongside the repository parent directory by default; pass `--source` to point it elsewhere:
+[`tools/build_core.py`](../../tools/build_core.py) expects the `calibox-core` checkout next to this repository by default; pass `--source` to point it elsewhere:
 
 ```sh
 git clone https://github.com/jadrens/calibox-core.git
 git clone https://github.com/jadrens/calibox.git
-cd calibox
+cd calibox/android
 sdkmanager 'platforms;android-35' 'build-tools;36.0.0'
 export ANDROID_HOME=/path/to/android-sdk
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<version>"
-python3 tools/build_core.py --source ../calibox-core
+python3 tools/build_core.py --source ../../calibox-core
 ./build.sh
 ```
 
