@@ -357,19 +357,7 @@ pub async fn probe_connectivity(
 
 #[tauri::command]
 pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<ResourceFileInfo>> {
-    const FILES: &[&str] = &[
-        "geoip.dat",
-        "geosite.dat",
-        "ASN.mmdb",
-        "select.db",
-        "route.db",
-        "config.db",
-        "history.db",
-        "stat.db",
-        "mitm.db",
-        "cert.db",
-        "capture.db",
-    ];
+    const FILES: &[&str] = &["geoip.dat", "geosite.dat", "ASN.mmdb"];
     let mut results = Vec::with_capacity(FILES.len());
     for name in FILES {
         let path = state.paths.work_dir.join(name);

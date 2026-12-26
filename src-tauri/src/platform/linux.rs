@@ -345,12 +345,27 @@ pub fn remove_core_privileges(
     Err(ElevationError::UnsupportedOperation)
 }
 
+fn own_command_path(pid: u32) -> Option<PathBuf> {
+    let owner = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
+    if owner != std::fs::metadata("/proc/self").ok()?.uid() {
+        return None;
+    }
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let command = raw.split(|byte| *byte == 0).next()?;
+    let path = PathBuf::from(std::str::from_utf8(command).ok()?);
+    path.is_absolute().then_some(path)
+}
+
 pub fn inspect_process_identity(pid: u32) -> Option<ProcessIdentity> {
     if pid == 0 {
         return None;
     }
-    let exe_link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-    let raw_exe = exe_link.to_string_lossy();
+    let exe = match std::fs::read_link(format!("/proc/{pid}/exe")) {
+        Ok(exe) => exe,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => own_command_path(pid)?,
+        Err(_) => return None,
+    };
+    let raw_exe = exe.to_string_lossy();
     let exe_path = strip_linux_deleted_exe_suffix(&raw_exe).to_string();
     let stat_raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let start_ticks = parse_linux_proc_stat_starttime(&stat_raw)?;

@@ -437,7 +437,7 @@ function CoreSettings() {
       </section>
       <section className="section">
         <div className="subhead">
-          {tr('数据文件', 'Data files')}
+          {tr('IP 和域名数据', 'IP and domain data')}
           <Button small disabled={!running} onClick={() => void change(() => caliboxApi.upgradeGeo(api), tr('已更新', 'Updated'))}>
             {tr('更新', 'Update')}
           </Button>
@@ -445,7 +445,7 @@ function CoreSettings() {
         {files.map((f) => (
           <div key={f.name} className="line">
             <span className="grow clip">{f.name}</span>
-            {f.exists ? <span className="muted num">{formatBytes(f.byteSize)}</span> : <Tag>{tr('用到时下载', 'Downloaded when needed')}</Tag>}
+            {f.exists ? <span className="muted num">{formatBytes(f.byteSize)}</span> : <Tag>{tr('还没下载，用到时自动下载', 'Not downloaded yet, fetched when needed')}</Tag>}
           </div>
         ))}
       </section>
