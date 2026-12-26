@@ -1,9 +1,9 @@
 // Launcher for VPN mode without root. Android's ProcessBuilder closes every descriptor above
 // stderr in the child, so the VpnService TUN cannot be inherited directly. This program listens
 // on an abstract socket, takes the TUN over SCM_RIGHTS from the app, places it on fd 3 and
-// execs mihomo, whose generated profile sets `tun.file-descriptor: 3`.
+// execs calibox-core, whose generated profile sets `tun.file-descriptor: 3`.
 //
-// Usage: mihomo-vpn-exec <abstract-socket-name> <mihomo> [mihomo args...]
+// Usage: calibox-vpn-exec <abstract-socket-name> <calibox-core> [args...]
 
 #include <errno.h>
 #include <fcntl.h>
@@ -25,7 +25,7 @@ constexpr int kTunFd = 3;
 constexpr int kAcceptTimeoutMs = 10000;
 
 int fail(const char* what) {
-    fprintf(stderr, "mihomo-vpn-exec: %s: %s\n", what, strerror(errno));
+    fprintf(stderr, "calibox-vpn-exec: %s: %s\n", what, strerror(errno));
     return 1;
 }
 
@@ -93,10 +93,10 @@ int receive_fd(int client) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <abstract-socket> <mihomo> [args...]\n", argv[0]);
+        fprintf(stderr, "usage: %s <abstract-socket> <calibox-core> [args...]\n", argv[0]);
         return 2;
     }
-    // Survives the exec below, so mihomo dies with the app thread that started it.
+    // Survives the exec below, so calibox-core dies with the app thread that started it.
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     if (getppid() == 1) return 1;
 
@@ -135,5 +135,5 @@ int main(int argc, char** argv) {
     }
 
     execv(argv[2], argv + 2);
-    return fail("exec mihomo");
+    return fail("exec calibox-core");
 }

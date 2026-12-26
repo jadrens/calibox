@@ -1,12 +1,11 @@
 #!/system/bin/sh
 DIR=/data/adb/calibox
-BRIDGE=dev.calibox.tsu:bridge
+SERVICE=dev.calibox.tsu:service
 "$DIR/caliboxd" --stop >/dev/null 2>&1 || :
-[ -x "$DIR/mihomod" ] && "$DIR/mihomod" --stop >/dev/null 2>&1 || :
 rm -f "$DIR/.enabled" || exit 1
 
 still_running() {
-    for NAME in caliboxd mihomod calibox-core mihomo "$BRIDGE"; do
+    for NAME in caliboxd calibox-core "$SERVICE"; do
         PIDS=$(pidof "$NAME" 2>/dev/null)
         [ -n "$PIDS" ] && return 0
     done
@@ -27,7 +26,7 @@ while [ "$i" -lt "$TRIES" ] && still_running; do
     i=$((i + 1))
 done
 
-for NAME in caliboxd mihomod calibox-core mihomo "$BRIDGE"; do
+for NAME in caliboxd calibox-core "$SERVICE"; do
     PIDS=$(pidof "$NAME" 2>/dev/null)
     [ -z "$PIDS" ] || kill -9 $PIDS 2>/dev/null
 done

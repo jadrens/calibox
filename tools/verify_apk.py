@@ -38,12 +38,12 @@ def verify(path):
             if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != 183:
                 raise ValueError('Not an arm64 ELF: ' + name)
         core_bytes = apk.read('lib/arm64-v8a/libcalibox.so')
-        if b'calibox-bridge-v1' not in core_bytes and b'mihomod-bridge-v1' not in core_bytes:
-            raise ValueError('Bundled core lacks the VPN protection/profile bridge')
+        if b'protect,profile-defaults,geox' not in core_bytes:
+            raise ValueError('Bundled core lacks Android VPN/profile support')
         for payload_text in ('assets/payload/config.json', 'assets/payload/start.sh', 'assets/payload/stop.sh'):
             text = apk.read(payload_text).decode('utf-8', errors='replace')
-            if '/data/adb/mihomo' in text:
-                raise ValueError(f'{payload_text} still references /data/adb/mihomo')
+            if '/data/adb/calibox' not in text:
+                raise ValueError(f'{payload_text} missing /data/adb/calibox')
             if payload_text != 'assets/payload/start.sh':
                 if 'dev.calibox.tsu' not in text:
                     raise ValueError(f'{payload_text} missing dev.calibox.tsu')

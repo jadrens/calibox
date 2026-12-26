@@ -51,12 +51,12 @@ constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/caliboxd";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/caliboxd/cgroup.procs";
 constexpr char kControlSocketName[] = "caliboxd-control-v1";
-constexpr char kBridgeAliveSocket[] = "dev.calibox.tsu.7f3c91.alive";
+constexpr char kServiceAliveSocket[] = "dev.calibox.tsu.7f3c91.alive";
 constexpr const char* kPanelFile = "/data/user/0/dev.calibox.tsu/files/panel.json";
-constexpr const char* kBridgeData = "/data/user/0/dev.calibox.tsu";
-constexpr const char* kBridgeComponent = "dev.calibox.tsu/dev.mihomod.bridge.BridgeService";
-// BridgeService runs in its own process so stopping it leaves the app UI alone.
-constexpr const char* kBridgeProcess = "dev.calibox.tsu:bridge";
+constexpr const char* kAppData = "/data/user/0/dev.calibox.tsu";
+constexpr const char* kServiceComponent = "dev.calibox.tsu/dev.calibox.android.StatusService";
+// StatusService runs in its own process so stopping it leaves the app UI alone.
+constexpr const char* kServiceProcess = "dev.calibox.tsu:service";
 
 volatile sig_atomic_t stopping = 0;
 
@@ -77,7 +77,7 @@ struct Config {
     std::string profile = "/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml";
     std::string dashboard_url = "https://cdash.koi.ci";
     int watchdog_ms = 1000;
-    int mihomo_restart_ms = 1000;
+    int core_restart_ms = 1000;
     int app_start_grace_ms = 3000;
     int notification_refresh_ms = 2000;
 };
@@ -119,8 +119,8 @@ Config load_config() {
     read_string(settings, "dashboard_url", config.dashboard_url);
     config.watchdog_ms = read_interval(
             settings, "watchdog_interval_ms", config.watchdog_ms);
-    config.mihomo_restart_ms = read_interval(
-            settings, "mihomo_restart_delay_ms", config.mihomo_restart_ms);
+    config.core_restart_ms = read_interval(
+            settings, "core_restart_delay_ms", config.core_restart_ms);
     config.app_start_grace_ms = read_interval(
             settings, "app_start_grace_ms", config.app_start_grace_ms);
     config.notification_refresh_ms = read_interval(
@@ -330,22 +330,22 @@ bool copy_selinux_label(const char* primary_src, const char* fallback_src, const
     return setxattr(dst_path, "security.selinux", label, static_cast<size_t>(length), 0) == 0;
 }
 
-uid_t bridge_uid() {
+uid_t app_uid() {
     struct stat info {};
-    return lstat(kBridgeData, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid >= 10000
+    return lstat(kAppData, &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid >= 10000
             ? info.st_uid : static_cast<uid_t>(-1);
 }
 
 bool write_app_config(const Config& config, const DashboardConfig& dashboard) {
-    const uid_t uid = bridge_uid();
+    const uid_t uid = app_uid();
     if (uid == static_cast<uid_t>(-1)) return false;
 
-    const std::string files = std::string(kBridgeData) + "/files";
+    const std::string files = std::string(kAppData) + "/files";
     if (mkdir(files.c_str(), 0700) != 0 && errno != EEXIST) return false;
     struct stat info {};
     if (lstat(files.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) return false;
     if (info.st_uid != uid && chown(files.c_str(), uid, uid) != 0) return false;
-    (void)copy_selinux_label(kBridgeData, nullptr, files.c_str());
+    (void)copy_selinux_label(kAppData, nullptr, files.c_str());
 
     const std::string payload = Json{{"base_url", config.dashboard_url},
                                      {"hostname", "127.0.0.1"},
@@ -362,7 +362,7 @@ bool write_app_config(const Config& config, const DashboardConfig& dashboard) {
     if (ok) ok = write_all(fd, payload);
     if (ok) ok = fsync(fd) == 0;
     if (close(fd) != 0) ok = false;
-    if (ok) (void)copy_selinux_label(files.c_str(), kBridgeData, staged.c_str());
+    if (ok) (void)copy_selinux_label(files.c_str(), kAppData, staged.c_str());
     if (ok) ok = rename(staged.c_str(), kPanelFile) == 0;
     if (!ok) unlink(staged.c_str());
     return ok;
@@ -614,7 +614,7 @@ bool start_notification_app() {
     if (child < 0) return false;
     if (child == 0) {
         execl("/system/bin/am", "am", "start-foreground-service", "-n",
-              kBridgeComponent, static_cast<char*>(nullptr));
+              kServiceComponent, static_cast<char*>(nullptr));
         _exit(127);
     }
     return wait_for_process(child, std::chrono::seconds(3));
@@ -622,10 +622,10 @@ bool start_notification_app() {
 
 enum class SocketClaim { Occupied, Claimed, Error };
 
-SocketClaim try_claim_bridge_socket() {
+SocketClaim try_claim_service_socket() {
     const int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return SocketClaim::Error;
-    AbstractSocketAddress endpoint(kBridgeAliveSocket);
+    AbstractSocketAddress endpoint(kServiceAliveSocket);
     const int result = bind(
             fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length);
     const int saved_errno = errno;
@@ -634,10 +634,10 @@ SocketClaim try_claim_bridge_socket() {
     return saved_errno == EADDRINUSE ? SocketClaim::Occupied : SocketClaim::Error;
 }
 
-void kill_bridge_process() {
+void kill_service_process() {
     DIR* proc = opendir("/proc");
     if (proc == nullptr) return;
-    const std::string wanted(kBridgeProcess);
+    const std::string wanted(kServiceProcess);
     while (dirent* entry = readdir(proc)) {
         char* end = nullptr;
         const long pid = strtol(entry->d_name, &end, 10);
@@ -654,7 +654,7 @@ void stop_notification_app() {
     const pid_t child = fork_am();
     if (child < 0) return;
     if (child == 0) {
-        execl("/system/bin/am", "am", "stopservice", "-n", kBridgeComponent,
+        execl("/system/bin/am", "am", "stopservice", "-n", kServiceComponent,
               static_cast<char*>(nullptr));
         _exit(127);
     }
@@ -662,13 +662,13 @@ void stop_notification_app() {
     // A stopped service releases its alive socket; a stuck one loses its process instead.
     const auto deadline = Clock::now() + std::chrono::seconds(2);
     while (Clock::now() < deadline) {
-        if (try_claim_bridge_socket() == SocketClaim::Claimed) return;
+        if (try_claim_service_socket() == SocketClaim::Claimed) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    kill_bridge_process();
+    kill_service_process();
 }
 
-// Keeps mihomo.log under kLogLimit. The kernel writes with O_APPEND, so after the copy the
+// Keeps calibox.log under kLogLimit. The kernel writes with O_APPEND, so after the copy the
 // truncate makes its next write land at the start of the emptied file.
 void rotate_log() {
     struct stat info {};
@@ -711,9 +711,9 @@ void rotate_log() {
 struct Daemon {
     Config config;
     DashboardConfig dashboard;
-    pid_t mihomo_pid = -1;
+    pid_t core_pid = -1;
     bool app_config_written = false;
-    Clock::time_point next_mihomo_start = Clock::now();
+    Clock::time_point next_core_start = Clock::now();
     Clock::time_point next_app_check = Clock::now();
 
     bool enabled() const { return access(kEnabledFile, F_OK) == 0; }
@@ -736,7 +736,7 @@ struct Daemon {
             const std::string_view name(entry->d_name);
             if (name.rfind(staged_prefix, 0) != 0 &&
                 name.rfind(".calibox-profile-", 0) != 0 &&
-                name.rfind(".mihomod-profile-", 0) != 0)
+                name.rfind(".caliboxd-profile-", 0) != 0)
                 continue;
             const std::string path = directory + "/" + entry->d_name;
             struct stat info {};
@@ -857,7 +857,7 @@ struct Daemon {
         struct stat info {};
         if (stat(staged.c_str(), &info) != 0 || info.st_size == 0) {
             unlink(staged.c_str());
-            std::cerr << "Profile helper produced no runtime profile; core lacks the mihomod bridge?\n";
+            std::cerr << "Profile helper produced no runtime profile; core lacks Android profile support?\n";
             return Prepared::Failed;
         }
         // The shared profile/runtime belong to the app, including its SELinux categories.
@@ -889,7 +889,7 @@ struct Daemon {
         return ok ? Prepared::Ready : Prepared::Failed;
     }
 
-    void start_mihomo() {
+    void start_core() {
         std::string profile = runtime_profile();
         switch (prepare_profile()) {
         case Prepared::Ready:
@@ -901,14 +901,14 @@ struct Daemon {
             break;
         case Prepared::Failed:
             std::cerr << "Profile adaptation failed; core not started\n";
-            next_mihomo_start = Clock::now() + std::chrono::milliseconds(config.mihomo_restart_ms);
+            next_core_start = Clock::now() + std::chrono::milliseconds(config.core_restart_ms);
             return;
         }
         const pid_t parent = getpid();
         const pid_t child = fork();
         if (child < 0) {
-            next_mihomo_start = Clock::now() +
-                    std::chrono::milliseconds(config.mihomo_restart_ms);
+            next_core_start = Clock::now() +
+                    std::chrono::milliseconds(config.core_restart_ms);
             return;
         }
         if (child == 0) {
@@ -925,19 +925,19 @@ struct Daemon {
                   "-c", profile.c_str(), static_cast<char*>(nullptr));
             _exit(127);
         }
-        mihomo_pid = child;
+        core_pid = child;
         // A restarted core reads the current profile, including its controller credentials.
         dashboard = load_dashboard_config(profile);
         app_config_written = write_app_config(config, dashboard);
         if (app_config_written) launch_app();
     }
 
-    void reap_mihomo() {
-        if (mihomo_pid <= 0 || !reap_process(mihomo_pid)) return;
-        mihomo_pid = -1;
+    void reap_core() {
+        if (core_pid <= 0 || !reap_process(core_pid)) return;
+        core_pid = -1;
         cleanup_kernel_routing();
-        next_mihomo_start = Clock::now() +
-                std::chrono::milliseconds(config.mihomo_restart_ms);
+        next_core_start = Clock::now() +
+                std::chrono::milliseconds(config.core_restart_ms);
     }
 
     void launch_app() {
@@ -948,9 +948,9 @@ struct Daemon {
 
     void start() {
         remove_stale_staged_files();
-        start_mihomo();
+        start_core();
         // A core that never started has already logged why; maintain() retries both.
-        if (mihomo_pid > 0 && !app_config_written) {
+        if (core_pid > 0 && !app_config_written) {
             std::cerr << "Cannot write APK configuration: " << kPanelFile << '\n';
             next_app_check = Clock::now() + std::chrono::milliseconds(config.watchdog_ms);
         }
@@ -958,9 +958,9 @@ struct Daemon {
 
     void maintain() {
         const auto now = Clock::now();
-        reap_mihomo();
+        reap_core();
         rotate_log();
-        if (mihomo_pid <= 0 && now >= next_mihomo_start && enabled()) start_mihomo();
+        if (core_pid <= 0 && now >= next_core_start && enabled()) start_core();
         if (now < next_app_check) return;
 
         if (!app_config_written) {
@@ -970,7 +970,7 @@ struct Daemon {
             return;
         }
 
-        if (try_claim_bridge_socket() == SocketClaim::Claimed) {
+        if (try_claim_service_socket() == SocketClaim::Claimed) {
             launch_app();
         } else {
             next_app_check = now + std::chrono::milliseconds(config.watchdog_ms);
@@ -979,24 +979,24 @@ struct Daemon {
 
     std::string status() const {
         return Json{{"running", true},
-                    {"mihomo_running", mihomo_pid > 0},
-                    {"mihomo_pid", mihomo_pid > 0 ? mihomo_pid : 0}}
+                    {"core_running", core_pid > 0},
+                    {"core_pid", core_pid > 0 ? core_pid : 0}}
                 .dump() + "\n";
     }
 
-    void stop_mihomo() {
-        if (mihomo_pid <= 0) {
+    void stop_core() {
+        if (core_pid <= 0) {
             cleanup_kernel_routing();
             return;
         }
-        kill(mihomo_pid, SIGTERM);
-        (void)wait_for_process(mihomo_pid, std::chrono::seconds(8));
-        mihomo_pid = -1;
+        kill(core_pid, SIGTERM);
+        (void)wait_for_process(core_pid, std::chrono::seconds(8));
+        core_pid = -1;
         cleanup_kernel_routing();
     }
 
     void stop() {
-        stop_mihomo();
+        stop_core();
         stop_notification_app();
     }
 };

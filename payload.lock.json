@@ -1,9 +1,0 @@
-{
-  "mihomo": {
-    "version": "v1.19.34-jadrens",
-    "source": "https://github.com/jadrens/mihomo/tree/c374833938d113e116c1fbfbb41d554dbb567b37",
-    "source_archive": "https://api.github.com/repos/jadrens/mihomo/tarball/c374833938d113e116c1fbfbb41d554dbb567b37",
-    "license": "GPL-3.0",
-    "source_sha256": "41cdf9f2fe012d8335b45ee0db82cd381445a410994ed6fc6c846e2f60ec6ca3"
-  }
-}

@@ -3,7 +3,7 @@ set -euo pipefail
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 test_build="$(mktemp -d)"
 trap 'rm -rf -- "$test_build"' EXIT
-sources="$project_root/android/app/src/main/kotlin/dev/mihomod/bridge"
+sources="$project_root/android/app/src/main/kotlin/dev/calibox/android"
 kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/AtomicFiles.kt" \
     "$sources/ControllerParser.kt" \
@@ -19,6 +19,6 @@ kotlinc -include-runtime -d "$test_build/regression.jar" \
     "$sources/app/Profiles.kt" \
     "$sources/app/PagerMotion.kt" \
     "$sources/app/QueryFilter.kt" \
-    "$project_root/tests/kotlin/dev/mihomod/bridge/app/RegressionTests.kt"
-java -cp "$test_build/regression.jar" dev.mihomod.bridge.app.RegressionTests
+    "$project_root/tests/kotlin/dev/calibox/android/app/RegressionTests.kt"
+java -cp "$test_build/regression.jar" dev.calibox.android.app.RegressionTests
 python3 -m unittest discover -s "$project_root/tests" -p 'test_*.py'

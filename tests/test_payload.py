@@ -22,7 +22,7 @@ def load(name):
 prepare = load('prepare_payload')
 verify = load('verify_apk')
 builder = load('build_core')
-ELF = b'\x7fELF\x02' + bytes(13) + (183).to_bytes(2, 'little') + bytes(100) + b'calibox-bridge-v1'
+ELF = b'\x7fELF\x02' + bytes(13) + (183).to_bytes(2, 'little') + bytes(100) + b'protect,profile-defaults,geox'
 
 
 class PayloadTests(unittest.TestCase):
@@ -45,11 +45,10 @@ class PayloadTests(unittest.TestCase):
             with patch('sys.argv', ['build_core', '--source', str(valid), '--test-only']):
                 builder.main()
 
-    def test_legacy_core_is_rejected_and_both_markers_accepted(self):
-        with self.assertRaisesRegex(RuntimeError, 'lacks the calibox/mihomod bridge'):
-            prepare.validate_core(io.BytesIO(ELF.replace(b'calibox-bridge-v1', b'legacy')))
+    def test_incompatible_core_is_rejected_and_marker_accepted(self):
+        with self.assertRaisesRegex(RuntimeError, 'lacks Android VPN/profile support'):
+            prepare.validate_core(io.BytesIO(ELF.replace(b'protect,profile-defaults,geox', b'legacy')))
         prepare.validate_core(io.BytesIO(ELF))
-        prepare.validate_core(io.BytesIO(ELF.replace(b'calibox-bridge-v1', b'mihomod-bridge-v1')))
 
     def test_invalid_override_preserves_existing_core(self):
         with tempfile.TemporaryDirectory() as work:
@@ -125,8 +124,8 @@ class PayloadTests(unittest.TestCase):
             path = Path(work) / 'app.apk'
             files = {'lib/arm64-v8a/libcalibox.so': ELF, 'lib/arm64-v8a/libvpnexec.so': ELF,
                      'assets/payload/caliboxd': ELF, 'assets/payload/start.sh': b'DIR=/data/adb/calibox\n',
-                     'assets/payload/stop.sh': b'DIR=/data/adb/calibox\nBRIDGE=dev.calibox.tsu:bridge\n',
-                     'assets/payload/config.json': b'{"profile":"/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml"}',
+                     'assets/payload/stop.sh': b'DIR=/data/adb/calibox\nSERVICE=dev.calibox.tsu:service\n',
+                     'assets/payload/config.json': b'{"workdir":"/data/adb/calibox/work-dir","profile":"/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml"}',
                      'assets/licenses/NOTICE.txt': b'notices'}
             entries = []
             for name in ('caliboxd', 'calibox-core', 'profile-helper', 'start.sh', 'stop.sh', 'config.json'):
@@ -149,7 +148,7 @@ class PayloadTests(unittest.TestCase):
                 write({**files, forbidden: b'private'})
                 with self.assertRaisesRegex(ValueError, 'Private runtime'):
                     verify.verify(path)
-            stale_stop = b'BRIDGE=com.calimoe.calibox:bridge\n'
+            stale_stop = b'DIR=/data/adb/calibox\nSERVICE=com.calimoe.calibox:service\n'
             stale_entries = [
                 {**e, 'size': len(stale_stop), 'sha256': hashlib.sha256(stale_stop).hexdigest()}
                 if e['name'] == 'stop.sh' else e for e in entries
@@ -174,38 +173,38 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(cfg['binary'], '/data/adb/calibox/work-dir/calibox-core')
         self.assertEqual(cfg['profile_helper'], '/data/adb/calibox/profile-helper')
         self.assertEqual(cfg['dashboard_url'], 'https://cdash.koi.ci')
+        self.assertEqual(cfg['core_restart_delay_ms'], 1000)
         self.assertIn('DIR=/data/adb/calibox', (ROOT / 'payload/start.sh').read_text())
         self.assertIn('$DIR/caliboxd', (ROOT / 'payload/start.sh').read_text())
         self.assertIn('$DIR/calibox.log', (ROOT / 'payload/start.sh').read_text())
         self.assertIn('DIR=/data/adb/calibox', (ROOT / 'payload/stop.sh').read_text())
         self.assertIn('$DIR/caliboxd', (ROOT / 'payload/stop.sh').read_text())
-        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/config.json').read_text())
-        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/start.sh').read_text())
-        self.assertNotIn('/data/adb/mihomo', (ROOT / 'payload/stop.sh').read_text())
+        self.assertIn('SERVICE=dev.calibox.tsu:service', (ROOT / 'payload/stop.sh').read_text())
 
-    def test_prepare_refreshes_stale_scripts_and_migrates_legacy_config(self):
+    def test_prepare_refreshes_stale_scripts_and_preserves_config(self):
         with tempfile.TemporaryDirectory() as work:
             dest = Path(work) / 'dist'
             core = Path(work) / 'core'
             core.write_bytes(ELF)
             dest.mkdir(parents=True)
-            (dest / 'start.sh').write_text('#!/system/bin/sh\nDIR=/data/adb/mihomo\n')
-            (dest / 'stop.sh').write_text('#!/system/bin/sh\nDIR=/data/adb/mihomo\n')
+            (dest / 'start.sh').write_text('#!/system/bin/sh\nDIR=/tmp/old\n')
+            (dest / 'stop.sh').write_text('#!/system/bin/sh\nDIR=/tmp/old\n')
             (dest / 'config.json').write_text(json.dumps({
-                'workdir': '/data/adb/mihomo/work-dir',
-                'binary': '/data/adb/mihomo/work-dir/mihomo',
-                'profile_helper': '/data/adb/mihomo/profile-helper',
-                'dashboard_url': 'https://metacubex.github.io/metacubexd',
+                'workdir': '/data/adb/calibox/work-dir',
+                'binary': '/data/adb/calibox/work-dir/calibox-core',
+                'profile_helper': '/data/adb/calibox/profile-helper',
+                'dashboard_url': 'https://cdash.koi.ci',
                 'watchdog_interval_ms': 1500,
+                'core_restart_delay_ms': 1000,
             }))
             with patch('sys.argv', ['prepare', '--output', str(dest), '--core', str(core)]):
                 prepare.main()
             self.assertIn('DIR=/data/adb/calibox', (dest / 'start.sh').read_text())
             self.assertIn('DIR=/data/adb/calibox', (dest / 'stop.sh').read_text())
-            migrated = json.loads((dest / 'config.json').read_text())
-            self.assertEqual(migrated['workdir'], '/data/adb/calibox/work-dir')
-            self.assertEqual(migrated['binary'], '/data/adb/calibox/work-dir/calibox-core')
-            self.assertEqual(migrated['profile_helper'], '/data/adb/calibox/profile-helper')
-            self.assertEqual(migrated['dashboard_url'], 'https://cdash.koi.ci')
-            self.assertEqual(migrated['watchdog_interval_ms'], 1500)
+            preserved = json.loads((dest / 'config.json').read_text())
+            self.assertEqual(preserved['workdir'], '/data/adb/calibox/work-dir')
+            self.assertEqual(preserved['binary'], '/data/adb/calibox/work-dir/calibox-core')
+            self.assertEqual(preserved['profile_helper'], '/data/adb/calibox/profile-helper')
+            self.assertEqual(preserved['dashboard_url'], 'https://cdash.koi.ci')
+            self.assertEqual(preserved['watchdog_interval_ms'], 1500)
 

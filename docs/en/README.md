@@ -50,9 +50,9 @@ python3 tools/build_core.py --source ../calibox-core
 ./build.sh
 ```
 
-`./build.sh` prepares the payload, compiles `caliboxd` and `mihomo-vpn-exec`, and packages and verifies the debug APK at `dist/mihomod-bridge.apk`. Install it on a device with USB debugging enabled via `adb install -r dist/mihomod-bridge.apk`.
+`./build.sh` prepares the payload, compiles `caliboxd` and `calibox-vpn-exec`, and packages and verifies the debug APK at `dist/calibox.apk`. Install it on a device with USB debugging enabled via `adb install -r dist/calibox.apk`.
 
-For a signed release build, set `MIHOMOD_KEYSTORE`, `MIHOMOD_STORE_PASSWORD`, `MIHOMOD_KEY_ALIAS`, and `MIHOMOD_KEY_PASSWORD`, then run `./build.sh release` (outputs `dist/mihomod-bridge-release.apk`).
+For a signed release build, set `CALIBOX_KEYSTORE`, `CALIBOX_STORE_PASSWORD`, `CALIBOX_KEY_ALIAS`, and `CALIBOX_KEY_PASSWORD`, then run `./build.sh release` (outputs `dist/calibox-release.apk`).
 
 ```sh
 bash tests/run.sh
@@ -64,7 +64,7 @@ Host tests require the Kotlin compiler (`kotlinc`) on your `PATH`. Run `./build.
 ## Technology and credits
 
 - [`android/`](../../android/): native Kotlin UI and Android `VpnService`.
-- [`daemon/`](../../daemon/): C++ daemon `caliboxd` and VPN launcher `mihomo-vpn-exec`, built with CMake and the Android NDK.
+- [`daemon/`](../../daemon/): C++ daemon `caliboxd` and VPN launcher `calibox-vpn-exec`, built with CMake and the Android NDK.
 - [`tools/`](../../tools/): payload staging, APK verification, and the [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android arm64 cross-build script.
 - [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker) inspired parts of the interface. The cat-in-a-box artwork comes from calibox's [Android launcher icon](../../android/app/src/main/res/drawable/ic_launcher_foreground.xml).
 

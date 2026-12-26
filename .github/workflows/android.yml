@@ -23,10 +23,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.3'
-          cache: false
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -48,7 +44,7 @@ jobs:
       - name: Lint and verify packaged payload
         run: |
           ./android/gradlew -p android :app:lintDebug --no-daemon
-          python3 tools/verify_apk.py dist/mihomod-bridge.apk
+          python3 tools/verify_apk.py dist/calibox.apk
       - name: Reject missing payloads
         run: |
           empty_payload="$(mktemp -d)"
@@ -60,22 +56,22 @@ jobs:
       - name: Signed release
         if: github.event_name == 'workflow_dispatch' && inputs.release
         env:
-          KEYSTORE_BASE64: ${{ secrets.MIHOMOD_KEYSTORE_BASE64 }}
-          MIHOMOD_KEYSTORE: ${{ runner.temp }}/mihomod-release.keystore
-          MIHOMOD_STORE_PASSWORD: ${{ secrets.MIHOMOD_STORE_PASSWORD }}
-          MIHOMOD_KEY_ALIAS: ${{ secrets.MIHOMOD_KEY_ALIAS }}
-          MIHOMOD_KEY_PASSWORD: ${{ secrets.MIHOMOD_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.CALIBOX_KEYSTORE_BASE64 }}
+          CALIBOX_KEYSTORE: ${{ runner.temp }}/calibox-release.keystore
+          CALIBOX_STORE_PASSWORD: ${{ secrets.CALIBOX_STORE_PASSWORD }}
+          CALIBOX_KEY_ALIAS: ${{ secrets.CALIBOX_KEY_ALIAS }}
+          CALIBOX_KEY_PASSWORD: ${{ secrets.CALIBOX_KEY_PASSWORD }}
         run: |
           test -n "$KEYSTORE_BASE64"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$MIHOMOD_KEYSTORE"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CALIBOX_KEYSTORE"
           ./android/gradlew -p android :app:assembleRelease --no-daemon
-          install -m 644 android/app/build/outputs/apk/release/app-release.apk dist/mihomod-bridge-release.apk
-          python3 tools/verify_apk.py dist/mihomod-bridge-release.apk
+          install -m 644 android/app/build/outputs/apk/release/app-release.apk dist/calibox-release.apk
+          python3 tools/verify_apk.py dist/calibox-release.apk
       - name: Artifact checksums
         run: sha256sum dist/*.apk > dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: mihomod-arm64
+          name: calibox-arm64
           path: |
             dist/*.apk
             dist/SHA256SUMS

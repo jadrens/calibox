@@ -7,7 +7,6 @@
 /android/signing/
 /.idea/
 /dist.zip
-/docs/legacy/
 /dist/clash_profile.yaml
 /dist/work-dir/cache.db
 

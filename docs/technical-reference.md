@@ -2,7 +2,7 @@
 
 # calibox technical reference
 
-`mihomo` does the proxying; `mihomod` manages its whole lifecycle and keeps the notification service alive with a periodic check. The calibox APK has two parts: a native management UI (it replaces the web panel and can deploy the core and daemon with one tap using root), and the notification service, which runs in a separate `:bridge` process started by `mihomod`. With root, the app itself never runs Mihomo; devices without root can use [VPN mode](#vpn-mode-no-root), where the app runs the bundled core through Android's VPN.
+`calibox-core` does the proxying; `caliboxd` manages its whole lifecycle and keeps the notification service alive with a periodic check. The calibox APK has two parts: a native management UI (it replaces the web panel and can deploy the core and daemon with one tap using root), and the notification service, which runs in a separate `:service` process started by `caliboxd`. With root, the app itself never runs calibox-core; devices without root can use [VPN mode](#vpn-mode-no-root), where the app runs the bundled core through Android's VPN.
 
 ## Layout and deployment
 
@@ -11,36 +11,36 @@
 | `daemon/` | C++ daemon, CMake and the native build script |
 | `android/` | Gradle project and build script for the APK |
 | `build.sh` | Builds the daemon, then the APK |
-| `dist/` | What gets deployed to `/data/adb/mihomo` |
+| `dist/` | What gets deployed to `/data/adb/calibox` |
 
 `dist/` layout:
 
 ```text
 dist/
-├── mihomod
+├── caliboxd
 ├── profile-helper       # the same profile compiler as the bundled core; survives root core upgrades
-├── mihomo-vpn-exec
-├── mihomod-bridge.apk
+├── calibox-vpn-exec
+├── calibox.apk
 ├── config.json
 ├── clash_profile.yaml    # local copy, not deployed (see "Profile")
 ├── start.sh
 ├── stop.sh
 └── work-dir/
-    ├── mihomo
+    ├── calibox-core
     ├── GeoIP.dat
     └── GeoSite.dat
 ```
 
-`.enabled` lives at `/data/adb/mihomo/.enabled`. The start and stop scripts manage it, so it is not shipped in `dist/`. `dist/clash_profile.yaml` is only a local copy of the profile and contains personal proxy and controller credentials; neither it nor the runtime file `dist/work-dir/cache.db` is committed to Git or packed into the APK.
+`.enabled` lives at `/data/adb/calibox/.enabled`. The start and stop scripts manage it, so it is not shipped in `dist/`. `dist/clash_profile.yaml` is only a local copy of the profile and contains personal proxy and controller credentials; neither it nor the runtime file `dist/work-dir/cache.db` is committed to Git or packed into the APK.
 
 A first deployment only needs the APK and the notification permission:
 
 ```sh
-adb install -r dist/mihomod-bridge.apk
-adb shell pm grant com.calimoe.calibox android.permission.POST_NOTIFICATIONS
+adb install -r dist/calibox.apk
+adb shell pm grant dev.calibox.tsu android.permission.POST_NOTIFICATIONS
 ```
 
-Then open the app, grant root under Settings → Service and tap "Install / update core and daemon". Import a profile or download one from a subscription under Dashboard → Profile, and finally start the service on Overview. Copying `dist/` to `/data/adb/mihomo` by hand still works too.
+Then open the app, grant root under Settings → Service and tap "Install / update core and daemon". Import a profile or download one from a subscription under Dashboard → Profile, and finally start the service on Overview. Copying `dist/` to `/data/adb/calibox` by hand still works too.
 
 ## App
 
@@ -83,21 +83,21 @@ Settings → Interface → Proxy display has separate switches for folding proxy
 
 The node layout can be adaptive (2–4 columns depending on screen width), list (1 column) or grid (2 columns). The lightning button on the right of a group tests it directly; long-pressing the group name still works. Searching temporarily expands matching groups and proxy providers, and search results can be collapsed by hand; clearing the search restores the previous expansion, and a hint is shown when nothing matches. The layout choice and the explicit test buttons follow [FlClash's proxies view](https://github.com/chen08209/FlClash/tree/be84736605527034689c95bf27828ff27d912c5e/lib/views/proxies), implemented in this project's native Kotlin UI.
 
-Settings → Core → GEO data source picks where Mihomo downloads GeoIP, GeoSite, MMDB and ASN data: **From the profile** (no override, the default), **MetaCubeX (GitHub)**, **MetaCubeX (jsDelivr CDN)**, **Loyalsoldier** (GeoIP/GeoSite from `v2ray-rules-dat`, MMDB from `Loyalsoldier/geoip`; ASN stays as the profile has it) or **Custom URLs** (http/https; an empty field keeps the profile's URL). The choice is stored in `profile-options.json` (`geo-provider`, `geox-url`) and applied by the profile compiler as `geox-url` entries in the runtime copy, in both run modes (root mode through mihomod and `profile-helper`); the subscription itself is never changed. Saving restarts an active core. Files already in the work directory stay in use until they are refreshed, so tap "Update GEO data" in the same card afterwards.
+Settings → Core → GEO data source picks where calibox-core downloads GeoIP, GeoSite, MMDB and ASN data: **From the profile** (no override, the default), **MetaCubeX (GitHub)**, **MetaCubeX (jsDelivr CDN)**, **Loyalsoldier** (GeoIP/GeoSite from `v2ray-rules-dat`, MMDB from `Loyalsoldier/geoip`; ASN stays as the profile has it) or **Custom URLs** (http/https; an empty field keeps the profile's URL). The choice is stored in `profile-options.json` (`geo-provider`, `geox-url`) and applied by the profile compiler as `geox-url` entries in the runtime copy, in both run modes (root mode through caliboxd and `profile-helper`); the subscription itself is never changed. Saving restarts an active core. Files already in the work directory stay in use until they are refreshed, so tap "Update GEO data" in the same card afterwards.
 
 The controller address is read by default from `files/panel.json`, written by the daemon (or by VPN mode). If neither has ever run, the top-level `external-controller` and `secret` of the profile are read through root (directly in VPN mode). Switching the run mode deletes the old `panel.json`. The address can also be set by hand under Settings → Core → Controller.
 
-At build time the `stagePayload` task packs the deployment from `dist/` into the APK's `assets/payload/`, with a sha256 manifest. The core is the exception: it is packed as `lib/arm64-v8a/libmihomo.so`, because Android only lets an app execute files in its native library directory; root deployment copies that same file from there, so the APK does not carry two copies. `mihomod`, `start.sh`, `stop.sh` and the core are replaced on every install (skipped when the content is identical); `config.json` and the GEO data are written only when missing on the device; `clash_profile.yaml` and `cache.db` are never packed. Files are written as `.new` and then renamed, so replacing a running binary is safe; if the daemon or the core is replaced while the service runs, it is restarted in the background. When the deployment matches the bundled version, the management page shows a single summary line, and details and the install button appear only when it is expanded. Start on boot writes `/data/adb/service.d/mihomod.sh` (works with Magisk, KernelSU and APatch), which runs `start.sh` after boot only if `.enabled` exists.
+At build time the `stagePayload` task packs the deployment from `dist/` into the APK's `assets/payload/`, with a sha256 manifest. The core is the exception: it is packed as `lib/arm64-v8a/libcalibox.so`, because Android only lets an app execute files in its native library directory; root deployment copies that same file from there, so the APK does not carry two copies. `caliboxd`, `start.sh`, `stop.sh` and the core are replaced on every install (skipped when the content is identical); `config.json` and the GEO data are written only when missing on the device; `clash_profile.yaml` and `cache.db` are never packed. Files are written as `.new` and then renamed, so replacing a running binary is safe; if the daemon or the core is replaced while the service runs, it is restarted in the background. When the deployment matches the bundled version, the management page shows a single summary line, and details and the install button appear only when it is expanded. Start on boot writes `/data/adb/service.d/caliboxd.sh` (works with Magisk, KernelSU and APatch), which runs `start.sh` after boot only if `.enabled` exists.
 
-Stop and restart run detached from the app process through `setsid`; the app then polls `mihomod --status` until the state settles.
+Stop and restart run detached from the app process through `setsid`; the app then polls `caliboxd --status` until the state settles.
 
 ## Profile
 
-Both run modes share one source profile: `/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml`, in the app's device-protected storage. The app can read and write it without root; mihomod reads it directly as root, and the `profile` entry of `config.json` points here by default. The normal private directory `/data/user/0/…` is not used because it is only accessible after the first unlock following boot, while start on boot and always-on VPN may need the profile before that. The file is encrypted with the device key but not protected by the lock screen credential, the same as `/data/adb`. Uninstalling the app deletes it too.
+Both run modes share one source profile: `/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml`, in the app's device-protected storage. The app can read and write it without root; caliboxd reads it directly as root, and the `profile` entry of `config.json` points here by default. The normal private directory `/data/user/0/…` is not used because it is only accessible after the first unlock following boot, while start on boot and always-on VPN may need the profile before that. The file is encrypted with the device key but not protected by the lock screen credential, the same as `/data/adb`. Uninstalling the app deletes it too.
 
-Android treats `com.calimoe.calibox` as a separate app from `dev.mihomod.bridge`. Deploying root mode from calibox imports the old shared profile if calibox has none and updates the old default profile path in `config.json`. Android permissions and app preferences belong to the new installation.
+Android treats `dev.calibox.tsu` as a separate app from `dev.calibox.android`. Deploying root mode from calibox imports the old shared profile if calibox has none and updates the old default profile path in `config.json`. Android permissions and app preferences belong to the new installation.
 
-Root-mode subscription updates send the generated runtime YAML as an inline controller API payload. This allows hot reload when app-private storage is outside the kernel home directory, while retaining Mihomo's safe-path checks for file-based API requests.
+Root-mode subscription updates send the generated runtime YAML as an inline controller API payload. This allows hot reload when app-private storage is outside the kernel home directory, while retaining calibox-core's safe-path checks for file-based API requests.
 
 Dashboard → Profile → Compatibility → "Fill in missing settings with compatible defaults" is on by default. It fills in missing DNS, controller, ports, TUN, a node selection group and a fallback rule in the runtime copy, and enables DNS if it was turned off; existing resolvers, rules and groups take precedence. With it off, root mode runs the profile as is; VPN mode still has to adapt the TUN that Android takes over and the privileged listening ports it cannot use, and reports a clear error when required DNS is missing. The original subscription is always kept, and the runtime copy is regenerated on start, import and reload: `.runtime.yaml` next to the original for root, `files/vpn/config.yaml` for VPN. This processing follows [CMFA's profile processing](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/core/src/main/golang/native/config/process.go).
 
@@ -107,62 +107,62 @@ Profiles are stored in `files/profiles/` in the same device-protected storage: `
 
 New content (an imported file, a new subscription, an update) is checked with the bundled kernel before it is saved; content that fails stays out of the list and the log gives the kernel's reason. A new subscription is listed only once its first download worked, and on failure the editor comes back with what was typed. The first profile is put in use straight away; later ones are added alongside, and a tap puts them in use. Switching to a saved profile skips the full kernel check (it was checked when saved) and only adapts it for the current mode, so a switch takes a few seconds; updating the profile in use reloads the running core as before.
 
-Saving content: the profile is first checked with the bundled core's `mihomo -t` (VPN mode checks the version with the rewritten tun section), the previous version of that profile is kept as its `.bak`, and if it is the profile in use it also replaces `clash_profile.yaml` (backed up as `clash_profile.yaml.bak`) and a running service reloads right away. The progress panel goes through connecting/reading, downloaded bytes (a determinate bar when the server sends a length), the core check and the reload; it fades out after success, and on failure it stays and the log gives the reason.
+Saving content: the profile is first checked with the bundled core's `calibox-core -t` (VPN mode checks the version with the rewritten tun section), the previous version of that profile is kept as its `.bak`, and if it is the profile in use it also replaces `clash_profile.yaml` (backed up as `clash_profile.yaml.bak`) and a running service reloads right away. The progress panel goes through connecting/reading, downloaded bytes (a determinate bar when the server sends a length), the core check and the reload; it fades out after success, and on failure it stays and the log gives the reason.
 
 Download settings belong to each profile and are set in its editor:
 
 - **Extra request headers**: one `Name: value` per line; lines starting with `#` are ignored, and for repeated names (case-insensitive) the last line wins. Invalid names or values are flagged in place and the download is refused. The default is `User-Agent: clash.meta`, which can be overridden here.
-- **Download through**: direct (no proxy; in VPN mode the app's own traffic still goes through the VPN), Mihomo (reads the running core's mixed port through the controller's `/configs`, falling back to the HTTP and then SOCKS port; needs the service to be running), or a custom proxy (`http://host:port`, `socks5://host:port` or `host:port`).
+- **Download through**: direct (no proxy; in VPN mode the app's own traffic still goes through the VPN), calibox-core (reads the running core's mixed port through the controller's `/configs`, falling back to the HTTP and then SOCKS port; needs the service to be running), or a custom proxy (`http://host:port`, `socks5://host:port` or `host:port`).
 
 Headers may contain tokens, so logs record only header names.
 
-When upgrading from an old version in root mode, the app migrates once: if it has no profile yet, it copies `/data/adb/mihomo/clash_profile.yaml`; if `config.json` still points to the old path, it is changed to the new path, and mihomod is restarted once if it is running. The old file is left in place and can be deleted by hand once everything checks out.
+When upgrading from an old version in root mode, the app migrates once: if it has no profile yet, it copies `/data/adb/calibox/clash_profile.yaml`; if `config.json` still points to the old path, it is changed to the new path, and caliboxd is restarted once if it is running. The old file is left in place and can be deleted by hand once everything checks out.
 
 ## VPN mode (no root)
 
 Switch the run mode to "VPN (no root)" under Settings → Service to use the app on a device without root. If `su` is not found the first time the app opens, VPN mode is selected automatically. Stop the service of the current mode before switching (both use the same ports).
 
-- The shared profile above is used. The `files/vpn/` below is also in device-protected storage (`/data/user_de/0/com.calimoe.calibox/files/vpn/`). GEO data is copied from the APK to `files/vpn/work-dir/` on first use.
-- On start, `VpnCoreService` (in the `:bridge` process) generates the runtime copy with the bundled core's profile compiler, replacing the TUN with one that receives fd 3 and turning off the core's auto-route and process lookup. Without root, Settings → Core → Core settings → TUN stack offers **System / gVisor / Mixed**; switching restarts the core.
+- The shared profile above is used. The `files/vpn/` below is also in device-protected storage (`/data/user_de/0/dev.calibox.tsu/files/vpn/`). GEO data is copied from the APK to `files/vpn/work-dir/` on first use.
+- On start, `VpnCoreService` (in the `:service` process) generates the runtime copy with the bundled core's profile compiler, replacing the TUN with one that receives fd 3 and turning off the core's auto-route and process lookup. Without root, Settings → Core → Core settings → TUN stack offers **System / gVisor / Mixed**; switching restarts the core.
 - **Per-app proxy**: Settings → Service → Per-app proxy offers "All apps / Only selected / Bypass selected", picked from an app list (searchable, can show system apps, lists only apps that request network access). Without root the core cannot map package names to uids, so filtering is done with `VpnService.Builder`'s `addAllowedApplication` / `addDisallowedApplication` rather than `tun.include-package` / `exclude-package` in the profile (those work only in root mode). With "Only selected" this app always stays inside the VPN, otherwise replies on the system/mixed stack could not get back to the TUN. Uninstalled package names stay in the selection and are skipped when building the VPN; if "Only selected" has no installed selected apps, all apps are proxied, so the VPN never shows connected while proxying nothing. Settings are stored in `files/profile-options.json` (`vpn-apps-mode`, `vpn-apps`); changing them while the VPN runs rebuilds the VPN interface and restarts the core. Listing all apps needs the `QUERY_ALL_PACKAGES` permission.
 - `VpnService` establishes the VPN (`172.19.0.1/30`, `fdfe:dcba:9876::1/126`, full IPv4/IPv6 routes, DNS `172.19.0.2`, MTU 9000). The app itself also stays in the VPN, so TCP replies on the system/mixed stack can return to the TUN. Only the core's outbound sockets are passed to the service over a same-UID abstract Unix socket, and `VpnService.protect` is called on each one before it connects; if protecting fails the connection fails, with no fallback to an unprotected dial. This follows [FlClash's per-socket protection](https://github.com/chen08209/FlClash/blob/be84736605527034689c95bf27828ff27d912c5e/android/service/src/main/java/com/follow/clash/service/VpnService.kt#L163).
 - Android's `ProcessBuilder` closes every descriptor except stderr in the child, so `libvpnexec.so` (`daemon/src/vpn_exec.cpp`) relays: it listens on a randomly named abstract socket, accepts only same-uid connections, receives the TUN over `SCM_RIGHTS`, puts it at fd 3 and execs the core. It sets `PR_SET_PDEATHSIG`, so the core never outlives the service thread that started it.
 - The foreground notification appears during startup. Overview reports the VPN as running once the core API confirms its TUN is enabled. In VPN mode, "Turn off TUN" in the notification or Quick Settings tile stops the VPN. Tapping the tile while stopped starts it again, opening the app for VPN permission if needed.
-- If the core exits unexpectedly it is restarted on the same TUN after 1 second; after 5 crashes within 60 seconds it gives up. The reason for a failed start is written to `files/vpn/last_error` and shown on Overview and in the notification; the core's output is in `files/vpn/mihomo.log`.
+- If the core exits unexpectedly it is restarted on the same TUN after 1 second; after 5 crashes within 60 seconds it gives up. The reason for a failed start is written to `files/vpn/last_error` and shown on Overview and in the notification; the core's output is in `files/vpn/calibox.log`.
 
 Stack changes, profile reloads and per-app proxy changes restart the core. The service rebuilds the VPN interface with the current per-app settings and hands over the new TUN descriptor. An automatic restart after an unexpected crash reuses the original TUN. VPN mode cannot replace the read-only core inside the APK while running, and process rules are unavailable. Start on boot uses the system's always-on VPN. In root mode, online core upgrades leave the separately deployed `profile-helper` in place.
 
 ## How it works
 
-`start.sh` writes `.enabled` and then starts `mihomod` in the background. Running the script repeatedly is safe: only the daemon that manages to take the management socket continues starting up.
+`start.sh` writes `.enabled` and then starts `caliboxd` in the background. Running the script repeatedly is safe: only the daemon that manages to take the management socket continues starting up.
 
 The daemon starts in this order:
 
-1. Read `/data/adb/mihomo/config.json`.
-2. Create and enter its own cgroup, `/sys/fs/cgroup/mihomod`.
-3. Start Mihomo; Mihomo is tied to the daemon's lifetime with `PR_SET_PDEATHSIG`.
+1. Read `/data/adb/calibox/config.json`.
+2. Create and enter its own cgroup, `/sys/fs/cgroup/caliboxd`.
+3. Start calibox-core; calibox-core is tied to the daemon's lifetime with `PR_SET_PDEATHSIG`.
 4. Read the panel port and secret from the top-level `external-controller` and `secret` of the Clash profile.
 5. Write the panel information and notification interval to `files/panel.json` in the APK's private directory.
 6. Start the notification app with `am start-foreground-service`.
 7. Wait `app_start_grace_ms`, then check the app's alive socket periodically.
 
-While running, the app's foreground service holds the abstract Unix datagram socket `com.calimoe.calibox.7f3c91.alive`. Every `watchdog_interval_ms`, `mihomod` tries to bind the same socket: `EADDRINUSE` means the app is still there; a successful bind means the app has died, so the daemon releases the probe socket immediately and starts the app again. Other socket errors never trigger a restart.
+While running, the app's foreground service holds the abstract Unix datagram socket `dev.calibox.tsu.7f3c91.alive`. Every `watchdog_interval_ms`, `caliboxd` tries to bind the same socket: `EADDRINUSE` means the app is still there; a successful bind means the app has died, so the daemon releases the probe socket immediately and starts the app again. Other socket errors never trigger a restart.
 
 The notification service reads `files/panel.json` when it is created or receives a start command, and does not poll the file while running. Every `notification_refresh_interval_ms` it requests `/traffic`, `/connections` and `/configs` directly to update the notification, and switches TUN through `/configs`. The notification has compact and expanded custom layouts showing how long TUN has been on this time, live up/down speed, connection count and traffic for this session, in light and dark themes. The duration uses Android's Chronometer, updating every second without extra API requests or file I/O. Tapping a notification button shows switching progress immediately, and the final state as soon as the core accepts the switch; turning TUN off resets the timer, which starts again the next time it is on, and periodic refreshes never overwrite the switch result with stale state. There is no `/version` request or ready handshake.
 
 Add **calibox switch** from the Android launcher’s widget picker or Settings → Interface if the launcher supports pinning. The 2 × 1 widget shows the service state and starts or stops the currently selected run mode. VPN mode opens Android’s consent dialog if permission is needed. If HyperOS rejects pinning from Settings, allow Home screen shortcuts in calibox’s app permissions.
 
-The APK also provides a `Mihomo TUN` Quick Settings tile. Once added from the system's Quick Settings editor, it turns TUN on and off directly and shows enabled, disabled, switching and service-not-running states.
+The APK also provides a `Calibox TUN` Quick Settings tile. Once added from the system's Quick Settings editor, it turns TUN on and off directly and shows enabled, disabled, switching and service-not-running states.
 
-If Mihomo exits unexpectedly while `.enabled` exists, the daemon restarts it after `mihomo_restart_delay_ms`.
+If calibox-core exits unexpectedly while `.enabled` exists, the daemon restarts it after `core_restart_delay_ms`.
 
-`stop.sh` first sends a shutdown command over the management socket, then deletes `.enabled` and waits a fixed 5 seconds. Whether the daemon receives the socket command, notices `.enabled` is gone or gets a termination signal, it stops Mihomo, stops the notification service with `am stopservice` (sending `SIGKILL` to the `com.calimoe.calibox:bridge` process if it has not released the alive socket within 2 seconds), then exits and tries to clean up its cgroup. The management UI runs in another process and is not affected. If `mihomod`, `mihomo` or `com.calimoe.calibox:bridge` still has processes after 5 seconds, the script sends them `SIGKILL`.
+`stop.sh` first sends a shutdown command over the management socket, then deletes `.enabled` and waits a fixed 5 seconds. Whether the daemon receives the socket command, notices `.enabled` is gone or gets a termination signal, it stops calibox-core, stops the notification service with `am stopservice` (sending `SIGKILL` to the `dev.calibox.tsu:service` process if it has not released the alive socket within 2 seconds), then exits and tries to clean up its cgroup. The management UI runs in another process and is not affected. If `caliboxd`, `calibox-core` or `dev.calibox.tsu:service` still has processes after 5 seconds, the script sends them `SIGKILL`.
 
 The management socket accepts only root clients:
 
 ```sh
-/data/adb/mihomo/mihomod --status
-/data/adb/mihomo/mihomod --stop
+/data/adb/calibox/caliboxd --status
+/data/adb/calibox/caliboxd --stop
 ```
 
 Normal shutdowns should use `stop.sh`, so that `.enabled` is deleted as well and the check after 5 seconds runs.
@@ -173,19 +173,19 @@ Normal shutdowns should use `stop.sh`, so that `.enabled` is deleted as well and
 
 | Field | Default | Purpose |
 | --- | ---: | --- |
-| `workdir` | `/data/adb/mihomo/work-dir` | Mihomo working directory |
-| `binary` | `/data/adb/mihomo/work-dir/mihomo` | Mihomo executable |
-| `profile` | `/data/user_de/0/com.calimoe.calibox/files/clash_profile.yaml` | Source profile, shared with the app |
-| `profile_helper` | `/data/adb/mihomo/profile-helper` | Bundled compiler that produces the runtime copy from the source profile |
+| `workdir` | `/data/adb/calibox/work-dir` | calibox-core working directory |
+| `binary` | `/data/adb/calibox/work-dir/calibox-core` | calibox-core executable |
+| `profile` | `/data/user_de/0/dev.calibox.tsu/files/clash_profile.yaml` | Source profile, shared with the app |
+| `profile_helper` | `/data/adb/calibox/profile-helper` | Bundled compiler that produces the runtime copy from the source profile |
 | `dashboard_url` | `https://metacubex.github.io/metacubexd` | Panel opened from the notification |
 | `watchdog_interval_ms` | `1000` | Interval of the APK socket check |
-| `mihomo_restart_delay_ms` | `1000` | Wait before restarting Mihomo after an unexpected exit |
+| `core_restart_delay_ms` | `1000` | Wait before restarting calibox-core after an unexpected exit |
 | `app_start_grace_ms` | `3000` | Wait before the first socket check after starting the APK |
 | `notification_refresh_interval_ms` | `2000` | How often the APK updates the notification |
 
 All time fields are in milliseconds, with a maximum of 60000. The notification interval has a minimum of 500 and the others a minimum of 200; out-of-range values fall back to the default.
 
-`external-controller` can be written as `:9090` or `127.0.0.1:9090`; if no valid port can be parsed, 9090 is used. Tapping the notification or its "Open panel" button opens the native app. The web panel opens from the globe button at the top right of Overview, from the Settings page, or from the "Web panel" shortcut when long-pressing the launcher icon. It loads `dashboard_url/?hostname=…&port=…&secret=…` in an embedded WebView, which needs the Mihomo profile to allow CORS and private network access from the `dashboard_url` origin.
+`external-controller` can be written as `:9090` or `127.0.0.1:9090`; if no valid port can be parsed, 9090 is used. Tapping the notification or its "Open panel" button opens the native app. The web panel opens from the globe button at the top right of Overview, from the Settings page, or from the "Web panel" shortcut when long-pressing the launcher icon. It loads `dashboard_url/?hostname=…&port=…&secret=…` in an embedded WebView, which needs the calibox-core profile to allow CORS and private network access from the `dashboard_url` origin.
 
 ## Building
 
@@ -195,9 +195,9 @@ Requires Python 3.12+, Go 1.27.3, CMake, Ninja, JDK 21, Android SDK Platform 35,
 ./build.sh
 ```
 
-`build.sh` first runs `tools/prepare_payload.py`: it copies missing public templates from `payload/`, downloads and verifies the pinned source per `payload.lock.json`, and through `tools/build_core.py` compiles in the profile compiler and the VPN socket protection bridge. A compatible existing core and local profile are kept; an old standalone core without the bridge is rejected. To use your own fork, run `python3 tools/build_core.py --source /path/to/mihomo` first; the build works on a separate copy of the source and never changes the original repository. The source URL and binary digest are recorded in the APK's payload manifest; publish the matching source when releasing a custom core. GEO data is optional: it is packed when present, and otherwise the core downloads it as the profile says. A missing daemon, VPN launcher, core or template fails the packaging.
+`build.sh` first runs `tools/prepare_payload.py`: it copies missing public templates from `payload/`, downloads and verifies the pinned source per `tools/build_core.py`, and through `tools/build_core.py` compiles in the profile compiler and the VPN socket protection Android integration. A compatible existing core and local profile are kept; an old standalone core without the Android integration is rejected. To use your own fork, run `python3 tools/build_core.py --source /path/to/calibox-core` first; the build works on a separate copy of the source and never changes the original repository. The source URL and binary digest are recorded in the APK's payload manifest; publish the matching source when releasing a custom core. GEO data is optional: it is packed when present, and otherwise the core downloads it as the profile says. A missing daemon, VPN launcher, core or template fails the packaging.
 
-Set `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` to use another NDK path. `daemon/build.sh` always produces `dist/mihomod` and `dist/mihomo-vpn-exec` for Android `arm64-v8a`, API 26, with the static C++ runtime, and checks the ELF architecture and Android linker. `android/build.sh` produces `dist/mihomod-bridge.apk` and packs the daemon, VPN launcher, core, scripts and GEO data currently in `dist/` into it (about 35 MB), so build the native programs before the APK.
+Set `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` to use another NDK path. `daemon/build.sh` always produces `dist/caliboxd` and `dist/calibox-vpn-exec` for Android `arm64-v8a`, API 26, with the static C++ runtime, and checks the ELF architecture and Android linker. `android/build.sh` produces `dist/calibox.apk` and packs the daemon, VPN launcher, core, scripts and GEO data currently in `dist/` into it (about 35 MB), so build the native programs before the APK.
 
 To build only the APK or run Android Lint:
 
@@ -206,11 +206,11 @@ To build only the APK or run Android Lint:
 ./android/gradlew -p android :app:lintDebug --no-daemon
 ```
 
-Mihomo itself still writes runtime files such as `work-dir/cache.db`. Apart from reading the initial configuration once at start, the APK only does what the notification and the Mihomo API need.
+calibox-core itself still writes runtime files such as `work-dir/cache.db`. Apart from reading the initial configuration once at start, the APK only does what the notification and the calibox-core API need.
 
 Proxy group icons are all in `res/drawable/ic_brand_*.xml`. AI brands come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT), converted by `android/tools/svg2vd.py`. The other brands ([Simple Icons](https://simpleicons.org), CC0), general icons ([Material Design Icons](https://pictogrammers.com/library/mdi/)) and flags ([country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons), MIT) are generated by `android/tools/gen_icons.py` from pinned npm versions. To add an icon, add an entry to its `ICONS` and the keywords to `Brands.BRANDS`.
 
-Release builds use `./build.sh release`. Signing is read only from the environment variables `MIHOMOD_KEYSTORE`, `MIHOMOD_STORE_PASSWORD`, `MIHOMOD_KEY_ALIAS` and `MIHOMOD_KEY_PASSWORD`; if any is missing the build fails, with no fallback to debug signing. The default version is 1.2.0 / 3; later releases set increasing versions with the Gradle properties `appVersionName` and `appVersionCode` (or the matching `ORG_GRADLE_PROJECT_*` environment variables). Existing personal installs can keep using the retained debug build; deal with signature compatibility of the existing install before switching signing identity.
+Release builds use `./build.sh release`. Signing is read only from the environment variables `CALIBOX_KEYSTORE`, `CALIBOX_STORE_PASSWORD`, `CALIBOX_KEY_ALIAS` and `CALIBOX_KEY_PASSWORD`; if any is missing the build fails, with no fallback to debug signing. The default version is 1.2.0 / 3; later releases set increasing versions with the Gradle properties `appVersionName` and `appVersionCode` (or the matching `ORG_GRADLE_PROJECT_*` environment variables). Existing personal installs can keep using the retained debug build; deal with signature compatibility of the existing install before switching signing identity.
 
 `bash tests/run.sh` runs the host regression tests, covering concurrent file writes, recovery from failed profile replacement, continuous and paused logs, latency result parsing, rapid node switching, subscription request headers, download proxy parsing, download progress counting and the contrast of the accent palettes. `tools/verify_apk.py` checks the APK's required payload, architecture and digests, and rejects personal profiles, the subscription update script and cache databases. GitHub Actions builds in a clean environment, runs the regression tests and Lint, checks that a missing payload fails, and outputs the APK checksum; when triggered manually it can build a signed release with the repository secrets. Third-party licences and attributions are in `android/app/src/main/assets/licenses/` and ship with the APK.
 

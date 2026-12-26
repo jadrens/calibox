@@ -1,0 +1,20 @@
+package dev.calibox.android
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+
+class TunReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent) {
+        if ("dev.calibox.tsu.TUN_TOGGLE" != intent.getAction()) return
+        val pending = goAsync()
+        Thread(Runnable {
+            try {
+                if (!StatusService.sendToggle()) Log.e("CaliboxService", "TUN control API unavailable")
+            } finally {
+                pending.finish()
+            }
+        }, "calibox-tun-action").start()
+    }
+}

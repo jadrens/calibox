@@ -1,10 +1,8 @@
-Mihomod third-party notices
+calibox third-party notices
 
-Mihomo: MetaCubeX/mihomo, GPL-3.0. The public bootstrap pins source version v1.19.34 and applies the Mihomod bridge.
-Source: https://github.com/MetaCubeX/mihomo/tree/0455d0d28c4526937380505153e65a843d8612e8
+calibox-core: https://github.com/jadrens/calibox-core
 The bundled core's provenance and SHA-256 are recorded in assets/payload/manifest.json.
-Local core overrides must include the bridge and be distributed with their corresponding source and notices.
-Bridge sources and tests: tools/core/; build recipe: tools/build_core.py.
+Build recipe: tools/build_core.py.
 
 yaml-cpp 0.8.0: https://github.com/jbeder/yaml-cpp — MIT.
 nlohmann-json: https://github.com/nlohmann/json — MIT; vendored in daemon/third_party.

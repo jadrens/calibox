@@ -5,15 +5,14 @@ plugins {
 import groovy.json.JsonOutput
 import java.security.MessageDigest
 
-def legacyKeystore = rootProject.file('signing/debug.keystore')
-// The MIHOMOD_* variables win; otherwise ~/.key/calibox-release.properties signs every local build.
+// The CALIBOX_* variables win; otherwise ~/.key/calibox-release.properties signs every local build.
 def localKey = new Properties()
 def localKeyFile = new File(System.getProperty('user.home'), '.key/calibox-release.properties')
 if (localKeyFile.isFile()) localKeyFile.withInputStream { localKey.load(it) }
-def releaseStore = System.getenv('MIHOMOD_KEYSTORE') ?: localKey.getProperty('storeFile')
-def releasePassword = System.getenv('MIHOMOD_STORE_PASSWORD') ?: localKey.getProperty('storePassword')
-def releaseAlias = System.getenv('MIHOMOD_KEY_ALIAS') ?: localKey.getProperty('keyAlias')
-def releaseKeyPassword = System.getenv('MIHOMOD_KEY_PASSWORD') ?: localKey.getProperty('keyPassword')
+def releaseStore = System.getenv('CALIBOX_KEYSTORE') ?: localKey.getProperty('storeFile')
+def releasePassword = System.getenv('CALIBOX_STORE_PASSWORD') ?: localKey.getProperty('storePassword')
+def releaseAlias = System.getenv('CALIBOX_KEY_ALIAS') ?: localKey.getProperty('keyAlias')
+def releaseKeyPassword = System.getenv('CALIBOX_KEY_PASSWORD') ?: localKey.getProperty('keyPassword')
 def releaseSigningReady = [releaseStore, releasePassword, releaseAlias, releaseKeyPassword].every { it }
 def appVersionCode = providers.gradleProperty('appVersionCode').orElse('3').get().toInteger()
 def appVersionName = providers.gradleProperty('appVersionName').orElse('1.2.0').get()
@@ -37,7 +36,7 @@ def payloadFiles = [
     [name: 'GeoSite.dat', source: 'work-dir/GeoSite.dat', target: 'work-dir/GeoSite.dat', mode: '644', overwrite: false, optional: true],
 ]
 // Only needed inside the app: hands the VpnService TUN to the kernel (see daemon/src/vpn_exec.cpp).
-def appLibs = [[source: 'mihomo-vpn-exec', lib: 'libvpnexec.so']]
+def appLibs = [[source: 'calibox-vpn-exec', lib: 'libvpnexec.so']]
 def payloadOutput = layout.buildDirectory.dir('generated/payload-assets').get().asFile
 def libsOutput = layout.buildDirectory.dir('generated/payload-jniLibs').get().asFile
 
@@ -94,7 +93,7 @@ def stagePayload = tasks.register('stagePayload') {
 }
 
 android {
-    namespace 'dev.mihomod.bridge'
+    namespace 'dev.calibox.android'
     compileSdk 35
     buildToolsVersion '36.0.0'
 
@@ -112,12 +111,6 @@ android {
     }
 
     signingConfigs {
-        mihomodDebug {
-            storeFile legacyKeystore
-            storePassword 'android'
-            keyAlias 'mihomod-debug'
-            keyPassword 'android'
-        }
         publicRelease {
             if (releaseSigningReady) {
                 storeFile file(releaseStore)
@@ -132,8 +125,6 @@ android {
         debug {
             if (releaseSigningReady) {
                 signingConfig signingConfigs.publicRelease
-            } else if (legacyKeystore.isFile()) {
-                signingConfig signingConfigs.mihomodDebug
             }
         }
         release {
@@ -181,7 +172,7 @@ tasks.named('preBuild') { dependsOn stagePayload }
 tasks.register('requireReleaseSigning') {
     doLast {
         if (!releaseSigningReady) throw new GradleException(
-                'Release signing requires MIHOMOD_KEYSTORE, MIHOMOD_STORE_PASSWORD, MIHOMOD_KEY_ALIAS and MIHOMOD_KEY_PASSWORD.')
+                'Release signing requires CALIBOX_KEYSTORE, CALIBOX_STORE_PASSWORD, CALIBOX_KEY_ALIAS and CALIBOX_KEY_PASSWORD.')
         if (!file(releaseStore).isFile()) throw new GradleException('Release keystore does not exist.')
     }
 }

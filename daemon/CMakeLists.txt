@@ -23,10 +23,10 @@ target_compile_features(caliboxd PRIVATE cxx_std_17)
 target_compile_options(caliboxd PRIVATE -Wall -Wextra -Wpedantic)
 
 if(ANDROID)
-  target_compile_definitions(caliboxd PRIVATE MIHOMOD_ANDROID=1)
+  target_compile_definitions(caliboxd PRIVATE CALIBOXD_ANDROID=1)
 endif()
 
 # Runs inside the app for VPN mode without root; packaged into the APK as libvpnexec.so.
-add_executable(mihomo-vpn-exec src/vpn_exec.cpp)
-target_compile_features(mihomo-vpn-exec PRIVATE cxx_std_17)
-target_compile_options(mihomo-vpn-exec PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(calibox-vpn-exec src/vpn_exec.cpp)
+target_compile_features(calibox-vpn-exec PRIVATE cxx_std_17)
+target_compile_options(calibox-vpn-exec PRIVATE -Wall -Wextra -Wpedantic)

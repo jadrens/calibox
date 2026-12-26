@@ -46,26 +46,6 @@ def main():
     if not config_target.exists():
         with (ROOT / 'payload/config.json').open('rb') as source:
             replace(source, config_target, executable=False)
-    else:
-        try:
-            existing = json.loads(config_target.read_text(encoding='utf-8'))
-        except Exception:
-            existing = None
-        if isinstance(existing, dict):
-            changed = False
-            for key in ('workdir', 'binary', 'profile_helper'):
-                val = existing.get(key)
-                if isinstance(val, str) and '/data/adb/mihomo/' in val:
-                    existing[key] = val.replace('/data/adb/mihomo/', '/data/adb/calibox/')
-                    changed = True
-            if isinstance(existing.get('binary'), str) and existing['binary'].endswith('/work-dir/mihomo'):
-                existing['binary'] = existing['binary'][:-len('/work-dir/mihomo')] + '/work-dir/calibox-core'
-                changed = True
-            if existing.get('dashboard_url') == 'https://metacubex.github.io/metacubexd':
-                existing['dashboard_url'] = 'https://cdash.koi.ci'
-                changed = True
-            if changed:
-                replace(BytesIO((json.dumps(existing, indent=2) + '\n').encode()), config_target, executable=False)
     provenance = dest / 'payload-sources.json'
     if args.core:
         with args.core.open('rb') as source:
@@ -121,8 +101,8 @@ def validate_core(source):
     if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != 183:
         raise RuntimeError('Core must be an Android arm64 ELF executable')
     body = source.read()
-    if b'calibox-bridge-v1' not in body and b'mihomod-bridge-v1' not in body:
-        raise RuntimeError('Core lacks the calibox/mihomod bridge; build it with tools/build_core.py')
+    if b'protect,profile-defaults,geox' not in body:
+        raise RuntimeError('Core lacks Android VPN/profile support; build it with tools/build_core.py')
     source.seek(0)
 
 

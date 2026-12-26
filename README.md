@@ -50,9 +50,9 @@ python3 tools/build_core.py --source ../calibox-core
 ./build.sh
 ```
 
-`./build.sh` 会准备载荷、编译 `caliboxd` 与 `mihomo-vpn-exec` 原生组件，并打包校验调试版 APK，输出到 `dist/mihomod-bridge.apk`。连接开启 USB 调试的设备后可执行 `adb install -r dist/mihomod-bridge.apk` 安装。
+`./build.sh` 会准备载荷、编译 `caliboxd` 与 `calibox-vpn-exec` 原生组件，并打包校验调试版 APK，输出到 `dist/calibox.apk`。连接开启 USB 调试的设备后可执行 `adb install -r dist/calibox.apk` 安装。
 
-如需构建签名版，请设置 `MIHOMOD_KEYSTORE`、`MIHOMOD_STORE_PASSWORD`、`MIHOMOD_KEY_ALIAS` 和 `MIHOMOD_KEY_PASSWORD` 后运行 `./build.sh release`，输出到 `dist/mihomod-bridge-release.apk`。
+如需构建签名版，请设置 `CALIBOX_KEYSTORE`、`CALIBOX_STORE_PASSWORD`、`CALIBOX_KEY_ALIAS` 和 `CALIBOX_KEY_PASSWORD` 后运行 `./build.sh release`，输出到 `dist/calibox-release.apk`。
 
 ```sh
 bash tests/run.sh
@@ -64,7 +64,7 @@ bash tests/run.sh
 ## 技术栈与致谢
 
 - [`android/`](android/)：原生 Kotlin 界面与 Android `VpnService`。
-- [`daemon/`](daemon/)：C++ 守护进程 `caliboxd` 与 VPN 启动器 `mihomo-vpn-exec`，使用 CMake 与 Android NDK 构建。
+- [`daemon/`](daemon/)：C++ 守护进程 `caliboxd` 与 VPN 启动器 `calibox-vpn-exec`，使用 CMake 与 Android NDK 构建。
 - [`tools/`](tools/)：载荷准备、APK 校验以及 [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android arm64 内核交叉编译脚本。
 - 部分界面设计参考了 [FlClash](https://github.com/chen08209/FlClash) 和 [LibChecker](https://github.com/LibChecker/LibChecker)。页首猫盒图标来自本项目的 [Android 启动器图标](android/app/src/main/res/drawable/ic_launcher_foreground.xml)。
 

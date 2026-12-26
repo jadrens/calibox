@@ -18,8 +18,8 @@ if [[ ! -f "$apk" ]]; then
     exit 1
 fi
 
-destination="$project_root/dist/mihomod-bridge.apk"
-if [[ "$variant" == release ]]; then destination="$project_root/dist/mihomod-bridge-release.apk"; fi
+destination="$project_root/dist/calibox.apk"
+if [[ "$variant" == release ]]; then destination="$project_root/dist/calibox-release.apk"; fi
 install -m 644 "$apk" "$destination"
 python3 "$project_root/tools/verify_apk.py" "$destination"
 printf '已生成 %s\n' "$destination"

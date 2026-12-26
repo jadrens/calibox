@@ -9,6 +9,6 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="dev.calibox.tsu"
-            android:targetClass="dev.mihomod.bridge.PanelActivity" />
+            android:targetClass="dev.calibox.android.PanelActivity" />
     </shortcut>
 </shortcuts>
