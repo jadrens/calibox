@@ -2,7 +2,7 @@ name: Release
 
 # A tag like alpha-0.1.0 checks, builds, tests and publishes a release. It must match VERSION.
 # The core comes from the calibox-core release in core.sha256. Runs without a tag stop before publishing.
-# When only Linux tests failed, and not because of the packages, repeat these and publish without
+# When only Linux or Windows tests failed, and not because of the packages, repeat these and publish without
 # building again:
 #   gh workflow run release.yml -f run=<ID of the run> -f tests='["rpm on fedora:latest"]'
 on:
@@ -211,9 +211,6 @@ jobs:
           tools/fetch-webview2.ps1 ${{ matrix.arch }} "$env:RUNNER_TEMP/webview2.exe"
           python desktop/scripts/build-installer.py (Get-Item desktop/dist-release/*-portable.zip) (Get-Content VERSION) ${{ matrix.arch }} "$env:RUNNER_TEMP/webview2.exe"
           if ($LASTEXITCODE) { throw 'the installer was not built' }
-      - name: Install, update and remove it
-        shell: pwsh
-        run: tools/test-windows-package.ps1 desktop/dist-release
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
@@ -222,9 +219,36 @@ jobs:
             !desktop/dist-release/SHA256SUMS
           if-no-files-found: error
 
+  test-windows:
+    needs: windows
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.run) }}
+    name: test on Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Install, update and remove it
+        shell: pwsh
+        run: tools/test-windows-package.ps1 dist
+
   test-linux:
     needs: linux
-    if: ${{ !cancelled() && (needs.linux.result == 'success' || inputs.run) }}
+    if: ${{ !cancelled() && (inputs.run && inputs.tests != '[]' || needs.linux.result == 'success') }}
     name: ${{ matrix.test }} (${{ matrix.arch }})
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 15
@@ -294,10 +318,11 @@ jobs:
           path: shots
 
   publish:
-    needs: [version, android, linux, windows, test-linux, test-android]
+    needs: [version, android, linux, windows, test-linux, test-windows, test-android]
     if: >-
-      ${{ !cancelled() && needs.test-linux.result == 'success' &&
-      (inputs.run || (github.ref_type == 'tag' && needs.test-android.result == 'success' && needs.windows.result == 'success')) }}
+      ${{ !cancelled() && needs.test-windows.result == 'success' &&
+      (inputs.run && (needs.test-linux.result == 'success' || inputs.tests == '[]') ||
+      github.ref_type == 'tag' && needs.test-linux.result == 'success' && needs.test-android.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -325,6 +350,7 @@ jobs:
             jq -e '.status == "completed"' run.json
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != "success" and .name != "publish") | .name' |
               while read -r name; do
+                case $name in "test on Windows "*) continue ;; esac
                 jq -e --arg test "${name% (*}" 'index($test) != null' <<< "$TESTS" || { echo "$name did not pass"; exit 1; }
               done
           fi

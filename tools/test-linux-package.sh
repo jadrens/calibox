@@ -24,6 +24,7 @@ if [ "$format" = AppImage ]; then
   export APPIMAGE_EXTRACT_AND_RUN=1
 else
   /usr/lib/calibox/calibox-core -V
+  mkdir /tmp/rules
   /usr/lib/calibox/calibox-core --check -d /tmp/rules -c /tools/rules.yaml
   [ -s /tmp/rules/geosite.dat ]
   if ldd /usr/bin/calibox-desktop | grep 'not found'; then exit 1; fi

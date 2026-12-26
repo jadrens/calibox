@@ -39,7 +39,7 @@ function Install-Calibox($step, $setup) {
     Write-Host "$step passed in $seconds s"
 }
 
-New-Item -ItemType Directory $work -Force | Out-Null
+New-Item -ItemType Directory "$work/rules" -Force | Out-Null
 Expand-Archive "$Dist/*-portable.zip" $work
 $portable = (Get-Item "$work/Calibox").FullName
 $small = Get-Item "$Dist/*-setup.exe"
