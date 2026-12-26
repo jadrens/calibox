@@ -548,11 +548,16 @@ pub fn compile_profile_for_os(
         }
     }
 
-    // 8. The Windows service never replaces its own binary, and the core refuses update sources
-    // that it was not started with.
+    // 8. The Windows service never replaces its own binary, and the core only accepts the core and
+    // dashboard sources that it was started with.
     if for_service {
-        if let Some(config) = doc.get_mut("config").and_then(Value::as_mapping_mut) {
-            config.remove(&key("updates"));
+        if let Some(updates) = doc
+            .get_mut("config")
+            .and_then(|config| config.get_mut("updates"))
+            .and_then(Value::as_mapping_mut)
+        {
+            updates.remove(&key("core"));
+            updates.remove(&key("ui"));
         }
     }
 
@@ -652,7 +657,7 @@ route:
         let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
         assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));
         assert!(!win_tun.contains_key(&key("enable-auto-redirect")));
-        assert!(win_doc["config"]["updates"].is_null());
+        assert!(win_doc["config"]["updates"]["core"].is_null());
     }
 
     #[test]

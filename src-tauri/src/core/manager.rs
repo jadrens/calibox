@@ -7,13 +7,13 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::io::{AsyncBufReadExt, AsyncRead};
 use tokio::process::Command as AsyncCommand;
 use uuid::Uuid;
 
 use crate::core::compiler::{
     compile_profile, compile_profile_for_os, controller_base_url, needs_profile_conversion,
 };
-use crate::core::geodata;
 use crate::error::{AppError, AppResult};
 use crate::platform;
 use crate::profile::store as profile_store;
@@ -227,51 +227,67 @@ fn check_error_detail(stderr: &str, stdout: &str) -> String {
         .join(": ")
 }
 
-/// Runs `calibox-core --check` and downloads the GeoIP, GeoSite or ASN file that the rules need.
+/// Collects the output and tells the window when the core downloads a database for the rules.
+async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>) -> String {
+    let mut text = String::new();
+    let Some(pipe) = pipe else {
+        return text;
+    };
+    let mut reader = tokio::io::BufReader::new(pipe);
+    let mut line = Vec::new();
+    while reader
+        .read_until(b'\n', &mut line)
+        .await
+        .is_ok_and(|n| n > 0)
+    {
+        let part = String::from_utf8_lossy(&line);
+        if let Some((_, rest)) = part.split_once("downloading a missing database") {
+            let name = rest.split('=').next_back().unwrap_or_default();
+            let _ = app.emit("geodata-download", name.trim().trim_matches('"'));
+        }
+        text.push_str(&part);
+        line.clear();
+    }
+    text
+}
+
+/// Runs `calibox-core --check`. The core downloads the databases that the rules need.
 async fn check_config(
     app: &AppHandle,
     state: &AppState,
     binary: &Path,
     config_path: &Path,
-    config: &str,
 ) -> AppResult<()> {
     let is_zh = state.settings.lock().await.language.starts_with("zh");
-    let work_dir = &state.paths.work_dir;
-    let mut downloaded: Option<&'static str> = None;
-    loop {
-        let mut cmd = AsyncCommand::new(binary);
-        cmd.arg("-d")
-            .arg(work_dir)
-            .arg("-c")
-            .arg(config_path)
-            .arg("--check")
-            .env("NO_COLOR", "1");
-        platform::configure_tokio_command(&mut cmd);
-        let out = cmd
-            .output()
-            .await
-            .map_err(|e| AppError::Core(format!("Failed to execute calibox-core --check: {e}")))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let detail = check_error_detail(
-            &String::from_utf8_lossy(&out.stderr),
-            &String::from_utf8_lossy(&out.stdout),
-        );
-        if let Some(file) = geodata::missing_file(&detail, work_dir) {
-            geodata::download(app, work_dir, config, file, is_zh).await?;
-            downloaded = Some(file.name);
-            continue;
-        }
-        if let Some(name) = downloaded.filter(|name| detail.contains(name)) {
-            let _ = tokio::fs::remove_file(work_dir.join(name)).await;
-        }
-        return Err(AppError::Core(if is_zh {
-            format!("配置检查未通过：{detail}")
-        } else {
-            format!("Configuration check failed: {detail}")
-        }));
+    let failed = |e| AppError::Core(format!("Failed to execute calibox-core --check: {e}"));
+    let mut cmd = AsyncCommand::new(binary);
+    cmd.arg("-d")
+        .arg(&state.paths.work_dir)
+        .arg("-c")
+        .arg(config_path)
+        .arg("--check")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    platform::configure_tokio_command(&mut cmd);
+    let mut child = cmd.spawn().map_err(failed)?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout, stderr, status) = tokio::join!(
+        read_check_output(app, stdout),
+        read_check_output(app, stderr),
+        child.wait()
+    );
+    if status.map_err(failed)?.success() {
+        return Ok(());
     }
+    let detail = check_error_detail(&stderr, &stdout);
+    Err(AppError::Core(if is_zh {
+        format!("配置检查未通过：{detail}")
+    } else {
+        format!("Configuration check failed: {detail}")
+    }))
 }
 
 /// Missing privileges are not a mistake in the profile. The app asks for them when the core starts.
@@ -296,7 +312,7 @@ pub async fn validate_profile_yaml(
     let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
     let config = without_privilege_errors(&compiled.yaml)?;
     write_private_file_sync(&tmp_yaml, config.as_bytes())?;
-    let result = check_config(app, state, &binary, &tmp_yaml, &config).await;
+    let result = check_config(app, state, &binary, &tmp_yaml).await;
     let _ = tokio::fs::remove_file(&tmp_yaml).await;
     result
 }
@@ -533,22 +549,11 @@ fn cleanup_stale_pid(pid_file: &Path) {
     platform::cleanup_verified_pid_file(pid_file);
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-struct PushError {
-    rejected: bool,
-    message: String,
-}
-
-async fn push_payload_reload(
-    controller: &ControllerConfig,
-    yaml_payload: &str,
-) -> Result<(), PushError> {
-    let failed = |e: reqwest::Error| PushError {
-        rejected: false,
-        message: e.without_url().to_string(),
-    };
+/// The core may first download databases for the rules, so this waits for minutes.
+async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) -> AppResult<()> {
+    let failed = |e: reqwest::Error| AppError::Core(e.without_url().to_string());
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(300))
         .no_proxy()
         .build()
         .map_err(failed)?;
@@ -560,14 +565,10 @@ async fn push_payload_reload(
         req = req.bearer_auth(&controller.secret);
     }
     let resp = req.send().await.map_err(failed)?;
-    let status = resp.status();
-    if status.is_success() {
+    if resp.status().is_success() {
         return Ok(());
     }
-    Err(PushError {
-        rejected: status == reqwest::StatusCode::BAD_REQUEST,
-        message: format!("HTTP {status}"),
-    })
+    Err(AppError::Core(format!("HTTP {}", resp.status())))
 }
 
 #[cfg(target_os = "windows")]
@@ -602,12 +603,10 @@ async fn start_service_and_find_controller(
 }
 
 /// The service starts with its own small configuration, so the first request uses the password
-/// from the app settings and not the one in the profile. Its data directory is only writable by
-/// administrators: when it lacks the rule data, the service is set up again.
+/// from the app settings and not the one in the profile.
 #[cfg(target_os = "windows")]
 async fn start_service_with_profile(
     settings: &crate::state::AppSettings,
-    binary: &Path,
     profile_controller: &ControllerConfig,
     yaml: &str,
 ) -> AppResult<()> {
@@ -617,35 +616,12 @@ async fn start_service_with_profile(
         secret: settings.controller_secret.trim().to_string(),
         ..ControllerConfig::default()
     };
-    let candidates = [own, profile_controller.clone()];
-    let controller = start_service_and_find_controller(&candidates).await?;
-    let mut result = push_payload_reload(&controller, yaml).await;
-    if result.as_ref().is_err_and(|e| e.rejected) {
-        let binary = binary.to_path_buf();
-        let listen = format!(
-            "{}:{}",
-            settings.controller_host.trim(),
-            settings.controller_port
-        );
-        let secret = settings.controller_secret.clone();
-        let is_zh = settings.language.starts_with("zh");
-        tokio::task::spawn_blocking(move || {
-            platform::elevate_core_privileges(&binary, &listen, &secret)
-        })
-        .await
-        .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?
-        .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
-        let controller = start_service_and_find_controller(&candidates).await?;
-        result = push_payload_reload(&controller, yaml).await;
-    }
-    result.map_err(|e| {
+    let controller = start_service_and_find_controller(&[own, profile_controller.clone()]).await?;
+    push_payload_reload(&controller, yaml).await.map_err(|e| {
         AppError::Core(if settings.language.starts_with("zh") {
-            format!("Windows 服务已启动，但没有接受这个配置：{}", e.message)
+            format!("Windows 服务已启动，但没有接受这个配置：{e}")
         } else {
-            format!(
-                "The Windows service started, but it did not accept the profile: {}",
-                e.message
-            )
+            format!("The Windows service started, but it did not accept the profile: {e}")
         })
     })
 }
@@ -722,7 +698,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     if use_windows_service {
         validate_profile_yaml(app, state, &raw_yaml).await?;
     } else {
-        check_config(app, state, &binary, &runtime_path, &compiled.yaml).await?;
+        check_config(app, state, &binary, &runtime_path).await?;
     }
 
     cleanup_stale_pid(&state.paths.core_pid_file());
@@ -747,8 +723,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     if use_windows_service {
         #[cfg(target_os = "windows")]
         {
-            start_service_with_profile(&settings, &binary, &effective_controller, &compiled.yaml)
-                .await?;
+            start_service_with_profile(&settings, &effective_controller, &compiled.yaml).await?;
             *state.windows_service_managed.lock().await = true;
             pid = None;
         }
