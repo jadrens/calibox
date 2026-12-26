@@ -32,10 +32,16 @@ export interface ConfirmRequest {
   run: () => unknown;
 }
 
+export interface ToastLink {
+  label: string;
+  open: () => unknown;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   tone: 'info' | 'success' | 'error';
+  link?: ToastLink;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -178,10 +184,10 @@ export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);
 
-export function notify(message: string, tone: ToastItem['tone'] = 'info', duration = tone === 'error' ? 9000 : 3200): void {
+export function notify(message: string, tone: ToastItem['tone'] = 'info', duration = tone === 'error' ? 9000 : 3200, link?: ToastLink): void {
   const store = getDefaultStore();
   const id = `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
-  store.set(toastsAtom, (prev) => [...prev.slice(-4), { id, message, tone }]);
+  store.set(toastsAtom, (prev) => [...prev.slice(-4), { id, message, tone, link }]);
   window.setTimeout(() => {
     store.set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
   }, duration);

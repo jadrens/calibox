@@ -421,6 +421,11 @@ export function ToastHost() {
           >
             {t.tone === 'success' ? <Check size={17} /> : t.tone === 'error' ? <CircleAlert size={17} /> : <Info size={17} />}
             <span>{t.message}</span>
+            {t.link && (
+              <button type="button" className="toast-link" onClick={() => void t.link?.open()}>
+                {t.link.label}
+              </button>
+            )}
             <button type="button" aria-label={tr('关闭', 'Close')} onClick={() => dismissToast(t.id)}>
               <X size={16} />
             </button>

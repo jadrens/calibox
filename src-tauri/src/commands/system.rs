@@ -411,6 +411,15 @@ pub async fn open_app_dir(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn open_dns_leak_docs(app: AppHandle, zh: bool) -> AppResult<()> {
+    let locale = if zh { "zh" } else { "en" };
+    let url = format!("https://jadrens.github.io/calibox-core/{locale}/docs/config/dns/leak/");
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| AppError::Core(format!("Failed to open the browser: {e}")))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BackupBundle {

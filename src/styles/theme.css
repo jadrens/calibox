@@ -1301,6 +1301,12 @@ textarea.input {
   color: var(--inverse-primary);
 }
 
+.toast-link {
+  flex: none;
+  color: var(--inverse-primary);
+  font-weight: 600;
+}
+
 .toast > span {
   flex: 1;
   max-height: 180px;

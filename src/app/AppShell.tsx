@@ -137,27 +137,30 @@ function useBackendState() {
 }
 
 function useDnsLeakNotice() {
-  const { tr } = useI18n();
+  const { tr, isZh } = useI18n();
   const windows = useAtomValue(platformInfoAtom)?.platform === 'windows';
   const running = useAtomValue(coreStatusAtom).state === 'running';
   const proxy = useAtomValue(systemProxyStatusAtom).enabled;
   const tun = useAtomValue(tunStatusAtom).enabled;
   const proxyOnly = windows && running && proxy && !tun;
-  const text = useRef(tr);
-  text.current = tr;
+  const text = useRef({ tr, isZh });
+  text.current = { tr, isZh };
 
   useEffect(() => {
     if (!proxyOnly) return;
     const timer = window.setTimeout(
-      () =>
+      () => {
+        const { tr, isZh } = text.current;
         notify(
-          text.current(
+          tr(
             '当前只开启了系统代理，部分应用的 DNS 查询可能泄漏。开启 TUN 可以防止。',
             'Only the system proxy is on, so some apps may leak DNS queries. Turn on TUN to prevent this.',
           ),
           'info',
           9000,
-        ),
+          { label: tr('为什么', 'Why'), open: () => attempt(() => tauriApi.openDnsLeakDocs(isZh)) },
+        );
+      },
       1500,
     );
     return () => window.clearTimeout(timer);

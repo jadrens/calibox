@@ -380,6 +380,7 @@ pub fn run() {
             commands::system::probe_connectivity,
             commands::system::list_geo_resources,
             commands::system::open_app_dir,
+            commands::system::open_dns_leak_docs,
             commands::system::export_backup,
             commands::system::import_backup,
             commands::system::test_webdav_connection,

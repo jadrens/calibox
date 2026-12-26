@@ -87,6 +87,7 @@ export const tauriApi = {
   listGeoResources: () => invoke<ResourceFileInfo[]>('list_geo_resources'),
   openAppDir: (target: 'config' | 'profiles' | 'work' | 'logs') =>
     invoke<void>('open_app_dir', { target }),
+  openDnsLeakDocs: (zh: boolean) => invoke<void>('open_dns_leak_docs', { zh }),
   exportTextFile: (destPath: string, content: string) =>
     invoke<void>('export_text_file', { destPath, content }),
   exportBackup: (destPath: string) => invoke<void>('export_backup', { destPath }),
