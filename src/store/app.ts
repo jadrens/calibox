@@ -178,13 +178,13 @@ export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);
 
-export function notify(message: string, tone: ToastItem['tone'] = 'info'): void {
+export function notify(message: string, tone: ToastItem['tone'] = 'info', duration = tone === 'error' ? 9000 : 3200): void {
   const store = getDefaultStore();
   const id = `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
   store.set(toastsAtom, (prev) => [...prev.slice(-4), { id, message, tone }]);
   window.setTimeout(() => {
     store.set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
-  }, tone === 'error' ? 9000 : 3200);
+  }, duration);
 }
 
 export function dismissToast(id: string): void {

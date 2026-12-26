@@ -136,6 +136,34 @@ function useBackendState() {
   }, []);
 }
 
+function useDnsLeakNotice() {
+  const { tr } = useI18n();
+  const windows = useAtomValue(platformInfoAtom)?.platform === 'windows';
+  const running = useAtomValue(coreStatusAtom).state === 'running';
+  const proxy = useAtomValue(systemProxyStatusAtom).enabled;
+  const tun = useAtomValue(tunStatusAtom).enabled;
+  const proxyOnly = windows && running && proxy && !tun;
+  const text = useRef(tr);
+  text.current = tr;
+
+  useEffect(() => {
+    if (!proxyOnly) return;
+    const timer = window.setTimeout(
+      () =>
+        notify(
+          text.current(
+            '当前只开启了系统代理，部分应用的 DNS 查询可能泄漏。开启 TUN 可以防止。',
+            'Only the system proxy is on, so some apps may leak DNS queries. Turn on TUN to prevent this.',
+          ),
+          'info',
+          9000,
+        ),
+      1500,
+    );
+    return () => window.clearTimeout(timer);
+  }, [proxyOnly]);
+}
+
 function useLiveData() {
   const api = useAtomValue(apiConfigAtom);
   const running = useAtomValue(coreStatusAtom).state === 'running';
@@ -300,6 +328,7 @@ function DeepLinkDialog() {
 export function AppShell() {
   useBackendState();
   useLiveData();
+  useDnsLeakNotice();
   useTheme();
   useShortcuts();
   const tab = useAtomValue(activeTabAtom);
