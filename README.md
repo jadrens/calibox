@@ -11,8 +11,22 @@
 
 | 目录 | 平台 | 技术 | 说明 |
 |---|---|---|---|
-| [`android/`](android/) | Android 8.0+，arm64-v8a | Kotlin、C++ | [中文](android/README.md) · [English](android/docs/en/README.md) |
-| [`desktop/`](desktop/) | Windows、Linux，x86_64 | Tauri 2、Rust、React | [English](desktop/README.md) |
+| [`android/`](android/) | Android 8.0+，arm64、x86_64 | Kotlin、C++ | [中文](android/README.md) · [English](android/docs/en/README.md) |
+| [`desktop/`](desktop/) | Windows、Linux，x86_64、arm64 | Tauri 2、Rust、React | [English](desktop/README.md) |
+
+## 下载
+
+| 系统 | 处理器 | 文件 |
+|---|---|---|
+| Ubuntu 22.04+、Debian 12+ | x86_64、arm64 | `.deb` |
+| Fedora、openSUSE | x86_64、arm64 | `.rpm` |
+| 其他 Linux（glibc 2.35+） | x86_64、arm64 | `.AppImage` |
+| Windows 10/11 | x86_64、arm64 | `-setup.exe`，或免安装的 `-portable.zip` |
+| Android 8.0+ | arm64、x86_64 | `.apk` |
+
+文件在 [Releases](https://github.com/jadrens/calibox/releases) 页面。`SHA256SUMS` 用于校验，也可以用 `gh attestation verify <文件> -R jadrens/calibox` 确认文件由本仓库构建。
+
+Windows 安装包没有签名，首次运行会出现 SmartScreen 提示。Windows arm64 不支持 `adtp-ftcp` 和 `syn-bait`，因为 WinDivert 没有 arm64 驱动。
 
 ## 从源码构建
 
@@ -33,6 +47,12 @@ cd desktop && bun install && bash scripts/build-release.sh --platform linux --ar
 ```
 
 所需工具与其他选项见各目录的 README。
+
+## 发布
+
+1. 先发布 calibox-core，把它的 `SHA256SUMS` 复制到 `core.sha256`。
+2. 修改 `VERSION`，数字部分要与 `desktop/package.json` 和 `desktop/src-tauri/Cargo.toml` 一致。
+3. 推送与 `VERSION` 同名的标签。[release.yml](.github/workflows/release.yml) 会构建并测试全部安装包，全部通过后发布。
 
 ## 许可证
 

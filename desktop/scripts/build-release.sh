@@ -22,6 +22,7 @@ CARGO_JOBS="${CARGO_BUILD_JOBS:-2}"
 
 PLATFORM=""
 ARCH="x86_64"
+CORE_PACKAGE=""
 USE_EXISTING_CORE=0
 REQUIRE_SIGNING=0
 STRICT_APPIMAGE=0
@@ -38,6 +39,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --core-dir)
       CORE_DIR="$2"
+      shift 2
+      ;;
+    --core-package)
+      CORE_PACKAGE="$2"
       shift 2
       ;;
     --use-existing-core)
@@ -58,8 +63,9 @@ Usage: bash scripts/build-release.sh [options]
 
 Options:
   --platform <linux|windows|windows-portable>  Target platform (defaults to current host OS)
-  --arch <x86_64>                              Target architecture (default: x86_64)
+  --arch <x86_64|arm64>                        Target architecture (default: x86_64)
   --core-dir <path>                            Path to calibox-core checkout
+  --core-package <path>                        Unpacked calibox-core release for the target, instead of building the core
   --use-existing-core                          Reuse prebuilt calibox-core binary if present
   --require-signing                            Fail if release signing environment variables are absent
   --strict-appimage                            Fail on Linux if AppImage bundling fails
@@ -83,6 +89,15 @@ if [[ -z "${PLATFORM}" ]]; then
       ;;
   esac
 fi
+
+case "${ARCH}" in
+  x86_64) CPU=x86_64 ;;
+  arm64) CPU=aarch64 ;;
+  *)
+    echo "Unsupported --arch: ${ARCH}" >&2
+    exit 1
+    ;;
+esac
 
 PYTHON_BIN="python3"
 if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
@@ -137,7 +152,7 @@ validate_signing_env() {
 validate_signing_env
 
 run_bounded() {
-  if command -v systemd-run >/dev/null 2>&1 && [[ "$(uname -s)" == "Linux" ]]; then
+  if [[ -z "${CI:-}" ]] && command -v systemd-run >/dev/null 2>&1 && [[ "$(uname -s)" == "Linux" ]]; then
     systemd-run --user --scope -p CPUQuota=1280% -p MemoryHigh=75% -p MemoryMax=80% \
       nice -n 10 "$@"
   elif command -v nice >/dev/null 2>&1; then
@@ -166,7 +181,7 @@ repack_appimage_with_static_core() {
   fi
   install -m 755 "${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}" "${app_dir}/usr/lib/calibox/calibox-core"
   rm -f "${image}"
-  APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true ARCH="${ARCH}" LDAI_OUTPUT="${image}" OUTPUT="${image}" \
+  APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true ARCH="${CPU}" LDAI_OUTPUT="${image}" OUTPUT="${image}" \
     run_bounded "${plugin}" --appdir "${app_dir}"
 }
 
@@ -181,7 +196,9 @@ else
   exit 1
 fi
 
-if [[ -f "${CORE_DIR}/NOTICE" ]]; then
+if [[ -n "${CORE_PACKAGE}" ]]; then
+  cp "${CORE_PACKAGE}"/NOTICE* "${LICENSES_DIR}/NOTICE.txt"
+elif [[ -f "${CORE_DIR}/NOTICE" ]]; then
   cp "${CORE_DIR}/NOTICE" "${LICENSES_DIR}/NOTICE.txt"
 else
   echo "Error: calibox-core NOTICE file not found at ${CORE_DIR}/NOTICE" >&2
@@ -189,6 +206,20 @@ else
 fi
 
 cp "${ROOT_DIR}/THIRD-PARTY-NOTICES.md" "${LICENSES_DIR}/THIRD-PARTY-NOTICES.md"
+
+build_core() {
+  if [[ -n "${CORE_PACKAGE}" ]]; then
+    local ext=""
+    [[ "${PLATFORM}" == linux ]] || ext=".exe"
+    mkdir -p "${ROOT_DIR}/src-tauri/binaries"
+    install -m 755 "${CORE_PACKAGE}/calibox-core${ext}" "${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}${ext}"
+    return
+  fi
+  local args=("${TARGET_TRIPLE}")
+  [[ "${USE_EXISTING_CORE}" -eq 0 ]] || args+=("--use-existing")
+  CALIBOX_CORE_DIR="${CORE_DIR}" CARGO_BUILD_JOBS="${CARGO_JOBS}" \
+    bash "${ROOT_DIR}/scripts/build-sidecar.sh" "${args[@]}"
+}
 
 update_sha256sums() {
   "${PYTHON_BIN}" -c '
@@ -208,13 +239,8 @@ cd "${ROOT_DIR}"
 run_bounded bun run build
 
 if [[ "${PLATFORM}" == "linux" ]]; then
-  TARGET_TRIPLE="${ARCH}-unknown-linux-gnu"
-  SIDECAR_ARGS=("${TARGET_TRIPLE}")
-  if [[ "${USE_EXISTING_CORE}" -eq 1 ]]; then
-    SIDECAR_ARGS+=("--use-existing")
-  fi
-  CALIBOX_CORE_DIR="${CORE_DIR}" CARGO_BUILD_JOBS="${CARGO_JOBS}" \
-    bash "${ROOT_DIR}/scripts/build-sidecar.sh" "${SIDECAR_ARGS[@]}"
+  TARGET_TRIPLE="${CPU}-unknown-linux-gnu"
+  build_core
 
   export CARGO_BUILD_JOBS="${CARGO_JOBS}"
   CORE_FILES="{\"/usr/lib/calibox/calibox-core\":\"binaries/calibox-core-${TARGET_TRIPLE}\"}"
@@ -234,8 +260,8 @@ if [[ "${PLATFORM}" == "linux" ]]; then
     echo "Error: expected .deb and .rpm bundles under ${BUNDLE_DIR}" >&2
     exit 1
   fi
-  cp "${DEB_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.deb"
-  cp "${RPM_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.rpm"
+  cp "${DEB_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.deb"
+  cp "${RPM_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.rpm"
 
   # Build AppImage (reuses compiled binary; requires linuxdeploy + FUSE or APPIMAGE_EXTRACT_AND_RUN=1)
   if [[ "${SKIP_APPIMAGE:-0}" != "1" ]]; then
@@ -245,13 +271,13 @@ if [[ "${PLATFORM}" == "linux" ]]; then
       --config src-tauri/bundle.linux.json \
       --config "${CORE_CONFIG}" \
       --config '{"build":{"beforeBuildCommand":""}}'; then
-      if [[ "${CALIBOX_CORE_TARGET:-}" == *-musl ]]; then
+      if [[ -n "${CORE_PACKAGE}" || "${CALIBOX_CORE_TARGET:-}" == *-musl ]]; then
         repack_appimage_with_static_core
       fi
       APPIMAGE_SRC="$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
       if [[ -n "${APPIMAGE_SRC}" ]]; then
-        cp --remove-destination "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"
-        chmod +x "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_linux_${ARCH}.AppImage"
+        cp --remove-destination "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.AppImage"
+        chmod +x "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.AppImage"
       fi
     elif [[ "${STRICT_APPIMAGE}" -eq 1 ]]; then
       echo "Error: AppImage bundling failed and --strict-appimage was requested." >&2
@@ -263,20 +289,30 @@ if [[ "${PLATFORM}" == "linux" ]]; then
 
 elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; then
   if [[ "$(uname -s)" == "Linux" ]]; then
-    TARGET_TRIPLE="${ARCH}-pc-windows-gnu"
+    TARGET_TRIPLE="${CPU}-pc-windows-gnu"
   else
-    TARGET_TRIPLE="${ARCH}-pc-windows-msvc"
+    TARGET_TRIPLE="${CPU}-pc-windows-msvc"
   fi
 
-  "${PYTHON_BIN}" "${ROOT_DIR}/scripts/stage-windows-deps.py" \
-    "${CORE_DIR}" "${WIN_DRIVER_DIR}" "${LICENSES_DIR}"
-
-  SIDECAR_ARGS=("${TARGET_TRIPLE}")
-  if [[ "${USE_EXISTING_CORE}" -eq 1 ]]; then
-    SIDECAR_ARGS+=("--use-existing")
+  NO_WINDIVERT='{}'
+  if [[ "${ARCH}" == arm64 ]]; then
+    NO_WINDIVERT='{"bundle":{"resources":{"resources/windows-driver/WinDivert.dll":null,"resources/windows-driver/WinDivert64.sys":null,"resources/licenses/WinDivert-LICENSE.txt":null}}}'
+    rm -f "${WIN_DRIVER_DIR}"/WinDivert* "${LICENSES_DIR}/WinDivert-LICENSE.txt"
   fi
-  CALIBOX_CORE_DIR="${CORE_DIR}" CARGO_BUILD_JOBS="${CARGO_JOBS}" \
-    bash "${ROOT_DIR}/scripts/build-sidecar.sh" "${SIDECAR_ARGS[@]}"
+  if [[ -n "${CORE_PACKAGE}" ]]; then
+    mkdir -p "${WIN_DRIVER_DIR}"
+    cp "${CORE_PACKAGE}"/*.dll "${WIN_DRIVER_DIR}/"
+    cp "${CORE_PACKAGE}"/Win*-LICENSE.txt "${LICENSES_DIR}/"
+    [[ "${ARCH}" == arm64 ]] || cp "${CORE_PACKAGE}/WinDivert64.sys" "${WIN_DRIVER_DIR}/"
+  elif [[ "${ARCH}" == arm64 ]]; then
+    echo "Error: Windows arm64 needs --core-package" >&2
+    exit 1
+  else
+    "${PYTHON_BIN}" "${ROOT_DIR}/scripts/stage-windows-deps.py" \
+      "${CORE_DIR}" "${WIN_DRIVER_DIR}" "${LICENSES_DIR}"
+  fi
+
+  build_core
 
   export CARGO_BUILD_JOBS="${CARGO_JOBS}"
 
@@ -289,6 +325,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
       --target "${TARGET_TRIPLE}" \
       --bundles nsis \
       --config src-tauri/bundle.windows.json \
+      --config "${NO_WINDIVERT}" \
       --config "${EXTRA_WIN_CFG}"
 
     BUNDLE_DIR="${ROOT_DIR}/src-tauri/target/${TARGET_TRIPLE}/release/bundle"
@@ -297,7 +334,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
       echo "Error: expected NSIS installer under ${BUNDLE_DIR}/nsis" >&2
       exit 1
     fi
-    cp "${NSIS_SRC}" "${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_windows_${ARCH}-setup.exe"
+    cp "${NSIS_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-setup.exe"
   else
     run_bounded cargo build \
       --manifest-path "${ROOT_DIR}/src-tauri/Cargo.toml" \
@@ -309,7 +346,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
 
   APP_EXE="${ROOT_DIR}/src-tauri/target/${TARGET_TRIPLE}/release/calibox-desktop.exe"
   CORE_EXE="${ROOT_DIR}/src-tauri/binaries/calibox-core-${TARGET_TRIPLE}.exe"
-  PORTABLE_ZIP="${DIST_RELEASE_DIR}/calibox-desktop_${VERSION}_windows_${ARCH}-portable.zip"
+  PORTABLE_ZIP="${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-portable.zip"
 
   "${PYTHON_BIN}" -c '
 import pathlib, sys, zipfile
@@ -326,6 +363,8 @@ entries = {
     "Calibox/licenses/Wintun-LICENSE.txt": lic_dir / "Wintun-LICENSE.txt",
     "Calibox/licenses/THIRD-PARTY-NOTICES.md": lic_dir / "THIRD-PARTY-NOTICES.md",
 }
+if not (drv_dir / "WinDivert.dll").is_file():
+    entries = {name: src for name, src in entries.items() if "WinDivert" not in name}
 if b"WebView2Loader.dll" in app_exe.read_bytes():
     entries["Calibox/WebView2Loader.dll"] = app_exe.with_name("WebView2Loader.dll")
 with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:

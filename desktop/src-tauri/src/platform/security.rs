@@ -8,8 +8,16 @@ pub const WINDOWS_SERVICE_DATA_SUBDIR_NAME: &str = "service-data";
 
 pub const WINTUN_ZIP_SHA256: &str =
     "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51";
-pub const WINTUN_DLL_AMD64_SHA256: &str =
+#[cfg(not(target_arch = "aarch64"))]
+pub const WINTUN_ARCH: &str = "amd64";
+#[cfg(not(target_arch = "aarch64"))]
+pub const WINTUN_DLL_SHA256: &str =
     "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce";
+#[cfg(target_arch = "aarch64")]
+pub const WINTUN_ARCH: &str = "arm64";
+#[cfg(target_arch = "aarch64")]
+pub const WINTUN_DLL_SHA256: &str =
+    "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80";
 pub const WINDIVERT_DLL_AMD64_SHA256: &str =
     "c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2";
 pub const WINDIVERT64_SYS_AMD64_SHA256: &str =
@@ -864,7 +872,7 @@ mod tests {
         assert!(validate_windows_sid("S-1-5-21-1001)(A;;FA;;;WD").is_err());
         assert!(validate_windows_sid("S-1-5-").is_err());
         assert!(validate_sha256_hex(WINTUN_ZIP_SHA256).is_ok());
-        assert!(validate_sha256_hex(WINTUN_DLL_AMD64_SHA256).is_ok());
+        assert!(validate_sha256_hex(WINTUN_DLL_SHA256).is_ok());
         assert!(validate_sha256_hex("1234").is_err());
     }
 

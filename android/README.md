@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub Releases"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
-  <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 及以上，arm64-v8a"></a>
+  <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64%20%7C%20x86__64-3DDC84" alt="Android 8.0 及以上，arm64 与 x86_64"></a>
   <a href="https://github.com/jadrens/calibox-core"><img src="https://img.shields.io/badge/Core-calibox--core-DEA584?logo=rust&logoColor=white" alt="calibox-core"></a>
   <a href="#许可证"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
 </p>
@@ -26,7 +26,7 @@ calibox 将 Rust 编写的 [calibox-core](https://github.com/jadrens/calibox-cor
 
 ## 下载与安装
 
-设备需运行 **Android 8.0（API 26）或更高版本**，且为 **arm64-v8a** 架构。
+设备需运行 **Android 8.0（API 26）或更高版本**，处理器为 **arm64-v8a** 或 **x86_64**。
 
 1. 前往 [GitHub Releases](https://github.com/jadrens/calibox/releases) 下载 APK，或[从源码构建](#从源码构建)。
 2. 安装 APK；若系统提示，请允许当前来源安装应用。覆盖升级要求 APK 使用与已安装版本相同的签名；如需卸载后更换签名，请先备份配置。
@@ -65,7 +65,7 @@ bash tests/run.sh
 
 - [`android/`](android/)：原生 Kotlin 界面与 Android `VpnService`。
 - [`daemon/`](daemon/)：C++ 守护进程 `caliboxd` 与 VPN 启动器 `calibox-vpn-exec`，使用 CMake 与 Android NDK 构建。
-- [`tools/`](tools/)：载荷准备、APK 校验以及 [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android arm64 内核交叉编译脚本。
+- [`tools/`](tools/)：载荷准备、APK 校验以及 [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android 内核交叉编译脚本。
 - 部分界面设计参考了 [FlClash](https://github.com/chen08209/FlClash) 和 [LibChecker](https://github.com/LibChecker/LibChecker)。页首猫盒图标来自本项目的 [Android 启动器图标](android/app/src/main/res/drawable/ic_launcher_foreground.xml)。
 
 ## 许可证

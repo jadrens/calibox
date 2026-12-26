@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Rust calibox-core binary for Android arm64 (aarch64-linux-android)."""
+"""Build the Rust calibox-core binary for Android."""
 import argparse
 import hashlib
 import importlib.util
@@ -50,6 +50,7 @@ def main():
         default=DEFAULT_SOURCE if DEFAULT_SOURCE.is_dir() else None,
         help='Path to the calibox-core Rust workspace',
     )
+    parser.add_argument('--arch', choices=('arm64', 'x86_64'), default='arm64')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist/work-dir/calibox-core')
     parser.add_argument('--build-dir', type=Path, default=ROOT / '.ai-data/core-build')
     parser.add_argument('--test-only', action='store_true', help='Validate calibox-core source and Cargo.toml only')
@@ -61,10 +62,12 @@ def main():
         print('Validated calibox-core source: ' + str(source))
         return
 
+    triple = {'arm64': 'aarch64', 'x86_64': 'x86_64'}[args.arch] + '-linux-android'
+    variable = triple.replace('-', '_')
     ndk = Path(os.environ.get('ANDROID_NDK_HOME') or os.environ.get('ANDROID_NDK_ROOT') or '/opt/android-ndk')
-    compilers = sorted(ndk.glob('toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang'))
+    compilers = sorted(ndk.glob(f'toolchains/llvm/prebuilt/*/bin/{triple}26-clang'))
     if not compilers:
-        raise RuntimeError('Android NDK arm64 API 26 compiler not found')
+        raise RuntimeError(f'Android NDK {args.arch} API 26 compiler not found')
     clang = compilers[0]
     llvm_ar = clang.with_name('llvm-ar')
     if not llvm_ar.is_file():
@@ -84,9 +87,9 @@ def main():
     env = os.environ.copy()
     host_cc = env.get('HOST_CC') or '/usr/bin/gcc'
     jobs = env.get('CARGO_BUILD_JOBS') or '12'
-    env['CC_aarch64_linux_android'] = str(clang)
-    env['AR_aarch64_linux_android'] = str(llvm_ar)
-    env['CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER'] = str(clang)
+    env['CC_' + variable] = str(clang)
+    env['AR_' + variable] = str(llvm_ar)
+    env[f'CARGO_TARGET_{variable.upper()}_LINKER'] = str(clang)
     env['HOST_CC'] = host_cc
     env['REALGCC'] = host_cc
     env['CC_x86_64_unknown_linux_gnu'] = host_cc
@@ -101,14 +104,14 @@ def main():
             env['RUSTFLAGS'] = f'{existing_rustflags} {link_arg}'.strip()
 
     subprocess.run(
-        ['cargo', 'build', '--release', '--locked', '--target', 'aarch64-linux-android', '-j', jobs],
+        ['cargo', 'build', '--release', '--locked', '--target', triple, '-j', jobs],
         cwd=source,
         env=env,
         check=True,
     )
 
     target_dir = Path(env['CARGO_TARGET_DIR']).resolve() if env.get('CARGO_TARGET_DIR') else source / 'target'
-    artifact = target_dir / 'aarch64-linux-android/release/calibox-core'
+    artifact = target_dir / triple / 'release/calibox-core'
     if not artifact.is_file():
         raise RuntimeError(f'Built calibox-core binary not found: {artifact}')
 

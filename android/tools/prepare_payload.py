@@ -12,6 +12,7 @@ import sys
 from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[1]
+ELF_MACHINES = {'arm64': 183, 'x86_64': 62}
 
 
 def replace(source, target, executable=False):
@@ -31,7 +32,8 @@ def replace(source, target, executable=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT / 'dist')
-    parser.add_argument('--core', type=Path, help='Use an explicit local Android arm64 core')
+    parser.add_argument('--core', type=Path, help='Use an explicit local Android core')
+    parser.add_argument('--arch', choices=ELF_MACHINES, default='arm64')
     parser.add_argument('--offline', action='store_true', help='Require an existing core')
     args = parser.parse_args()
     dest = args.output.resolve()
@@ -49,7 +51,7 @@ def main():
     provenance = dest / 'payload-sources.json'
     if args.core:
         with args.core.open('rb') as source:
-            validate_core(source)
+            validate_core(source, args.arch)
             replace(source, core, executable=True)
         metadata = {'origin': 'local override', 'source': 'Supply the source for your chosen core'}
     elif core.is_file():
@@ -58,10 +60,10 @@ def main():
     elif args.offline:
         parser.error('No core available; run without --offline or pass --core PATH')
     else:
-        subprocess.run([sys.executable, str(ROOT / 'tools/build_core.py'), '--output', str(core)], check=True)
+        subprocess.run([sys.executable, str(ROOT / 'tools/build_core.py'), '--arch', args.arch, '--output', str(core)], check=True)
         metadata = json.loads(provenance.read_text())
     with core.open('rb') as source:
-        validate_core(source)
+        validate_core(source, args.arch)
     with core.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
         if metadata.get('binary_sha256', digest) != digest:
@@ -96,10 +98,10 @@ def link_helper(core, helper):
                            'both are packaged as libcalibox.so, so they must be the same file')
 
 
-def validate_core(source):
+def validate_core(source, arch='arm64'):
     header = source.read(20)
-    if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != 183:
-        raise RuntimeError('Core must be an Android arm64 ELF executable')
+    if header[:5] != b'\x7fELF\x02' or int.from_bytes(header[18:20], 'little') != ELF_MACHINES[arch]:
+        raise RuntimeError(f'Core must be an Android {arch} ELF executable')
     body = source.read()
     if b'protect,profile-defaults,geox' not in body:
         raise RuntimeError('Core lacks Android VPN/profile support; build it with tools/build_core.py')

@@ -3,40 +3,29 @@ name: Android
 on:
   push:
     branches: ['**']
-    paths: ['android/**', 'VERSION', '.github/workflows/android.yml']
+    paths: ['android/**', 'tools/**', 'core.sha256', 'VERSION', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'VERSION', '.github/workflows/android.yml']
+    paths: ['android/**', 'tools/**', 'core.sha256', 'VERSION', '.github/workflows/android.yml']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  CALIBOX_CORE_REF: 5c68daf7be386b6d96b0f7341bca75f53d5566e1
-  RUST_VERSION: 1.96.0
-  CARGO_TERM_COLOR: never
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 25
     defaults:
       run:
-        working-directory: calibox/android
+        working-directory: android
     steps:
       - uses: actions/checkout@v4
         with:
-          path: calibox
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: jadrens/calibox-core
-          ref: ${{ env.CALIBOX_CORE_REF }}
-          path: calibox-core
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -54,12 +43,6 @@ jobs:
           sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android
-          rustup default "$RUST_VERSION"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: calibox-core
-          key: android-core
       - name: Install Kotlin compiler for host tests
         working-directory: ${{ runner.temp }}
         run: |
@@ -72,8 +55,10 @@ jobs:
       - name: Build from clean checkout
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
-          CARGO_BUILD_JOBS: '4'
-        run: ./build.sh
+          CALIBOX_CORE: ${{ runner.temp }}/core/calibox-core
+        run: |
+          python3 ../tools/fetch-core.py android-arm64 "$RUNNER_TEMP/core"
+          ./build.sh
       - name: Lint and verify packaged payload
         run: |
           ./android/gradlew -p android :app:lintDebug --no-daemon
@@ -92,6 +77,6 @@ jobs:
         with:
           name: calibox-arm64
           path: |
-            calibox/android/dist/*.apk
-            calibox/android/dist/SHA256SUMS
-            calibox/android/android/app/build/reports/lint-results-debug.*
+            android/dist/*.apk
+            android/dist/SHA256SUMS
+            android/android/app/build/reports/lint-results-debug.*

@@ -18,7 +18,7 @@ use super::security::{
     validate_sha256_hex, validate_windows_sid, verify_protected_dir_sddl, verify_service_dacl_sddl,
     CorePidRecord, ElevationError, ElevationExitCode, PrivilegedCoreState, ProcessIdentity,
     WINDIVERT64_SYS_AMD64_SHA256, WINDIVERT_DLL_AMD64_SHA256, WINDOWS_DEDICATED_SERVICE_DIR_NAME,
-    WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_DLL_AMD64_SHA256, WINTUN_ZIP_SHA256,
+    WINDOWS_SERVICE_DATA_SUBDIR_NAME, WINTUN_ARCH, WINTUN_DLL_SHA256, WINTUN_ZIP_SHA256,
 };
 use super::{
     is_valid_lan_ipv4, sha256_bytes, sha256_file, sha256_file_cached, PlatformCapabilities,
@@ -1038,7 +1038,7 @@ fn has_wintun_dll_impl(binary_path: &Path, use_cache: bool) -> bool {
     } else {
         sha256_file(&dll)
     };
-    res.is_ok_and(|h| h == WINTUN_DLL_AMD64_SHA256)
+    res.is_ok_and(|h| h == WINTUN_DLL_SHA256)
 }
 
 pub fn has_wintun_dll_for_status(binary_path: &Path) -> bool {
@@ -1055,7 +1055,8 @@ pub fn has_windivert_files_for_status(binary_path: &Path) -> bool {
     };
     let dll = dir.join("WinDivert.dll");
     let sys = dir.join("WinDivert64.sys");
-    dll.is_file()
+    cfg!(target_arch = "x86_64")
+        && dll.is_file()
         && sys.is_file()
         && sha256_file_cached(&dll).is_ok_and(|h| h == WINDIVERT_DLL_AMD64_SHA256)
         && sha256_file_cached(&sys).is_ok_and(|h| h == WINDIVERT64_SYS_AMD64_SHA256)
@@ -1380,7 +1381,7 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         let hint = if wintun_ok {
             "Running with Administrator privileges and verified Wintun 0.14.1.".to_string()
         } else {
-            "Official Wintun 0.14.1 amd64 wintun.dll is missing or unverified next to calibox-core.exe."
+            "Official Wintun 0.14.1 wintun.dll is missing or unverified next to calibox-core.exe."
                 .to_string()
         };
         return PlatformCapabilities {
@@ -1447,7 +1448,7 @@ pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
         "Windows service directory permissions could not be verified. Re-authorize to repair the protected Program Files service directory."
             .to_string()
     } else if service_installed && !svc_wintun_ok {
-        "Protected Windows service directory is missing verified Wintun 0.14.1 amd64 wintun.dll. Re-authorize to install it."
+        "Protected Windows service directory is missing verified Wintun 0.14.1 wintun.dll. Re-authorize to install it."
             .to_string()
     } else if !privilege_ready {
         "Authorize to install calibox-core and Wintun 0.14.1 into a protected Program Files service directory via UAC (the desktop UI stays unprivileged)."
@@ -1531,18 +1532,18 @@ fn download_and_stage_official_wintun() -> Result<(PathBuf, PathBuf, PathBuf), S
         ));
     }
 
-    // Strictly official Wintun 0.14.1 amd64 binary only
+    // Strictly the official Wintun 0.14.1 binary for this processor
     let dll_path = stage_dir
         .join("wintun")
         .join("bin")
-        .join("amd64")
+        .join(WINTUN_ARCH)
         .join("wintun.dll");
     let lic_path = stage_dir.join("wintun").join("LICENSE.txt");
 
     if !dll_path.is_file() || !lic_path.is_file() {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(
-            "Extracted Wintun archive did not contain expected amd64 wintun.dll and LICENSE.txt"
+            "Extracted Wintun archive did not contain expected wintun.dll and LICENSE.txt"
                 .to_string(),
         );
     }
@@ -1553,10 +1554,10 @@ fn download_and_stage_official_wintun() -> Result<(PathBuf, PathBuf, PathBuf), S
             return Err(e);
         }
     };
-    if dll_sha != WINTUN_DLL_AMD64_SHA256 {
+    if dll_sha != WINTUN_DLL_SHA256 {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(format!(
-            "Extracted wintun.dll SHA-256 mismatch (expected {WINTUN_DLL_AMD64_SHA256}, got {dll_sha})"
+            "Extracted wintun.dll SHA-256 mismatch (expected {WINTUN_DLL_SHA256}, got {dll_sha})"
         ));
     }
 
@@ -1878,7 +1879,7 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), Elevati
 
         let actual_wintun_sha =
             sha256_file(&dst_wintun_dll).map_err(|_| ElevationExitCode::HashMismatch)?;
-        if actual_wintun_sha != WINTUN_DLL_AMD64_SHA256 {
+        if actual_wintun_sha != WINTUN_DLL_SHA256 {
             return Err(ElevationExitCode::HashMismatch);
         }
 

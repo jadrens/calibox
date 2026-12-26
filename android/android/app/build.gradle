@@ -15,6 +15,7 @@ def releaseAlias = System.getenv('CALIBOX_KEY_ALIAS') ?: localKey.getProperty('k
 def releaseKeyPassword = System.getenv('CALIBOX_KEY_PASSWORD') ?: localKey.getProperty('keyPassword')
 def releaseSigningReady = [releaseStore, releasePassword, releaseAlias, releaseKeyPassword].every { it }
 def appVersionCode = providers.gradleProperty('appVersionCode').orElse('3').get().toInteger()
+def appAbi = [arm64: 'arm64-v8a', x86_64: 'x86_64'][providers.gradleProperty('appArch').orElse('arm64').get()]
 def appVersionName = providers.gradleProperty('appVersionName').orElse(rootProject.file('../../VERSION').text.trim()).get()
 
 // Files the app releases into /data/adb/calibox. clash_profile.yaml holds credentials and
@@ -45,6 +46,7 @@ def stagePayload = tasks.register('stagePayload') {
     payloadFiles.each { inputs.files(new File(distDir, it.source ?: it.name)).optional() }
     appLibs.each { inputs.files(new File(distDir, it.source)).optional() }
     inputs.files(new File(distDir, 'payload-sources.json')).optional()
+    inputs.property('abi', appAbi)
     outputs.dir(payloadOutput)
     outputs.dir(libsOutput)
     doLast {
@@ -53,7 +55,7 @@ def stagePayload = tasks.register('stagePayload') {
         def missing = required.findAll { !new File(distDir, it).isFile() || new File(distDir, it).length() == 0 }
         if (missing) throw new GradleException("Required payload missing: ${missing.join(', ')}. Run ./build.sh first.")
         def target = new File(payloadOutput, 'payload')
-        def libs = new File(libsOutput, 'arm64-v8a')
+        def libs = new File(libsOutput, appAbi)
         project.delete(payloadOutput, libsOutput)
         target.mkdirs()
         libs.mkdirs()

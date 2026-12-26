@@ -1,6 +1,6 @@
 # Calibox Desktop
 
-Cross-platform desktop client for **`calibox-core`** on **Windows (x86_64)** and **Linux (x86_64)**, built with **Tauri v2 (Rust)** and **React 19**.
+Cross-platform desktop client for **`calibox-core`** on **Windows** and **Linux** (x86_64 and arm64), built with **Tauri v2 (Rust)** and **React 19**.
 
 ## Features
 
@@ -27,7 +27,7 @@ After detached mode, opening the app again takes over the running core. While de
 
 ## Platform Support
 
-### Windows (`x86_64`)
+### Windows
 
 - Full native Windows support powered by `calibox-core.exe`:
   - **System Proxy & Standard Routing**: Runs without Administrator privileges (`proxy.system-proxy`, `forward-icmp: direct` / adapter alias, `IN-INTERFACE`, `direct-lab` `tcp-oob`, per-process routing for current user, `perf.win`).
@@ -37,7 +37,7 @@ After detached mode, opening the app again takes over the running core. While de
   - **Crash & Stop Safety**: OS system proxy settings are snapshotted before activation, withdrawn automatically whenever the core stops or exits, and guarded by an independent `--sysproxy-guard` watchdog process if the UI terminates abnormally.
 - **Windows SmartScreen Notice**: Unsigned Windows builds (`-setup.exe` and `-portable.zip`) will trigger a Windows Defender SmartScreen prompt (*"Windows protected your PC"*) on first launch because they do not carry an EV/OV Authenticode signature. Verify the file's SHA-256 against `SHA256SUMS`, then click **More info → Run anyway** (or build with Authenticode signing variables configured).
 
-### Linux (`x86_64`)
+### Linux
 
 - Supports `.deb`, `.rpm`, and `.AppImage` distributions.
 - **Capability Elevation (`setcap`)**: Grants `cap_net_admin,cap_net_bind_service,cap_net_raw` to `calibox-core` via `pkexec`. The `.deb` and `.rpm` packages keep the core in `/usr/lib/calibox/`. For an `.AppImage`, Calibox puts a root-owned copy in `~/.local/share/dev.calibox.desktop/core/`, checks its SHA-256 before granting capabilities and on every launch, and writes nothing to system directories. The UI never runs as `root`; starting it with `sudo` is refused.
@@ -79,6 +79,10 @@ bash scripts/build-release.sh --platform linux --arch x86_64 --core-dir ../../ca
 
 # Build Windows NSIS installer + portable zip (run on Windows x86_64 with MSVC + NASM + Python 3)
 bash scripts/build-release.sh --platform windows --arch x86_64 --core-dir ../../calibox-core
+
+# Use a published core (--arch x86_64 or arm64), as the releases do
+python3 ../tools/fetch-core.py linux-arm64 /tmp/core
+bash scripts/build-release.sh --platform linux --arch arm64 --core-package /tmp/core
 ```
 
 ### Optional Release Signing Environment Variables

@@ -1,58 +1,67 @@
 name: Release
 
-# A tag like alpha-0.1.0 builds Android, Linux and Windows and puts them in one draft release.
-# The tag must match the VERSION file.
+# A tag like alpha-0.1.0 checks, builds, tests and publishes a release. It must match VERSION.
+# The core comes from the calibox-core release in core.sha256. Runs without a tag stop before publishing.
 on:
   push:
     tags: ['alpha-*', 'beta-*', '[0-9]*']
+    branches: ['ci/release*']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Tag for the draft release, e.g. alpha-0.1.0
-        required: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 env:
-  CALIBOX_CORE_REF: 5c68daf7be386b6d96b0f7341bca75f53d5566e1
   RUST_VERSION: 1.96.0
   CARGO_TERM_COLOR: never
-  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
-      name: ${{ steps.v.outputs.name }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - id: v
+      - id: version
         run: |
-          name="$(cat VERSION)"
-          [[ "$TAG" == "$name" ]] || { echo "Tag $TAG does not match VERSION $name"; exit 1; }
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          version=$(cat VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match VERSION $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  build-android:
-    name: Build Android (arm64)
+  check-android:
     needs: version
+    uses: ./.github/workflows/android.yml
+
+  check-desktop:
+    needs: version
+    uses: ./.github/workflows/desktop.yml
+
+  android:
+    needs: version
+    name: android-${{ matrix.arch }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: calibox/android
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
     steps:
       - uses: actions/checkout@v4
         with:
-          path: calibox
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: jadrens/calibox-core
-          ref: ${{ env.CALIBOX_CORE_REF }}
-          path: calibox-core
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -64,191 +73,269 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - name: Install pinned Android toolchain
-        working-directory: ${{ github.workspace }}
+      - name: Install the Android toolchain
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android
-          rustup default "$RUST_VERSION"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: calibox-core
-          key: android-core
-      - name: Build signed release
+      - name: Build
+        working-directory: android
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
-          CARGO_BUILD_JOBS: '4'
+          CALIBOX_CORE: ${{ runner.temp }}/core/calibox-core
           KEYSTORE_BASE64: ${{ secrets.MIHOMOD_KEYSTORE_BASE64 }}
-          CALIBOX_KEYSTORE: ${{ runner.temp }}/calibox-release.jks
+          CALIBOX_KEYSTORE: ${{ runner.temp }}/release.jks
           CALIBOX_STORE_PASSWORD: ${{ secrets.MIHOMOD_STORE_PASSWORD }}
           CALIBOX_KEY_ALIAS: ${{ secrets.MIHOMOD_KEY_ALIAS }}
           CALIBOX_KEY_PASSWORD: ${{ secrets.MIHOMOD_KEY_PASSWORD }}
-          ORG_GRADLE_PROJECT_appVersionName: ${{ needs.version.outputs.name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          # The certificate of every earlier release. Android refuses updates signed with another one.
+          CERTIFICATE: 7e874c0ff81e2a4482579cf5161b041f19b449fb78ed9bd94957f62a314aed06
         run: |
-          test -n "$KEYSTORE_BASE64"
-          export ORG_GRADLE_PROJECT_appVersionCode=$((100 + GITHUB_RUN_NUMBER))
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CALIBOX_KEYSTORE"
+          python3 ../tools/fetch-core.py "android-$ARCH" "$RUNNER_TEMP/core"
           trap 'rm -f "$CALIBOX_KEYSTORE"' EXIT
-          for try in 1 2 3; do ./build.sh release && break; [ $try = 3 ] && exit 1; sleep 60; done
-          mkdir -p out
-          cp dist/calibox-release.apk "out/calibox-${{ needs.version.outputs.name }}-android-arm64.apk"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CALIBOX_KEYSTORE"
+          export ORG_GRADLE_PROJECT_appVersionCode=$((100 + GITHUB_RUN_NUMBER))
+          ./build.sh release "$ARCH"
+          mkdir out
+          apk=out/calibox-$VERSION-android-$ARCH.apk
+          if [ "$ARCH" = arm64 ]; then cp dist/calibox-release.apk "$apk"; else cp "dist/calibox-release-$ARCH.apk" "$apk"; fi
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee certificates.txt
+          grep -qF "$CERTIFICATE" certificates.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-android-arm64
-          path: calibox/android/out/*.apk
+          name: android-${{ matrix.arch }}
+          path: android/out/*.apk
           if-no-files-found: error
 
-  build-linux:
-    name: Build Linux (x86_64)
+  linux:
     needs: version
-    runs-on: ubuntu-24.04
+    name: linux-${{ matrix.arch }}
+    # The packages need the glibc of the system that builds them, or a later one.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
-          path: calibox
           persist-credentials: false
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: jadrens/calibox-core
-          ref: ${{ env.CALIBOX_CORE_REF }}
-          path: calibox-core
-          persist-credentials: false
-
-      - name: Install Linux packaging dependencies
+      - name: Install the packaging tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            rpm \
-            file \
-            xdg-utils
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
-
-      - name: Install Rust toolchain
-        run: |
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file xdg-utils
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: oven-sh/setup-bun@v2
         with:
-          workspaces: |
-            calibox/desktop/src-tauri
-            calibox-core -> calibox/desktop/.build-cache/calibox-core-target
-          key: release-linux
-
-      - name: Build Linux AppImage, deb, and rpm
-        working-directory: calibox/desktop
+          bun-version: 1.4.5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          key: release-linux-${{ matrix.arch }}
+      - name: Build
+        working-directory: desktop
         env:
           CARGO_BUILD_JOBS: '4'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          python3 ../tools/fetch-core.py linux-${{ matrix.arch }} "$RUNNER_TEMP/core"
           bun install --frozen-lockfile
-          bash scripts/build-release.sh \
-            --platform linux \
-            --arch x86_64 \
-            --core-dir "$GITHUB_WORKSPACE/calibox-core" \
-            --strict-appimage
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          bash scripts/build-release.sh --platform linux --arch ${{ matrix.arch }} \
+            --core-package "$RUNNER_TEMP/core" --strict-appimage
+      - name: Check the glibc version
+        working-directory: desktop
+        run: |
+          needed=$(objdump -T src-tauri/target/*/release/calibox-desktop | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+          echo "needs $needed"
+          [ "$(printf '%s\n' "$needed" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
+      - uses: actions/upload-artifact@v4
         with:
-          name: dist-linux-x86_64
+          name: linux-${{ matrix.arch }}
           path: |
-            calibox/desktop/dist-release/*
-            !calibox/desktop/dist-release/SHA256SUMS
+            desktop/dist-release/*
+            !desktop/dist-release/SHA256SUMS
           if-no-files-found: error
 
-  build-windows:
-    name: Build Windows (x86_64)
+  windows:
     needs: version
-    runs-on: windows-latest
-    timeout-minutes: 50
+    name: windows-${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
-          path: calibox
           persist-credentials: false
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@v5
         with:
-          repository: jadrens/calibox-core
-          ref: ${{ env.CALIBOX_CORE_REF }}
-          path: calibox-core
-          persist-credentials: false
-
-      - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-
-      - name: Install Rust toolchain
-        shell: bash
+      - name: Install Rust
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            calibox/desktop/src-tauri
-            calibox-core -> calibox/desktop/.build-cache/calibox-core-target
-          key: release-windows
-
-      - name: Build Windows NSIS installer and portable zip
-        working-directory: calibox/desktop
-        shell: bash
+          workspaces: desktop/src-tauri
+          key: release-windows-${{ matrix.arch }}
+      - name: Build
+        working-directory: desktop
         env:
           CARGO_BUILD_JOBS: '4'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+          PYTHONUTF8: '1'
         run: |
+          core=$(cygpath -u "$RUNNER_TEMP")/core
+          python ../tools/fetch-core.py windows-${{ matrix.arch }} "$(cygpath -m "$core")"
           bun install --frozen-lockfile
-          bash scripts/build-release.sh \
-            --platform windows \
-            --arch x86_64 \
-            --core-dir "$GITHUB_WORKSPACE/calibox-core"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          bash scripts/build-release.sh --platform windows --arch ${{ matrix.arch }} --core-package "$core"
+      - name: Start the portable app, then install and remove it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = Resolve-Path desktop/dist-release
+          function Start-Calibox($exe) {
+            $app = Start-Process $exe -PassThru
+            Start-Sleep 15
+            if ($app.HasExited) { throw "$exe exited with $($app.ExitCode)" }
+            Stop-Process -Id $app.Id -Force
+            Get-Process calibox-core -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+          }
+          Expand-Archive "$dist/*-portable.zip" portable
+          & portable/Calibox/calibox-core.exe -V
+          if ($LASTEXITCODE) { throw 'the portable core does not run' }
+          Start-Calibox (Resolve-Path portable/Calibox/calibox-desktop.exe)
+          $setup = Get-Item "$dist/*-setup.exe"
+          $code = (Start-Process $setup /S -Wait -PassThru).ExitCode
+          if ($code) { throw "the installer exited with $code" }
+          $dir = "$env:ProgramFiles\Calibox"
+          Get-ChildItem $dir | Format-Table Name, Length
+          & "$dir\calibox-core.exe" -V
+          if ($LASTEXITCODE) { throw 'the installed core does not run' }
+          Start-Calibox "$dir\calibox-desktop.exe"
+          Start-Process "$dir\uninstall.exe" /S -Wait
+          Start-Sleep 10
+          if (Test-Path "$dir\calibox-desktop.exe") { throw 'the app is still installed' }
+      - uses: actions/upload-artifact@v4
         with:
-          name: dist-windows-x86_64
+          name: windows-${{ matrix.arch }}
           path: |
-            calibox/desktop/dist-release/*
-            !calibox/desktop/dist-release/SHA256SUMS
+            desktop/dist-release/*
+            !desktop/dist-release/SHA256SUMS
           if-no-files-found: error
+
+  test-linux:
+    needs: linux
+    name: ${{ matrix.format }} on ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12', 'fedora:latest', 'opensuse/tumbleweed']
+        include:
+          - { arch: x86_64, image: 'ubuntu:22.04', format: deb }
+          - { arch: arm64, image: 'ubuntu:22.04', format: deb }
+          - { arch: x86_64, image: 'ubuntu:24.04', format: AppImage }
+          - { arch: arm64, image: 'ubuntu:24.04', format: AppImage }
+          - { arch: x86_64, image: 'debian:12', format: deb }
+          - { arch: arm64, image: 'debian:12', format: deb }
+          - { arch: x86_64, image: 'fedora:latest', format: rpm }
+          - { arch: arm64, image: 'fedora:latest', format: rpm }
+          - { arch: x86_64, image: 'opensuse/tumbleweed', format: rpm }
+          - { arch: arm64, image: 'opensuse/tumbleweed', format: rpm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist
+      - name: Install and start it
+        run: |
+          mkdir -m 777 shots
+          docker run --rm --security-opt seccomp=unconfined -v "$PWD/dist:/dist:ro" -v "$PWD/tools:/tools:ro" -v "$PWD/shots:/shots" \
+            ${{ matrix.image }} sh /tools/test-linux-package.sh ${{ matrix.format }}
+      - name: Artifact name
+        if: ${{ !cancelled() }}
+        run: echo "IMAGE=$(tr ':/' '--' <<< '${{ matrix.image }}')" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shot-${{ env.IMAGE }}-${{ matrix.arch }}
+          path: shots
+
+  test-android:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-x86_64
+          path: dist
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: bash tools/test-android-package.sh dist/*.apk
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shot-android-x86_64
+          path: shots
 
   publish:
-    name: Create Draft Release
-    needs: [version, build-android, build-linux, build-windows]
+    needs: [version, check-android, check-desktop, android, linux, windows, test-linux, test-android]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: out
+          pattern: '{android,linux,windows}-*'
+          path: dist
           merge-multiple: true
-      - name: Create draft release
+      - name: Checksums
+        working-directory: dist
+        run: |
+          [ "$(ls | wc -l)" = 12 ]
+          sha256sum * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ needs.version.outputs.name }}
         run: |
-          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
-          flags=(--draft)
-          [[ "$NAME" == [a-z]*-* ]] && flags+=(--prerelease)
-          gh release create "$TAG" * -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Calibox $NAME" --generate-notes "${flags[@]}"
+          flags=()
+          case "$GITHUB_REF_NAME" in alpha-* | beta-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* -R "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Calibox $GITHUB_REF_NAME" --generate-notes "${flags[@]}"

@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/jadrens/calibox/releases"><img src="https://img.shields.io/badge/GitHub-Releases-24292f" alt="GitHub Releases"></a>
   <a href="https://github.com/jadrens/calibox/actions/workflows/android.yml"><img src="https://github.com/jadrens/calibox/actions/workflows/android.yml/badge.svg?branch=main" alt="Android build"></a>
-  <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64--v8a-3DDC84" alt="Android 8.0 and newer, arm64-v8a"></a>
+  <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-8%2B%20%7C%20arm64%20%7C%20x86__64-3DDC84" alt="Android 8.0 and newer, arm64 and x86_64"></a>
   <a href="https://github.com/jadrens/calibox-core"><img src="https://img.shields.io/badge/Core-calibox--core-DEA584?logo=rust&logoColor=white" alt="calibox-core"></a>
   <a href="#license"><img src="https://img.shields.io/badge/License-MIT-blue" alt="calibox: MIT"></a>
 </p>
@@ -26,7 +26,7 @@ calibox pairs the Rust [calibox-core](https://github.com/jadrens/calibox-core) e
 
 ## Download and install
 
-Requires **Android 8.0 (API 26) or later** on an **arm64-v8a** device.
+Requires **Android 8.0 (API 26) or later** on an **arm64-v8a** or **x86_64** device.
 
 1. Download an APK from [GitHub Releases](https://github.com/jadrens/calibox/releases), or [build from source](#build-from-source).
 2. Install the APK and allow installation from that source if prompted. Updates require the same signing key; back up your profiles before uninstalling to switch keys.
@@ -65,7 +65,7 @@ Host tests require the Kotlin compiler (`kotlinc`) on your `PATH`. Run `./build.
 
 - [`android/`](../../android/): native Kotlin UI and Android `VpnService`.
 - [`daemon/`](../../daemon/): C++ daemon `caliboxd` and VPN launcher `calibox-vpn-exec`, built with CMake and the Android NDK.
-- [`tools/`](../../tools/): payload staging, APK verification, and the [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android arm64 cross-build script.
+- [`tools/`](../../tools/): payload staging, APK verification, and the [jadrens/calibox-core](https://github.com/jadrens/calibox-core) Android cross-build script.
 - [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker) inspired parts of the interface. The cat-in-a-box artwork comes from calibox's [Android launcher icon](../../android/app/src/main/res/drawable/ic_launcher_foreground.xml).
 
 ## License
