@@ -11,7 +11,9 @@ adb shell "$core" -V | grep calibox-core
 work=/data/local/tmp/calibox
 adb shell mkdir -p "$work"
 adb push tools/rules.yaml "$work/config.yaml"
-adb shell "$core" --check -d "$work" -c "$work/config.yaml"
+adb shell "NO_COLOR=1 $core --check -d $work -c $work/config.yaml" | tee check.log
+# The app reads its progress bar from these lines.
+grep -q 'downloading a missing database file="geosite.dat" received=0 total=0' check.log
 adb shell ls "$work" | grep -i geosite.dat
 # Importing a profile in the app compiles it in a step of its own, which also needs the databases.
 adb shell mkdir -p "$work/import"
@@ -22,6 +24,9 @@ adb logcat -c
 adb shell am start -W -n "$app/dev.calibox.android.app.MainActivity"
 sleep 15
 adb exec-out screencap -p > shots/android.png
+adb shell su 0 am broadcast -a dev.calibox.android.GEO_DOWNLOAD -p "$app" --es file geosite.dat --el received 5000000 --el total 12000000 || true
+sleep 2
+adb exec-out screencap -p > shots/android-download.png
 adb logcat -d > shots/logcat.txt
 if grep -A20 'FATAL EXCEPTION' shots/logcat.txt; then exit 1; fi
 adb shell pidof "$app"
