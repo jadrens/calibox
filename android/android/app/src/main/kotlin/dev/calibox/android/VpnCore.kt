@@ -95,6 +95,8 @@ object VpnCore {
         java.io.RandomAccessFile(log, "rw").use { it.setLength(0) }
     }
 
+    /** The check downloads rule databases that are missing, which takes a while on a slow network. */
+    private const val CHECK_SECONDS = 600
     private const val LOG_LIMIT = 2L * 1024 * 1024
     private const val LOG_BACKUPS = 5
 
@@ -515,7 +517,7 @@ object VpnCore {
             val output: String
             try {
                 output = exec(
-                    context, 120, kernel(context).getAbsolutePath(), "-t",
+                    context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
                     "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
                 )
             } catch (e: ExecException) {
@@ -648,7 +650,7 @@ object VpnCore {
             prepareProfile(context, store, test, vpn, override)
             try {
                 exec(
-                    context, 120, kernel(context).getAbsolutePath(), "-t",
+                    context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
                     "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
                 )
             } catch (e: ExecException) {

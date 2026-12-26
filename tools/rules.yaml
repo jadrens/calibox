@@ -1,0 +1,9 @@
+inbounds:
+  - name: local
+    type: mixed
+    listen: 127.0.0.1:17899
+outbounds: []
+route:
+  - GEOSITE,cn,DIRECT
+  - DST-GEOIP,cn,DIRECT
+  - MATCH,DIRECT

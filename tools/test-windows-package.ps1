@@ -23,13 +23,15 @@ function Install-Calibox($step) {
     Write-Host "$step passed"
 }
 
-New-Item -ItemType Directory $work | Out-Null
+New-Item -ItemType Directory $work -Force | Out-Null
 Expand-Archive "$Dist/*-portable.zip" $work
 $portable = (Get-Item "$work/Calibox").FullName
 $setup = Get-Item "$Dist/*-setup.exe"
 
 & "$portable\calibox-core.exe" -V
 if ($LASTEXITCODE) { throw 'the core does not run' }
+& "$portable\calibox-core.exe" --check -d "$work\rules" -c "$PSScriptRoot\rules.yaml"
+if ($LASTEXITCODE -or -not (Test-Path "$work\rules\geosite.dat")) { throw 'the check did not download the rule databases' }
 $app = Start-Calibox "$portable\calibox-desktop.exe"
 Stop-Process -Id $app.Id -Force
 Get-Process calibox-core -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -38,8 +40,7 @@ Install-Calibox 'installation'
 if ((Get-Item 'HKLM:\Software\Classes\calibox\shell\open\command').GetValue('') -ne "`"$dir\calibox-desktop.exe`" `"%1`"") { throw 'wrong link handler' }
 
 # The app and the service lock the files, so an update has to stop both.
-Set-Content "$work/config.yaml" "inbounds: []`nroute:`n  - MATCH,DIRECT"
-New-Service calibox-core -BinaryPathName "`"$dir\calibox-core.exe`" --service --service-name calibox-core -d `"$work`" -c `"$work\config.yaml`"" | Out-Null
+New-Service calibox-core -BinaryPathName "`"$dir\calibox-core.exe`" --service --service-name calibox-core -d `"$work\rules`" -c `"$PSScriptRoot\rules.yaml`"" | Out-Null
 Start-Service calibox-core
 $app = Start-Calibox "$dir\calibox-desktop.exe"
 if ((Get-Service calibox-core).Status -ne 'Running') { throw 'the service does not run' }
