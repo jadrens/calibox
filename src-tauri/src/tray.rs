@@ -31,8 +31,9 @@ fn labels(zh: bool) -> TrayLabels {
             profiles: "配置文件",
             proxies: "策略组快切",
             copy_env: "复制终端代理命令",
-            lightweight: "轻量模式（释放窗口内存）",
-            quit: "退出 Calibox",
+            lightweight: "轻量模式（关闭界面，释放内存）",
+            detach: "脱机模式（退出程序，内核继续运行）",
+            quit: "退出并停止内核",
         }
     } else {
         TrayLabels {
@@ -51,8 +52,9 @@ fn labels(zh: bool) -> TrayLabels {
             profiles: "Profiles",
             proxies: "Proxy Groups",
             copy_env: "Copy Proxy Env Command",
-            lightweight: "Lightweight Mode",
-            quit: "Quit Calibox",
+            lightweight: "Light Mode (close window, free memory)",
+            detach: "Detached Mode (quit, keep core running)",
+            quit: "Quit and Stop Core",
         }
     }
 }
@@ -74,6 +76,7 @@ struct TrayLabels {
     proxies: &'static str,
     copy_env: &'static str,
     lightweight: &'static str,
+    detach: &'static str,
     quit: &'static str,
 }
 
@@ -335,6 +338,13 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         true,
         None::<&str>,
     )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "detach",
+        l.detach,
+        core_running,
+        None::<&str>,
+    )?)?;
     menu.append(&MenuItem::with_id(app, "quit", l.quit, true, None::<&str>)?)?;
 
     Ok(menu)
@@ -410,7 +420,8 @@ async fn handle_tray_menu_event(app: &AppHandle, id: &str) {
             );
         }
         "lightweight" => crate::enter_lightweight_mode_now(app),
-        "quit" => crate::quit_app_cleanly(app),
+        "detach" => crate::quit_app(app, true),
+        "quit" => crate::quit_app(app, false),
         other => {
             if let Some(mode) = other.strip_prefix("mode:") {
                 patch_outbound_mode(&state, mode).await;

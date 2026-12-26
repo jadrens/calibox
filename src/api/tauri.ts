@@ -10,7 +10,6 @@ import {
   type AppSettings,
   type CompiledProfilePreview,
   type ConnectivityTargetResult,
-  type CoreLogLineEvent,
   type CoreStatus,
   type CoreStatusEvent,
   type CreateSubscriptionProfileInput,
@@ -99,7 +98,7 @@ export const tauriApi = {
   syncTrayProxies: () => invoke<void>('sync_tray_proxies'),
   hideToTray: () => invoke<void>('hide_to_tray'),
   enterLightweightMode: () => invoke<void>('enter_lightweight_mode'),
-  quitApp: () => invoke<void>('quit_app'),
+  quitApp: (keepCore: boolean) => invoke<void>('quit_app', { keepCore }),
   isAutostartEnabled: () => isAutostartEnabled().catch(() => false),
   setAutostartEnabled: async (enabled: boolean) => {
     if (enabled) {
@@ -118,8 +117,6 @@ export const tauriApi = {
     listen<ProfileProgressEvent>(TAURI_EVENTS.PROFILE_PROGRESS, (e) => handler(e.payload)),
   onProfilesUpdated: (handler: () => void): Promise<UnlistenFn> =>
     listen(TAURI_EVENTS.PROFILES_UPDATED, () => handler()),
-  onCoreLogLine: (handler: (ev: CoreLogLineEvent) => void): Promise<UnlistenFn> =>
-    listen<CoreLogLineEvent>(TAURI_EVENTS.CORE_LOG_LINE, (e) => handler(e.payload)),
   onSystemProxyChanged: (handler: (st: SystemProxyStatus) => void): Promise<UnlistenFn> =>
     listen<SystemProxyStatus>(TAURI_EVENTS.SYSTEM_PROXY_CHANGED, (e) => handler(e.payload)),
   onTunStatusChanged: (handler: (st: TunStatus) => void): Promise<UnlistenFn> =>

@@ -2,7 +2,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
@@ -116,9 +115,9 @@ pub async fn update_app_settings(
 
     settings::save_settings(&state.paths, &settings)?;
     *state.settings.lock().await = settings.clone();
-    state
-        .minimize_to_tray_flag
-        .store(settings.minimize_to_tray, Ordering::SeqCst);
+    if let Ok(mut action) = state.close_action.lock() {
+        *action = settings.close_action;
+    }
 
     if should_reload {
         let _ = manager::reload_core_config(&app, &state).await;
@@ -158,8 +157,8 @@ pub async fn enter_lightweight_mode(app: AppHandle) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn quit_app(app: AppHandle) -> AppResult<()> {
-    crate::quit_app_cleanly(&app);
+pub async fn quit_app(app: AppHandle, keep_core: bool) -> AppResult<()> {
+    crate::quit_app(&app, keep_core);
     Ok(())
 }
 
@@ -531,9 +530,9 @@ async fn apply_restored_state(
     count: usize,
 ) -> AppSettings {
     *state.settings.lock().await = restored.clone();
-    state
-        .minimize_to_tray_flag
-        .store(restored.minimize_to_tray, Ordering::SeqCst);
+    if let Ok(mut action) = state.close_action.lock() {
+        *action = restored.close_action;
+    }
     let _ = app.emit("profiles-updated", serde_json::json!({ "imported": count }));
     if state.core_status.lock().await.state == CoreRunState::Running {
         let _ = manager::reload_core_config(app, state).await;

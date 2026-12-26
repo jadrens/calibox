@@ -389,7 +389,7 @@ pub fn kill_verified_core_process(record: &CorePidRecord) {
         .stderr(Stdio::null())
         .status();
 
-    for _ in 0..8 {
+    for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(100));
         match inspect_process_identity(record.pid) {
             None => return,
@@ -411,6 +411,13 @@ pub fn kill_verified_core_process(record: &CorePidRecord) {
 
 pub fn parse_ip_addr_linux(output: &str, set: &mut BTreeSet<Ipv4Addr>) {
     for line in output.lines() {
+        let interface = line.split_whitespace().nth(1).unwrap_or("");
+        if ["docker", "br-", "virbr", "veth"]
+            .iter()
+            .any(|prefix| interface.starts_with(prefix))
+        {
+            continue;
+        }
         let mut tokens = line.split_whitespace();
         while let Some(tok) = tokens.next() {
             if tok == "inet" {

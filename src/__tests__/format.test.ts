@@ -11,6 +11,7 @@ import {
   formatTunStackLabel,
   orderProxyGroups,
   quotaBarColor,
+  resolveDelay,
 } from '~/utils/format';
 
 describe('format utilities', () => {
@@ -94,5 +95,17 @@ describe('format utilities', () => {
     expect(winFmt.canAuthorize).toBe(false);
     expect(winFmt.description.includes('linux_tcp_cc')).toBe(false);
     expect(winFmt.description.includes('kernel-default')).toBe(false);
+  });
+
+  it('follows nested groups to the node that is in use', () => {
+    const item = (now?: string, delay?: number): ProxyItem => ({
+      name: '',
+      type: '',
+      now,
+      history: delay === undefined ? [] : [{ time: '', delay }],
+    });
+    const proxies = { a: item('b'), b: item('c'), c: item(undefined, 42), loop: item('loop') };
+    expect(resolveDelay(proxies, 'a')).toBe(42);
+    expect(resolveDelay(proxies, 'loop')).toBeNull();
   });
 });

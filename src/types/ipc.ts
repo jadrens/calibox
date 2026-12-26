@@ -2,7 +2,6 @@ export const TAURI_EVENTS = {
   CORE_STATUS_CHANGED: 'core-status-changed',
   PROFILE_PROGRESS: 'profile-progress',
   PROFILES_UPDATED: 'profiles-updated',
-  CORE_LOG_LINE: 'core-log-line',
   SYSTEM_PROXY_CHANGED: 'system-proxy-changed',
   TUN_STATUS_CHANGED: 'tun-status-changed',
   TUN_PRIVILEGE_REQUIRED: 'tun-privilege-required',
@@ -14,6 +13,7 @@ export const TAURI_EVENTS = {
 } as const;
 
 export type CoreRunState = 'stopped' | 'starting' | 'running' | 'stopping' | 'error';
+export type CloseAction = 'hide' | 'light' | 'detach' | 'quit';
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface ControllerConfig {
@@ -116,7 +116,7 @@ export interface AppSettings {
   pureBlack: boolean;
   customAccentHex: string | null;
   startCoreOnLaunch: boolean;
-  minimizeToTray: boolean;
+  closeAction: CloseAction;
   autoUpdateProfiles: boolean;
   autoConvertClashProfiles: boolean;
   coreBinaryPath: string | null;
@@ -237,11 +237,6 @@ export interface DeepLinkImportPayload {
 
 export interface CoreStatusEvent {
   status: CoreStatus;
-}
-
-export interface CoreLogLineEvent {
-  line: string;
-  timestamp: string;
 }
 
 export interface ProfileProgressEvent {

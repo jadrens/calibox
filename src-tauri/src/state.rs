@@ -73,6 +73,10 @@ impl AppPaths {
         self.work_dir.join("calibox-core.log")
     }
 
+    pub fn core_session_file(&self) -> PathBuf {
+        self.work_dir.join("calibox-core.session.json")
+    }
+
     pub fn core_pid_file(&self) -> PathBuf {
         self.work_dir.join("calibox-core.pid")
     }
@@ -296,6 +300,16 @@ pub struct WebDavConfig {
     pub file_name: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CloseAction {
+    Hide,
+    #[default]
+    Light,
+    Detach,
+    Quit,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
@@ -305,7 +319,7 @@ pub struct AppSettings {
     pub pure_black: bool,
     pub custom_accent_hex: Option<String>,
     pub start_core_on_launch: bool,
-    pub minimize_to_tray: bool,
+    pub close_action: CloseAction,
     pub auto_update_profiles: bool,
     pub auto_convert_clash_profiles: bool,
     pub core_binary_path: Option<String>,
@@ -334,7 +348,7 @@ impl Default for AppSettings {
             pure_black: false,
             custom_accent_hex: None,
             start_core_on_launch: false,
-            minimize_to_tray: true,
+            close_action: CloseAction::default(),
             auto_update_profiles: true,
             auto_convert_clash_profiles: true,
             core_binary_path: None,
@@ -521,13 +535,6 @@ pub struct CoreStatusEvent {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CoreLogLineEvent {
-    pub line: String,
-    pub timestamp: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ProfileProgressEvent {
     pub profile_id: Option<String>,
     pub stage: String,
@@ -559,13 +566,14 @@ pub struct AppState {
     pub pac_shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
     pub pending_tun_privilege: Mutex<Option<TunPrivilegeRequest>>,
-    pub minimize_to_tray_flag: Arc<AtomicBool>,
+    pub close_action: std::sync::Mutex<CloseAction>,
+    pub detached: AtomicBool,
     pub quitting_flag: Arc<AtomicBool>,
 }
 
 impl AppState {
     pub fn new(paths: AppPaths, settings: AppSettings) -> Self {
-        let minimize_to_tray = settings.minimize_to_tray;
+        let close_action = settings.close_action;
         let controller = settings
             .manual_controller
             .clone()
@@ -596,7 +604,8 @@ impl AppState {
             pac_shutdown_tx: Mutex::new(None),
             pending_deep_links: Mutex::new(Vec::new()),
             pending_tun_privilege: Mutex::new(None),
-            minimize_to_tray_flag: Arc::new(AtomicBool::new(minimize_to_tray)),
+            close_action: std::sync::Mutex::new(close_action),
+            detached: AtomicBool::new(false),
             quitting_flag: Arc::new(AtomicBool::new(false)),
         }
     }

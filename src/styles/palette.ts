@@ -12,12 +12,13 @@ export interface ThemePaletteOptions {
 
 export interface ThemeTokens {
   bg: string;
-  surfaceLow: string;
   surface: string;
   surface2: string;
   surface3: string;
+  raised: string;
   border: string;
-  cardBorder: string;
+  hairline: string;
+  switchOff: string;
   text: string;
   textMuted: string;
   accent: string;
@@ -27,33 +28,41 @@ export interface ThemeTokens {
 }
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: 'calibox', nameEn: 'Calibox Terracotta', nameZh: '暖陶橙', seed: '#D95D24' },
-  { id: 'ocean', nameEn: 'Ocean Blue', nameZh: '海渊蓝', seed: '#2563EB' },
-  { id: 'teal', nameEn: 'Lagoon Teal', nameZh: '青碧色', seed: '#0D9488' },
-  { id: 'emerald', nameEn: 'Forest Green', nameZh: '森翠绿', seed: '#16A34A' },
-  { id: 'indigo', nameEn: 'Indigo', nameZh: '靛青蓝', seed: '#4F46E5' },
-  { id: 'violet', nameEn: 'Violet', nameZh: '紫罗兰', seed: '#7C3AED' },
-  { id: 'rose', nameEn: 'Rose', nameZh: '玫瑰红', seed: '#E11D48' },
-  { id: 'amber', nameEn: 'Amber', nameZh: '琥珀金', seed: '#D97706' },
+  { id: 'calibox', nameEn: 'Blue', nameZh: '蓝', seed: '#2563EB' },
+  { id: 'teal', nameEn: 'Teal', nameZh: '青', seed: '#0D9488' },
+  { id: 'green', nameEn: 'Green', nameZh: '绿', seed: '#16A34A' },
+  { id: 'violet', nameEn: 'Violet', nameZh: '紫', seed: '#7C3AED' },
+  { id: 'rose', nameEn: 'Rose', nameZh: '红', seed: '#E11D48' },
+  { id: 'orange', nameEn: 'Orange', nameZh: '橙', seed: '#D95D24' },
 ];
 
-const LIGHT_TONES = {
-  primary: 41,
-  onPrimary: 100,
-  primaryContainer: 92.5,
-  onPrimaryContainer: 18,
-  text: 12,
-  textMuted: 38,
+const LIGHT: Omit<ThemeTokens, 'accent' | 'onAccent' | 'accentSoft' | 'onAccentSoft'> = {
+  bg: '#f4f5f7',
+  surface: '#ffffff',
+  surface2: '#eeeff2',
+  surface3: '#dfe1e6',
+  raised: '#ffffff',
+  border: '#dcdee3',
+  hairline: '#ebecef',
+  switchOff: '#b4b8c0',
+  text: '#17181c',
+  textMuted: '#5c606a',
 };
 
-const DARK_TONES = {
-  primary: 76,
-  onPrimary: 14,
-  primaryContainer: 24.5,
-  onPrimaryContainer: 91,
-  text: 92,
-  textMuted: 73,
+const DARK: typeof LIGHT = {
+  bg: '#131417',
+  surface: '#1a1b1f',
+  surface2: '#26282d',
+  surface3: '#353840',
+  raised: '#2c2e34',
+  border: '#33353c',
+  hairline: '#27292e',
+  switchOff: '#555963',
+  text: '#ebecef',
+  textMuted: '#a0a4ae',
 };
+
+const BLACK: typeof LIGHT = { ...DARK, bg: '#000000', surface: '#000000', surface2: '#1b1c20', raised: '#212328', hairline: '#1f2125' };
 
 const HEX_3_RE = /^[0-9a-f]{3}$/i;
 const HEX_6_RE = /^[0-9a-f]{6}$/i;
@@ -81,7 +90,7 @@ export function resolveAccentSeed(presetId: string, customAccentHex?: string | n
 function parseHex(hex: string): [number, number, number] {
   const clean = hex.replace('#', '').trim();
   const num = Number.parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-  if (Number.isNaN(num)) return [217, 93, 36];
+  if (Number.isNaN(num)) return [37, 99, 235];
   return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
 }
 
@@ -174,77 +183,23 @@ export function computeThemeTokens(
   dark: boolean,
   options?: ThemePaletteOptions,
 ): ThemeTokens {
-  const seed = resolveAccentSeed(presetId, options?.customAccentHex);
-  const [r, g, b] = parseHex(seed);
+  const [r, g, b] = parseHex(resolveAccentSeed(presetId, options?.customAccentHex));
   const [, c, hue] = rgbToLch(r, g, b);
-  const primaryChroma = dark
-    ? Math.min(Math.max(c * 0.62, 28), 38)
-    : Math.min(Math.max(c, 42), 56);
-  const softChroma = dark ? 13 : 14;
-  const tones = dark ? DARK_TONES : LIGHT_TONES;
-  const isPureBlack = dark && Boolean(options?.pureBlack);
-
-  const surfaceTokens = !dark
-    ? {
-        bg: '#f4f4f5',
-        surfaceLow: '#f8f8f9',
-        surface: '#ffffff',
-        surface2: '#ececef',
-        surface3: '#e2e2e6',
-        border: '#d4d4d8',
-        cardBorder: '#e3e3e7',
-      }
-    : isPureBlack
-      ? {
-          bg: '#000000',
-          surfaceLow: '#070707',
-          surface: lchToHex(9, 2, hue),
-          surface2: lchToHex(14.5, 3, hue),
-          surface3: lchToHex(19.5, 4, hue),
-          border: lchToHex(23, 3.5, hue),
-          cardBorder: lchToHex(20, 3, hue),
-        }
-      : {
-          bg: lchToHex(8, 2, hue),
-          surfaceLow: lchToHex(11, 2.5, hue),
-          surface: lchToHex(14.5, 3, hue),
-          surface2: lchToHex(19, 3.5, hue),
-          surface3: lchToHex(24, 4, hue),
-          border: lchToHex(26.5, 4, hue),
-          cardBorder: lchToHex(22.5, 3.5, hue),
-        };
-
+  const softHue = hue > 265 && hue < 305 ? hue - 20 : hue;
+  const base = !dark ? LIGHT : options?.pureBlack ? BLACK : DARK;
   return {
-    ...surfaceTokens,
-    text: dark ? lchToHex(tones.text, 2, hue) : '#18181b',
-    textMuted: dark ? lchToHex(tones.textMuted, 4, hue) : '#52525b',
-    accent: lchToHex(tones.primary, primaryChroma, hue),
-    onAccent: lchToHex(tones.onPrimary, dark ? 14 : 0, hue),
-    accentSoft: lchToHex(tones.primaryContainer, softChroma, hue),
-    onAccentSoft: lchToHex(tones.onPrimaryContainer, dark ? 10 : 20, hue),
+    ...base,
+    accent: dark ? lchToHex(70, Math.min(c, 52), softHue) : lchToHex(46, Math.min(c, 78), hue),
+    onAccent: dark ? '#0d0e11' : '#ffffff',
+    accentSoft: dark ? lchToHex(25, Math.min(c, 22), softHue) : lchToHex(93.5, Math.min(c, 11), softHue),
+    onAccentSoft: dark ? lchToHex(88, Math.min(c, 16), softHue) : lchToHex(30, Math.min(c, 48), hue),
   };
 }
 
-export function applyThemePalette(
-  presetId: string,
-  dark: boolean,
-  options?: ThemePaletteOptions,
-): void {
-  const tokens = computeThemeTokens(presetId, dark, options);
+export function applyThemePalette(presetId: string, dark: boolean, options?: ThemePaletteOptions): void {
   const root = document.documentElement;
   root.dataset.theme = dark ? 'dark' : 'light';
-  root.dataset.pureBlack = dark && options?.pureBlack ? 'true' : 'false';
-  root.style.setProperty('--bg', tokens.bg);
-  root.style.setProperty('--surface-low', tokens.surfaceLow);
-  root.style.setProperty('--surface', tokens.surface);
-  root.style.setProperty('--surface-2', tokens.surface2);
-  root.style.setProperty('--surface-3', tokens.surface3);
-  root.style.setProperty('--border', tokens.border);
-  root.style.setProperty('--card-border', tokens.cardBorder);
-  root.style.setProperty('--text', tokens.text);
-  root.style.setProperty('--text-muted', tokens.textMuted);
-  root.style.setProperty('--accent', tokens.accent);
-  root.style.setProperty('--on-accent', tokens.onAccent);
-  root.style.setProperty('--accent-soft', tokens.accentSoft);
-  root.style.setProperty('--on-accent-soft', tokens.onAccentSoft);
+  for (const [name, value] of Object.entries(computeThemeTokens(presetId, dark, options))) {
+    root.style.setProperty(`--${name.replace(/[A-Z]|\d/g, (ch) => `-${ch.toLowerCase()}`)}`, value);
+  }
 }

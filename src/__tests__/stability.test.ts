@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createStore } from 'jotai';
+import { createStore, Provider } from 'jotai';
 import { renderToString } from 'react-dom/server';
 import { createElement } from 'react';
 import { useI18n } from '~/i18n';
@@ -49,16 +49,14 @@ describe('initialization and state referential stability (regression)', () => {
   it('memoizes useI18n translator across renders when language is unchanged', () => {
     const store = createStore();
     store.set(appSettingsAtom, { ...DEFAULT_SETTINGS, language: 'zh-CN' });
-    const captured: Array<(k: string) => string> = [];
-
-    function Probe({ tick }: { tick: number }) {
-      const { t } = useI18n();
-      captured.push(t);
-      return createElement('span', null, `${t('app.name')}-${tick}`);
+    const captured: Array<ReturnType<typeof useI18n>> = [];
+    function Probe() {
+      captured.push(useI18n());
+      return null;
     }
-
-    renderToString(createElement(Probe, { tick: 1 }));
-    expect(captured.length).toBe(1);
-    expect(captured[0]('nav.overview')).toBe('概览');
+    renderToString(createElement(Provider, { store }, createElement(Probe)));
+    renderToString(createElement(Provider, { store }, createElement(Probe)));
+    expect(captured[0].tr).toBe(captured[1].tr);
+    expect(captured[0].tr('概览', 'Overview')).toBe('概览');
   });
 });

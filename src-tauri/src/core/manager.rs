@@ -1,12 +1,11 @@
 use chrono::Utc;
 use serde_yaml_ng::Value;
 use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
 use tokio::process::Command as AsyncCommand;
 use uuid::Uuid;
 
@@ -19,8 +18,8 @@ use crate::platform;
 use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
 use crate::state::{
-    AppState, ControllerConfig, ControllerSource, CoreLogLineEvent, CoreRunState, CoreStatus,
-    CoreStatusEvent, LogTailResult, TunPrivilegeRequest,
+    AppState, ControllerConfig, ControllerSource, CoreRunState, CoreStatus, CoreStatusEvent,
+    LogTailResult, TunPrivilegeRequest,
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
@@ -330,6 +329,17 @@ async fn wait_for_controller_ready(
     None
 }
 
+async fn wait_for_exit(state: &AppState) {
+    loop {
+        if let Some(child) = state.core_child.lock().await.as_mut() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 fn redact_line(line: &str, secret: &str) -> String {
     let trimmed = secret.trim();
     if trimmed.is_empty() || !line.contains(trimmed) {
@@ -338,80 +348,113 @@ fn redact_line(line: &str, secret: &str) -> String {
     line.replace(trimmed, "<redacted>")
 }
 
-fn spawn_log_forwarder(
-    app: AppHandle,
-    log_path: PathBuf,
-    secret_to_redact: String,
-    reader: impl tokio::io::AsyncRead + Unpin + Send + 'static,
-) {
-    tokio::spawn(async move {
-        let mut lines = AsyncBufReader::new(reader).lines();
-        while let Ok(Some(raw_line)) = lines.next_line().await {
-            let line = redact_line(&raw_line, &secret_to_redact);
-            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
-                let _ = writeln!(file, "{line}");
-            }
-            let _ = app.emit(
-                "core-log-line",
-                CoreLogLineEvent {
-                    line,
-                    timestamp: Utc::now().to_rfc3339(),
-                },
-            );
-        }
-    });
+async fn core_exit(state: &AppState, watched_pid: u32) -> Option<String> {
+    let mut child_guard = state.core_child.lock().await;
+    let Some(child) = child_guard.as_mut() else {
+        return platform::verified_core_pid(&state.paths.core_pid_file())
+            .is_none()
+            .then(|| "calibox-core exited unexpectedly".to_string());
+    };
+    if child.id() != Some(watched_pid) {
+        return None;
+    }
+    let exit = child.try_wait().ok()??;
+    *child_guard = None;
+    Some(format!(
+        "calibox-core exited unexpectedly with status {exit}"
+    ))
 }
 
 fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(2));
-        ticker.tick().await;
         loop {
-            ticker.tick().await;
-            let Some(state) = app.try_state::<AppState>() else {
-                break;
-            };
-            let exited_status = {
-                let mut child_guard = state.core_child.lock().await;
-                let Some(ref mut child) = *child_guard else {
-                    break;
-                };
-                if child.id() != Some(watched_pid) {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let state = app.state::<AppState>();
+            let _guard = state.core_lock.lock().await;
+            {
+                let status = state.core_status.lock().await;
+                if status.state != CoreRunState::Running || status.pid != Some(watched_pid) {
                     break;
                 }
-                match child.try_wait() {
-                    Ok(Some(exit_st)) => {
-                        *child_guard = None;
-                        Some(exit_st)
-                    }
-                    Ok(None) => None,
-                    Err(_) => break,
-                }
-            };
-
-            if let Some(exit_st) = exited_status {
-                let _ = std::fs::remove_file(state.paths.core_pid_file());
-                *state.core_started_at.lock().await = None;
-                crate::sysproxy::sync_system_proxy_with_core(&app, &state, false).await;
-                {
-                    let mut status = state.core_status.lock().await;
-                    if status.state == CoreRunState::Running {
-                        status.state = CoreRunState::Error;
-                        status.pid = None;
-                        status.started_at = None;
-                        status.uptime_secs = 0;
-                        status.error = Some(format!(
-                            "calibox-core exited unexpectedly with status {exit_st}"
-                        ));
-                        emit_core_status(&app, &status);
-                    }
-                }
-                crate::tray::rebuild_or_sync_tray(&app).await;
-                break;
             }
+            let Some(reason) = core_exit(&state, watched_pid).await else {
+                continue;
+            };
+            let _ = std::fs::remove_file(state.paths.core_pid_file());
+            fail(&app, &state, reason).await;
+            break;
         }
     });
 }
+
+async fn fail(app: &AppHandle, state: &AppState, reason: String) {
+    let _ = std::fs::remove_file(state.paths.core_session_file());
+    *state.core_started_at.lock().await = None;
+    {
+        let mut status = state.core_status.lock().await;
+        status.state = CoreRunState::Error;
+        status.pid = None;
+        status.started_at = None;
+        status.uptime_secs = 0;
+        status.error = Some(reason);
+        emit_core_status(app, &status);
+    }
+    crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
+    crate::tray::rebuild_or_sync_tray(app).await;
+}
+
+fn save_session(state: &AppState, status: &CoreStatus) {
+    if let Ok(json) = serde_json::to_vec(status) {
+        let _ = write_private_file_sync(&state.paths.core_session_file(), &json);
+    }
+}
+
+fn read_session(state: &AppState) -> Option<CoreStatus> {
+    let raw = std::fs::read(state.paths.core_session_file()).ok()?;
+    let status: CoreStatus = serde_json::from_slice(&raw).ok()?;
+    let alive = match status.pid {
+        Some(pid) => platform::verified_core_pid(&state.paths.core_pid_file()) == Some(pid),
+        None => platform::is_core_service_running(),
+    };
+    alive.then_some(status)
+}
+
+pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
+    let _guard = state.core_lock.lock().await;
+    if state.core_status.lock().await.state == CoreRunState::Running {
+        return true;
+    }
+    let session = read_session(state);
+    let ready = match &session {
+        Some(status) => wait_for_controller_ready(&status.controller, Duration::from_secs(3))
+            .await
+            .is_some(),
+        None => false,
+    };
+    let Some(mut status) = session.filter(|_| ready) else {
+        let pid_file = state.paths.core_pid_file();
+        let _ = tokio::task::spawn_blocking(move || cleanup_stale_pid(&pid_file)).await;
+        let _ = std::fs::remove_file(state.paths.core_session_file());
+        crate::sysproxy::recover_stale_system_proxy(&state.paths);
+        return false;
+    };
+    status.state = CoreRunState::Running;
+    *state.active_proxy_port.lock().await = status.proxy_port;
+    *state.windows_service_managed.lock().await = status.pid.is_none();
+    *state.core_started_at.lock().await = status
+        .started_at
+        .as_deref()
+        .and_then(|at| at.parse::<chrono::DateTime<Utc>>().ok());
+    *state.core_status.lock().await = status.clone();
+    emit_core_status(app, &status);
+    if let Some(pid) = status.pid {
+        spawn_unexpected_exit_watcher(app.clone(), pid);
+    }
+    crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
+    crate::tray::rebuild_or_sync_tray(app).await;
+    true
+}
+
 fn cleanup_stale_pid(pid_file: &Path) {
     platform::cleanup_verified_pid_file(pid_file);
 }
@@ -444,6 +487,14 @@ pub async fn start_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStat
 }
 
 async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    let result = launch_core(app, state).await;
+    if let Err(err) = &result {
+        fail(app, state, err.to_string()).await;
+    }
+    result
+}
+
+async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
     if state.core_status.lock().await.state == CoreRunState::Running {
         return Ok(state.core_status.lock().await.clone());
     }
@@ -497,14 +548,7 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
 
     // Validate compiled runtime.yaml before starting (on Windows unprivileged mode, skip check failure if service will run elevated)
     if !use_windows_service {
-        if let Err(err) = check_config(app, state, &binary, &runtime_path, &compiled.yaml).await {
-            crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
-            let mut status = state.core_status.lock().await;
-            status.state = CoreRunState::Error;
-            status.error = Some(err.to_string());
-            emit_core_status(app, &status);
-            return Err(err);
-        }
+        check_config(app, state, &binary, &runtime_path, &compiled.yaml).await?;
     }
 
     cleanup_stale_pid(&state.paths.core_pid_file());
@@ -535,14 +579,10 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
                 .map_err(AppError::Core)?;
             let _ = wait_for_controller_ready(&effective_controller, Duration::from_secs(6)).await;
             if !push_payload_reload(&effective_controller, &compiled.yaml).await {
-                let err_msg = "Windows service started, but applying profile configuration failed."
-                    .to_string();
-                crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
-                let mut status = state.core_status.lock().await;
-                status.state = CoreRunState::Error;
-                status.error = Some(err_msg.clone());
-                emit_core_status(app, &status);
-                return Err(AppError::Core(err_msg));
+                return Err(AppError::Core(
+                    "Windows service started, but applying profile configuration failed."
+                        .to_string(),
+                ));
             }
             *state.windows_service_managed.lock().await = true;
             pid = None;
@@ -552,16 +592,26 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
             pid = None;
         }
     } else {
-        let mut spawn_cmd = AsyncCommand::new(&binary);
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)?;
+        let mut spawn_cmd = AsyncCommand::new(platform::detached_core_binary(&binary)?);
         spawn_cmd
             .arg("-d")
             .arg(&state.paths.work_dir)
             .arg("-c")
             .arg(&runtime_path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .current_dir(&state.paths.work_dir)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        #[cfg(unix)]
+        spawn_cmd.process_group(0);
+        #[cfg(target_os = "linux")]
+        platform::drop_inherited_files(&mut spawn_cmd);
         platform::configure_tokio_command(&mut spawn_cmd);
-        let mut child = spawn_cmd
+        let child = spawn_cmd
             .spawn()
             .map_err(|e| AppError::Core(format!("Failed to spawn calibox-core: {e}")))?;
 
@@ -569,31 +619,16 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
         if let Some(p) = pid {
             platform::write_verified_pid_file(&state.paths.core_pid_file(), p);
         }
-        if let Some(stdout) = child.stdout.take() {
-            spawn_log_forwarder(
-                app.clone(),
-                log_path.clone(),
-                effective_controller.secret.clone(),
-                stdout,
-            );
-        }
-        if let Some(stderr) = child.stderr.take() {
-            spawn_log_forwarder(
-                app.clone(),
-                log_path.clone(),
-                effective_controller.secret.clone(),
-                stderr,
-            );
-        }
-
         *state.core_child.lock().await = Some(child);
         *state.windows_service_managed.lock().await = false;
     }
 
     *state.active_proxy_port.lock().await = compiled.proxy_port;
 
-    let api_version =
-        wait_for_controller_ready(&effective_controller, Duration::from_secs(6)).await;
+    let api_version = tokio::select! {
+        version = wait_for_controller_ready(&effective_controller, Duration::from_secs(6)) => version,
+        () = wait_for_exit(state), if !use_windows_service => None,
+    };
     let bin_version = probe_core_version(&binary).await;
     let started_at = Utc::now();
 
@@ -620,12 +655,6 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
             .unwrap_or(fallback);
             let _ = std::fs::remove_file(state.paths.core_pid_file());
             *state.core_child.lock().await = None;
-            crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
-            let mut status = state.core_status.lock().await;
-            status.state = CoreRunState::Error;
-            status.pid = None;
-            status.error = Some(err_msg.clone());
-            emit_core_status(app, &status);
             return Err(AppError::Core(err_msg));
         }
     }
@@ -647,6 +676,7 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
         emit_core_status(app, &snap);
         snap
     };
+    save_session(state, &final_status);
 
     crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
     crate::tray::rebuild_or_sync_tray(app).await;
@@ -687,7 +717,9 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
             let _ = child.wait().await;
         }
     }
-    cleanup_stale_pid(&state.paths.core_pid_file());
+    let pid_file = state.paths.core_pid_file();
+    let _ = tokio::task::spawn_blocking(move || cleanup_stale_pid(&pid_file)).await;
+    let _ = std::fs::remove_file(state.paths.core_session_file());
     *state.core_started_at.lock().await = None;
 
     let final_status = {
@@ -785,6 +817,7 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
             status.active_profile_name = Some(active_meta.name);
             status.proxy_port = compiled.proxy_port;
             status.tun_enabled = compiled.tun_enabled;
+            save_session(state, &status);
             emit_core_status(app, &status);
         }
         crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
@@ -804,6 +837,7 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
             lines: Vec::new(),
         });
     }
+    let secret = state.core_status.lock().await.controller.secret.clone();
     let lines = tokio::task::spawn_blocking(move || -> Vec<String> {
         let Ok(file) = std::fs::File::open(&log_path) else {
             return Vec::new();
@@ -812,7 +846,10 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
         let all: Vec<String> = reader.lines().map_while(Result::ok).collect();
         let cap = max_lines.clamp(1, 5000);
         let start = all.len().saturating_sub(cap);
-        all[start..].to_vec()
+        all[start..]
+            .iter()
+            .map(|line| redact_line(line, &secret))
+            .collect()
     })
     .await
     .map_err(|e| AppError::Core(format!("Failed to read core log: {e}")))?;

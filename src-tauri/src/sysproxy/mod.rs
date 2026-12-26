@@ -1,15 +1,21 @@
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod pac;
 
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use sysproxy::Sysproxy;
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 use crate::platform;
 use crate::settings::{self, write_private_file_sync};
+#[cfg(target_os = "linux")]
+use linux::{read_gsettings, set_auto_proxy as set_os_auto_proxy, Sysproxy};
+#[cfg(not(target_os = "linux"))]
+use sysproxy::Sysproxy;
+
 use crate::state::{AppPaths, AppState, CoreRunState, SystemProxyStatus};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -31,81 +37,6 @@ async fn stop_pac_server(state: &AppState) {
         let _ = tx.send(());
     }
     *state.pac_server_url.lock().await = None;
-}
-
-#[cfg(target_os = "linux")]
-fn read_gsettings(key: &str) -> Option<String> {
-    let out = Command::new("gsettings")
-        .args(["get", "org.gnome.system.proxy", key])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let val = String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .trim_matches('\'')
-        .to_string();
-    Some(val)
-}
-
-#[cfg(target_os = "linux")]
-fn set_os_auto_proxy(pac_url: Option<&str>) {
-    match pac_url {
-        Some(url) => {
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.system.proxy", "mode", "auto"])
-                .status();
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.system.proxy", "autoconfig-url", url])
-                .status();
-            for bin in ["kwriteconfig6", "kwriteconfig5"] {
-                let _ = Command::new(bin)
-                    .args([
-                        "--file",
-                        "kioslaverc",
-                        "--group",
-                        "Proxy Settings",
-                        "--key",
-                        "ProxyType",
-                        "2",
-                    ])
-                    .status();
-                let _ = Command::new(bin)
-                    .args([
-                        "--file",
-                        "kioslaverc",
-                        "--group",
-                        "Proxy Settings",
-                        "--key",
-                        "Proxy Config Script",
-                        url,
-                    ])
-                    .status();
-            }
-        }
-        None => {
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.system.proxy", "autoconfig-url", ""])
-                .status();
-            let _ = Command::new("gsettings")
-                .args(["set", "org.gnome.system.proxy", "mode", "none"])
-                .status();
-            for bin in ["kwriteconfig6", "kwriteconfig5"] {
-                let _ = Command::new(bin)
-                    .args([
-                        "--file",
-                        "kioslaverc",
-                        "--group",
-                        "Proxy Settings",
-                        "--key",
-                        "ProxyType",
-                        "0",
-                    ])
-                    .status();
-            }
-        }
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -212,10 +143,8 @@ pub fn recover_stale_system_proxy(paths: &AppPaths) {
 /// and stops any orphaned core process if cleanup did not already complete.
 pub fn run_sysproxy_guard_process(backup_file: &Path, core_pid_file: &Path) {
     let mut sink = [0u8; 64];
-    while let Ok(n) = std::io::stdin().read(&mut sink) {
-        if n == 0 {
-            break;
-        }
+    if matches!(std::io::stdin().read(&mut sink), Ok(n) if n > 0) {
+        return;
     }
     if backup_file.is_file() {
         recover_stale_system_proxy_from_file(backup_file);
@@ -244,6 +173,30 @@ fn spawn_crash_guard(paths: &AppPaths) -> Option<std::process::ChildStdin> {
 
 pub fn should_apply_os_system_proxy(user_enabled: bool, core_state: &CoreRunState) -> bool {
     user_enabled && *core_state == CoreRunState::Running
+}
+
+pub async fn leave_system_proxy_on(state: &AppState) {
+    if state.pac_server_url.lock().await.is_some() {
+        let settings = state.settings.lock().await.clone();
+        let port = *state.active_proxy_port.lock().await;
+        stop_pac_server(state).await;
+        let _ = apply_manual_proxy(port, settings.system_proxy_bypass);
+    }
+    if let Some(mut stdin) = state.sysproxy_guard_stdin.lock().await.take() {
+        let _ = stdin.write_all(b"k");
+    }
+}
+
+fn apply_manual_proxy(port: u16, bypass: String) -> AppResult<()> {
+    set_os_auto_proxy(None);
+    Sysproxy {
+        enable: true,
+        host: "127.0.0.1".to_string(),
+        port,
+        bypass,
+    }
+    .set_system_proxy()
+    .map_err(|e| AppError::SysProxy(format!("Failed to enable system proxy: {e}")))
 }
 
 async fn withdraw_os_system_proxy(state: &AppState) {
@@ -302,15 +255,7 @@ async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
         *state.pac_shutdown_tx.lock().await = Some(tx);
         *state.system_proxy_managed.lock().await = true;
     } else {
-        set_os_auto_proxy(None);
-        let sp = Sysproxy {
-            enable: true,
-            host: "127.0.0.1".to_string(),
-            port,
-            bypass: settings.system_proxy_bypass.clone(),
-        };
-        sp.set_system_proxy()
-            .map_err(|e| AppError::SysProxy(format!("Failed to enable system proxy: {e}")))?;
+        apply_manual_proxy(port, settings.system_proxy_bypass)?;
         *state.system_proxy_managed.lock().await = true;
     }
     Ok(())

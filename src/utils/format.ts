@@ -61,6 +61,17 @@ export function delayColor(delay: number | undefined | null): string {
   return 'var(--danger)';
 }
 
+export function latestDelay(item: ProxyItem | undefined): number | null {
+  const last = item?.history?.[item.history.length - 1];
+  return typeof last?.delay === 'number' ? last.delay : null;
+}
+
+export function resolveDelay(proxies: Record<string, ProxyItem>, name: string): number | null {
+  let item: ProxyItem | undefined = proxies[name];
+  for (let depth = 0; item?.now && depth < 8; depth++) item = proxies[item.now];
+  return latestDelay(item);
+}
+
 export function formatDelayText(delay: number | undefined | null, isZh: boolean): string {
   if (delay === undefined || delay === null) return '—';
   if (delay <= 0) return isZh ? '超时' : 'Timeout';

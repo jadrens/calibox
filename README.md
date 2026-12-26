@@ -4,14 +4,26 @@ Cross-platform desktop client for **`calibox-core`** on **Windows (x86_64)** and
 
 ## Features
 
-- **Overview**: Core power & outbound mode (`Rule` / `Global` / `Direct`), live traffic sparklines, System Proxy (`Manual` & `PAC` with automatic withdrawal on core stop or unexpected exit), Virtual Adapter (`TUN`), Exit IP probe, LAN endpoints, human-readable runtime notices, and multi-target connectivity check.
-- **Proxies & Dialers**: Policy groups ordered by `GLOBAL.all`, Tab & List layouts, 3 card densities, `[tag]` group folding, `{tag}` relay variant folding, group/node latency testing, URLTest/Fallback unpin, per-node dialer override, and dedicated Dialers panel.
-- **Profiles**: Subscription download & scheduled auto-update, local YAML import, automatic Clash / Xray / sing-box conversion (`calibox-core convert --from auto`), `calibox-core --check` validation, secret-redacted compiled `runtime.yaml` preview, and user-confirmed deep-link imports (`calibox://`, `clash://`, `flclash://`).
-- **Rules & DNS**: Active route rules viewer, dynamic route rules CRUD with named slots, built-in DNS query tool, and DNS cache flush.
-- **Connections**: Live WebSocket connection table with responsive column prioritization, per-connection speed/traffic/duration, detail inspection modal, one-click dynamic route rule creation, and confirmed close-all.
-- **Capture & HTTPS MITM**: Live HTTP/HTTPS capture & MITM toggles, request/response/rewrite-diff/frames inspector, dynamic decrypted hosts & rewrite rules CRUD, and Root CA management.
-- **Stats, Users & Logs**: Traffic breakdowns across outbounds, inbounds, applications, inbound users, and domains; user quota usage bars; live `/logs` stream and log file viewer.
-- **Settings**: Language (`简体中文` / `English`), autostart, tray & lightweight mode, TUN & proxy settings, core overrides, GeoIP/GeoSite maintenance, local & WebDAV backup, and theme appearance.
+- **Sidebar**: Start, stop and retry, system proxy, TUN and `Rule` / `Global` / `Direct` stay visible on every page. If the core fails to start, Home shows the reason and you can retry right away.
+- **Home**: Live traffic, policy groups, runtime notices, exit IP and connectivity check, proxy addresses.
+- **Nodes**: Pick a node per group, latency tests, unpinning of automatic groups, per-node dialer.
+- **Profiles**: Subscriptions with scheduled updates, local files, automatic Clash / Xray / sing-box conversion, validation, preview of the compiled profile with secrets removed, and `calibox://`, `clash://`, `flclash://` links that ask before importing.
+- **Connections, Rules, Logs, Statistics**: Sortable live connections, active and added route rules, DNS query, live and file logs, traffic by node, app, domain, inbound and user.
+- **Capture**: HTTP/HTTPS capture and decryption, rewrite rules, root CA.
+- **Settings**: Language, login start, system proxy (address and port, or PAC), TUN, core options, geodata, local and WebDAV backup, theme.
+
+## Leaving the Window
+
+Choose what the close button does under **Settings → General**. The same actions are in the tray menu and at the bottom of the sidebar.
+
+| Mode | Window | Desktop app | Core |
+|------|--------|-------------|------|
+| Hide to tray | Kept in memory | Running | Running |
+| Light mode (default) | Closed, its memory is freed | Running in the tray | Running |
+| Detached mode | Closed | Fully quits | Running |
+| Quit | Closed | Fully quits | Stopped |
+
+After detached mode, opening the app again takes over the running core. While detached, subscriptions are not updated, PAC is replaced by address and port, and the system proxy stays set after a reboot until the app is opened.
 
 ## Platform Support
 

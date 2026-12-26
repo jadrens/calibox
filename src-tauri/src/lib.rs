@@ -16,7 +16,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 
-use state::{AppPaths, AppState, DeepLinkImportPayload, WindowGeometry};
+use state::{AppPaths, AppState, CloseAction, DeepLinkImportPayload, WindowGeometry};
 
 pub fn handle_early_cli_args() -> Option<i32> {
     #[cfg(target_os = "linux")]
@@ -115,11 +115,7 @@ pub fn hide_main_window_to_tray(app: &AppHandle) {
 pub fn enter_lightweight_mode_now(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         save_window_geometry(app, &window);
-        if let Some(state) = app.try_state::<AppState>() {
-            let prev = state.minimize_to_tray_flag.swap(false, Ordering::SeqCst);
-            let _ = window.destroy();
-            state.minimize_to_tray_flag.store(prev, Ordering::SeqCst);
-        }
+        let _ = window.destroy();
     }
 }
 
@@ -204,7 +200,7 @@ fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
     }
 }
 
-pub fn quit_app_cleanly(app: &AppHandle) {
+pub fn quit_app(app: &AppHandle, keep_core: bool) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = handle.state::<AppState>();
@@ -213,6 +209,15 @@ pub fn quit_app_cleanly(app: &AppHandle) {
         }
         if let Some(window) = handle.get_webview_window("main") {
             save_window_geometry(&handle, &window);
+        }
+        if keep_core && state.core_status.lock().await.state == crate::state::CoreRunState::Running
+        {
+            let _guard = state.core_lock.lock().await;
+            sysproxy::leave_system_proxy_on(&state).await;
+            state.detached.store(true, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            handle.exit(0);
+            return;
         }
         if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file()
         {
@@ -234,8 +239,6 @@ pub fn run() {
 
     let paths = AppPaths::resolve();
     let _ = paths.ensure_dirs();
-    // Recover any stale system proxy left behind by an earlier crash or power loss
-    sysproxy::recover_stale_system_proxy(&paths);
     #[cfg(target_os = "linux")]
     platform::linux::fix_appimage_autostart_entry();
 
@@ -270,13 +273,12 @@ pub fn run() {
                 if let Some(state) = app.try_state::<AppState>() {
                     if !state.quitting_flag.load(Ordering::SeqCst) {
                         api.prevent_close();
-                        if state.minimize_to_tray_flag.load(Ordering::SeqCst) {
-                            if let Some(wv) = app.get_webview_window("main") {
-                                save_window_geometry(app, &wv);
-                            }
-                            let _ = window.hide();
-                        } else {
-                            quit_app_cleanly(app);
+                        let action = state.close_action.lock().map(|a| *a).unwrap_or_default();
+                        match action {
+                            CloseAction::Hide => hide_main_window_to_tray(app),
+                            CloseAction::Light => enter_lightweight_mode_now(app),
+                            CloseAction::Detach => quit_app(app, true),
+                            CloseAction::Quit => quit_app(app, false),
                         }
                     }
                 }
@@ -306,13 +308,13 @@ pub fn run() {
                 let _ = tray::init_tray(&tray_handle).await;
             });
 
-            if start_on_launch {
-                let start_handle = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let s = start_handle.state::<AppState>();
+            let start_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let s = start_handle.state::<AppState>();
+                if !core::manager::attach_core(&start_handle, &s).await && start_on_launch {
                     let _ = core::manager::start_core(&start_handle, &s).await;
-                });
-            }
+                }
+            });
 
             let upd_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -385,12 +387,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Calibox desktop application");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<AppState>() {
-                sysproxy::recover_stale_system_proxy(&state.paths);
+                if !state.detached.load(Ordering::SeqCst) {
+                    sysproxy::recover_stale_system_proxy(&state.paths);
+                }
             }
         }
+        _ => {}
     });
 }
 

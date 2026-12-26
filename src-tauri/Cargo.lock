@@ -397,6 +397,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
+ "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

@@ -344,8 +344,9 @@ pub async fn activate_profile(
         let _guard = state.profile_lock.lock().await;
         store::activate_profile(&state.paths, &id).await?
     };
-    let _ = manager::reload_core_config(&app, &state).await;
+    let reloaded = manager::reload_core_config(&app, &state).await;
     crate::tray::rebuild_or_sync_tray(&app).await;
+    reloaded?;
     Ok(meta)
 }
 

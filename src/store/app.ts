@@ -1,11 +1,12 @@
 import { atom, getDefaultStore } from 'jotai';
-import type { CaliboxApiConfig, MemorySample, RuntimeWarning, TrafficSample } from '~/types/calibox';
+import type { CaliboxApiConfig, LogEntry, MemorySample, RuntimeWarning, TrafficSample } from '~/types/calibox';
 import type {
   AppSettings,
   ControllerConfig,
   CoreStatus,
   DeepLinkImportPayload,
   PlatformInfo,
+  ProfileMeta,
   SystemProxyStatus,
   TunStatus,
 } from '~/types/ipc';
@@ -18,11 +19,17 @@ export type AppTab =
   | 'connections'
   | 'capture'
   | 'stats'
-  | 'users'
   | 'logs'
   | 'settings';
 
 export type OutboundMode = 'rule' | 'global' | 'direct';
+
+export interface ConfirmRequest {
+  title: string;
+  body: string;
+  action: string;
+  run: () => unknown;
+}
 
 export interface ToastItem {
   id: string;
@@ -37,7 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pureBlack: false,
   customAccentHex: null,
   startCoreOnLaunch: false,
-  minimizeToTray: true,
+  closeAction: 'light',
   autoUpdateProfiles: true,
   autoConvertClashProfiles: true,
   coreBinaryPath: null,
@@ -158,6 +165,12 @@ export const apiConfigAtom = atom<CaliboxApiConfig>((get) => {
 export const trafficHistoryAtom = atom<TrafficSample[]>([]);
 export const memorySampleAtom = atom<MemorySample>({ inuse: 0, oslimit: 0 });
 export const warningsAtom = atom<RuntimeWarning[]>([]);
+export const profilesAtom = atom<ProfileMeta[] | null>(null);
+export const activeGroupAtom = atom('');
+export const logEntriesAtom = atom<LogEntry[]>([]);
+export const logLevelAtom = atom('info');
+export const logPausedAtom = atom(false);
+export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);
 
@@ -168,4 +181,27 @@ export function notify(message: string, tone: ToastItem['tone'] = 'info'): void 
   window.setTimeout(() => {
     store.set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
   }, tone === 'error' ? 9000 : 3200);
+}
+
+export function dismissToast(id: string): void {
+  getDefaultStore().set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
+}
+
+export function askConfirm(request: ConfirmRequest): void {
+  getDefaultStore().set(confirmAtom, request);
+}
+
+export async function attempt<T>(action: () => Promise<T>, done?: string): Promise<T | undefined> {
+  try {
+    const value = await action();
+    if (done) notify(done, 'success');
+    return value;
+  } catch (err) {
+    notify(err instanceof Error ? err.message : String(err), 'error');
+    return undefined;
+  }
+}
+
+export function refreshAll(): void {
+  window.dispatchEvent(new CustomEvent('calibox:refresh'));
 }

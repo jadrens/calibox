@@ -8,7 +8,10 @@ use std::time::SystemTime;
 use tokio::process::Child;
 
 use crate::settings::write_private_file_sync;
-use security::{parse_core_pid_record, CorePidRecord, ElevationError, ProcessIdentity};
+use security::{
+    matches_expected_core_process, parse_core_pid_record, CorePidRecord, ElevationError,
+    ProcessIdentity,
+};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -227,6 +230,54 @@ pub fn cleanup_verified_pid_file(pid_file: &Path) {
         }
     }
     let _ = std::fs::remove_file(pid_file);
+}
+
+pub fn verified_core_pid(pid_file: &Path) -> Option<u32> {
+    let record = parse_core_pid_record(&std::fs::read_to_string(pid_file).ok()?)?;
+    let live = inspect_process_identity(record.pid)?;
+    matches_expected_core_process(&record, &live, cfg!(target_os = "windows")).then_some(record.pid)
+}
+
+pub fn is_core_service_running() -> bool {
+    #[cfg(target_os = "windows")]
+    return windows::is_core_service_running();
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
+pub fn detached_core_binary(binary: &Path) -> std::io::Result<PathBuf> {
+    if !binary.starts_with("/tmp/.mount_")
+        && !std::env::var_os("APPDIR").is_some_and(|dir| binary.starts_with(dir))
+    {
+        return Ok(binary.to_path_buf());
+    }
+    let copy = crate::state::AppPaths::resolve()
+        .data_dir
+        .join("run")
+        .join(CORE_BINARY_NAME);
+    let same = copy.is_file() && sha256_file_cached(&copy).ok() == sha256_file_cached(binary).ok();
+    if !same {
+        let fresh = copy.with_extension("new");
+        std::fs::create_dir_all(copy.parent().unwrap_or(&copy))?;
+        std::fs::copy(binary, &fresh)?;
+        std::fs::rename(&fresh, &copy)?;
+    }
+    Ok(copy)
+}
+
+#[cfg(target_os = "linux")]
+pub fn drop_inherited_files(cmd: &mut tokio::process::Command) {
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+            Ok(())
+        });
+    }
 }
 
 pub async fn stop_process_gracefully(child: &mut Child, pid: u32) {
