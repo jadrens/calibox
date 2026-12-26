@@ -20,8 +20,9 @@ adb shell mkdir -p "$work/import"
 adb shell "CALIBOX_PREPARE_INPUT=$work/config.yaml CALIBOX_PREPARE_OUTPUT=$work/import/out.yaml CALIBOX_PREPARE_WORKDIR=$work/import CALIBOX_PREPARE_MODE=vpn CALIBOX_PREPARE_DEFAULTS=1 $core -V"
 adb shell ls "$work/import" | grep -i geosite.dat
 adb shell test -s "$work/import/out.yaml"
-# Its dialog would cover the window.
+# Their dialogs would cover the window.
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+adb shell dumpsys deviceidle whitelist "+$app"
 adb logcat -c
 adb shell am start -W -n "$app/dev.calibox.android.app.MainActivity"
 sleep 15
