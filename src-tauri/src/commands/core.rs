@@ -3,7 +3,7 @@ use tauri::{AppHandle, State};
 use crate::core::manager;
 use crate::error::AppResult;
 use crate::platform;
-use crate::state::{AppState, CoreStatus, LogTailResult, PlatformInfo};
+use crate::state::{AppState, CoreStatus, CoreUpdate, LogTailResult, PlatformInfo};
 
 #[tauri::command]
 pub async fn get_core_status(state: State<'_, AppState>) -> AppResult<CoreStatus> {
@@ -30,6 +30,16 @@ pub async fn stop_core(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 #[tauri::command]
 pub async fn restart_core(app: AppHandle, state: State<'_, AppState>) -> AppResult<CoreStatus> {
     manager::restart_core(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn get_core_update(state: State<'_, AppState>) -> AppResult<Option<CoreUpdate>> {
+    Ok(manager::core_update(&state).await)
+}
+
+#[tauri::command]
+pub async fn update_core(app: AppHandle, state: State<'_, AppState>) -> AppResult<CoreStatus> {
+    manager::update_core(&app, &state).await
 }
 
 #[tauri::command]

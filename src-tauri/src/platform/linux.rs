@@ -76,6 +76,11 @@ pub fn post_resolve_core_binary(found: PathBuf) -> PathBuf {
     post_resolve_with_privileged_path(found, &privileged_core_path())
 }
 
+pub fn installed_core(found: &Path) -> Option<PathBuf> {
+    let installed = privileged_core_path();
+    (needs_privileged_copy(found) && is_root_owned_readonly_file(&installed)).then_some(installed)
+}
+
 pub fn is_tun_supported() -> bool {
     Path::new("/dev/net/tun").exists()
 }

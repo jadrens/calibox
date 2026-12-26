@@ -41,6 +41,7 @@ import {
 import { applyThemePalette } from '~/styles/palette';
 import type { DeepLinkImportPayload } from '~/types/ipc';
 import { NAV, Sidebar } from './Sidebar';
+import { CoreUpdateDialog } from './CoreUpdateDialog';
 import { TunDialog } from './TunDialog';
 import { useRefresh } from './useCore';
 
@@ -314,6 +315,7 @@ export function AppShell() {
       </main>
       <DeepLinkDialog />
       <TunDialog />
+      <CoreUpdateDialog />
       <ConfirmHost />
       <ToastHost />
     </div>

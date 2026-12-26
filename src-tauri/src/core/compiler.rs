@@ -470,6 +470,14 @@ pub fn compile_profile_for_os(
         }
     }
 
+    if let Some(history) = settings.traffic_history {
+        let stats = ensure_mapping(root, "stats");
+        stats.insert(key("history"), Value::Bool(history));
+        if history {
+            stats.insert(key("persist"), Value::Bool(true));
+        }
+    }
+
     if let Some(sniffer_on) = ov.sniffer_enabled {
         let sniffer = ensure_mapping(root, "sniffer");
         sniffer.insert(key("enable"), Value::Bool(sniffer_on));
@@ -676,6 +684,25 @@ route:
         let (rules, outbounds, _groups) = count_compiled_entities(&compiled.yaml);
         assert_eq!(rules, 3);
         assert_eq!(outbounds, 1);
+    }
+
+    #[test]
+    fn records_traffic_history_only_when_asked() {
+        let stats = |traffic_history| {
+            let settings = AppSettings {
+                traffic_history,
+                ..AppSettings::default()
+            };
+            let raw = format!("{SAMPLE_NATIVE}stats:\n  history: true\n  apps: true\n");
+            let compiled =
+                compile_profile_for_os(&raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+            let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+            let flag = |name: &str| doc["stats"][name].as_bool();
+            (flag("history"), flag("persist"), flag("apps"))
+        };
+        assert_eq!(stats(None), (Some(true), None, Some(true)));
+        assert_eq!(stats(Some(true)), (Some(true), Some(true), Some(true)));
+        assert_eq!(stats(Some(false)), (Some(false), None, Some(true)));
     }
 
     #[test]

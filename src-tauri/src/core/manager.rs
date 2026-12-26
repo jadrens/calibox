@@ -4,6 +4,7 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command as AsyncCommand;
@@ -19,7 +20,7 @@ use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
 use crate::state::{
     AppState, ControllerConfig, ControllerSource, CoreRunState, CoreStatus, CoreStatusEvent,
-    LogTailResult, TunPrivilegeRequest,
+    CoreUpdate, LogTailResult, TunPrivilegeRequest,
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
@@ -29,6 +30,79 @@ pub fn resolve_binary_for_state(custom_path: Option<&str>) -> Result<PathBuf, St
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
     platform::resolve_core_binary(exe_dir.as_deref(), custom_path)
+}
+
+/// The core that comes with the app, which can be newer than the authorized copy.
+pub fn bundled_binary_for_state(custom_path: Option<&str>) -> Result<PathBuf, String> {
+    if cfg!(not(target_os = "linux")) {
+        return resolve_binary_for_state(custom_path);
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    platform::find_core_binary(exe_dir.as_deref(), custom_path)
+}
+
+fn differs(a: &Path, b: &Path) -> bool {
+    match (
+        platform::sha256_file_cached(a),
+        platform::sha256_file_cached(b),
+    ) {
+        (Ok(a), Ok(b)) => a != b,
+        _ => false,
+    }
+}
+
+async fn core_label(path: &Path) -> String {
+    let version = probe_core_version(path).await.unwrap_or_default();
+    let hash = platform::sha256_file_cached(path).unwrap_or_default();
+    format!("{version} ({})", hash.get(..8).unwrap_or_default())
+}
+
+/// Compares the core in use with the one in the app. Only Linux keeps a copy outside the package.
+pub async fn core_update(state: &AppState) -> Option<CoreUpdate> {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if cfg!(not(target_os = "linux")) {
+        return None;
+    }
+    let custom = state.settings.lock().await.core_binary_path.clone();
+    let bundled = bundled_binary_for_state(custom.as_deref()).ok()?;
+    let used = resolve_binary_for_state(custom.as_deref()).ok()?;
+    let running = {
+        let status = state.core_status.lock().await;
+        (status.state == CoreRunState::Running)
+            .then(|| status.binary_path.clone().map(PathBuf::from))
+            .flatten()
+    };
+    let (old, needs_password) = tokio::task::spawn_blocking({
+        let bundled = bundled.clone();
+        move || {
+            if differs(&used, &bundled) {
+                return Some((used, true));
+            }
+            running
+                .filter(|path| differs(path, &bundled))
+                .map(|path| (path, false))
+        }
+    })
+    .await
+    .ok()??;
+    Some(CoreUpdate {
+        current: core_label(&old).await,
+        bundled: core_label(&bundled).await,
+        needs_password,
+        asked: ASKED.swap(true, Ordering::Relaxed),
+    })
+}
+
+pub async fn update_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    if core_update(state).await.is_some_and(|u| u.needs_password) {
+        crate::tun::prepare_tun_privilege(app, state).await?;
+    }
+    if state.core_status.lock().await.state == CoreRunState::Running {
+        return restart_core(app, state).await;
+    }
+    Ok(state.core_status.lock().await.clone())
 }
 
 fn emit_core_status(app: &AppHandle, status: &CoreStatus) {

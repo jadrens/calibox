@@ -322,7 +322,25 @@ fn host_triple_candidates() -> Vec<String> {
     names
 }
 
+/// The core to run. An authorized copy from an earlier version of the app stays in use until the
+/// user accepts the update, because a new copy needs the password again.
 pub fn resolve_core_binary(
+    app_exe_dir: Option<&Path>,
+    custom_path: Option<&str>,
+) -> Result<PathBuf, String> {
+    let found = find_core_binary(app_exe_dir, custom_path)?;
+    #[cfg(target_os = "linux")]
+    if custom_path.is_none_or(|p| p.trim().is_empty())
+        && std::env::var_os("CALIBOX_CORE_PATH").is_none()
+    {
+        if let Some(installed) = linux::installed_core(&found) {
+            return Ok(installed);
+        }
+    }
+    Ok(os_impl::post_resolve_core_binary(found))
+}
+
+pub fn find_core_binary(
     app_exe_dir: Option<&Path>,
     custom_path: Option<&str>,
 ) -> Result<PathBuf, String> {
@@ -330,7 +348,7 @@ pub fn resolve_core_binary(
     if let Some(raw) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(raw);
         if p.is_file() {
-            return Ok(os_impl::post_resolve_core_binary(p));
+            return Ok(p);
         }
         return Err("Configured calibox-core binary path was not found.".to_string());
     }
@@ -341,7 +359,7 @@ pub fn resolve_core_binary(
         if !trimmed.is_empty() {
             let p = PathBuf::from(trimmed);
             if p.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(p));
+                return Ok(p);
             }
         }
     }
@@ -354,17 +372,17 @@ pub fn resolve_core_binary(
         if let Some(prefix) = dir.parent() {
             let packaged = prefix.join("lib/calibox").join(CORE_BINARY_NAME);
             if packaged.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(packaged));
+                return Ok(packaged);
             }
         }
         for name in &names {
             let direct = dir.join(name);
             if direct.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(direct));
+                return Ok(direct);
             }
             let in_bin = dir.join("binaries").join(name);
             if in_bin.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(in_bin));
+                return Ok(in_bin);
             }
         }
     }
@@ -388,7 +406,7 @@ pub fn resolve_core_binary(
         for name in &names {
             let sidecar = root.join("src-tauri").join("binaries").join(name);
             if sidecar.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(sidecar));
+                return Ok(sidecar);
             }
         }
         for rel in [
@@ -397,7 +415,7 @@ pub fn resolve_core_binary(
         ] {
             let candidate = root.join(rel);
             if candidate.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(candidate));
+                return Ok(candidate);
             }
         }
     }
@@ -407,7 +425,7 @@ pub fn resolve_core_binary(
         for entry in std::env::split_paths(&path_var) {
             let candidate = entry.join(CORE_BINARY_NAME);
             if candidate.is_file() {
-                return Ok(os_impl::post_resolve_core_binary(candidate));
+                return Ok(candidate);
             }
         }
     }

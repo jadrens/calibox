@@ -175,6 +175,7 @@ export interface MemorySample {
 
 export interface StatsConfigFlags {
   persist: boolean;
+  history?: boolean;
   users: boolean;
   connections: boolean;
   apps: boolean;
@@ -192,6 +193,7 @@ export interface StatsBucket {
 
 export interface StatsResponse {
   config: StatsConfigFlags;
+  startedAt?: string;
   uploadTotal: number;
   downloadTotal: number;
   up: number;
@@ -204,6 +206,42 @@ export interface StatsResponse {
   apps: StatsBucket[];
   users: StatsBucket[];
   domains: StatsBucket[];
+}
+
+export type StatsScope = 'all' | 'runtime';
+export type StatsKind = 'outbounds' | 'apps' | 'domains' | 'inbounds' | 'users';
+export type HistoryStep = '5m' | '1h' | '1d';
+
+export interface HistoryAmount {
+  upload: number;
+  download: number;
+  connections: number;
+}
+
+export interface HistoryPoint extends HistoryAmount {
+  start: string;
+}
+
+export interface HistoryResponse extends HistoryAmount {
+  enabled: boolean;
+  persist: boolean;
+  step: HistoryStep;
+  from: string;
+  to: string;
+  first: string | null;
+  startedAt: string;
+  points: HistoryPoint[];
+  keys?: (HistoryAmount & { key: string })[];
+}
+
+export interface HistoryQuery {
+  step: HistoryStep;
+  from: string;
+  to: string;
+  scope: StatsScope;
+  by?: StatsKind;
+  key?: string;
+  limit?: number;
 }
 
 export interface UserAccountStats {

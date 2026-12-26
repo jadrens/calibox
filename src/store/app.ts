@@ -4,6 +4,7 @@ import type {
   AppSettings,
   ControllerConfig,
   CoreStatus,
+  CoreUpdate,
   DeepLinkImportPayload,
   PlatformInfo,
   ProfileMeta,
@@ -49,6 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoConvertClashProfiles: true,
   showRegionFlags: true,
   foldRelayNodes: true,
+  trafficHistory: null,
   coreBinaryPath: null,
   controllerHost: '127.0.0.1',
   controllerPort: 9090,
@@ -105,6 +107,7 @@ export const DEFAULT_CORE_STATUS: CoreStatus = {
 
 export const activeTabAtom = atom<AppTab>('overview');
 export const appSettingsAtom = atom<AppSettings>(DEFAULT_SETTINGS);
+export const coreUpdateAtom = atom<CoreUpdate | null>(null);
 export const coreStatusAtom = atom<CoreStatus>(DEFAULT_CORE_STATUS);
 export const outboundModeAtom = atom<OutboundMode>('rule');
 export const platformInfoAtom = atom<PlatformInfo | null>(null);

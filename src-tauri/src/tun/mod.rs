@@ -74,7 +74,7 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
         settings_snap.controller_port
     );
     let api_secret = settings_snap.controller_secret.clone();
-    let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref())
+    let binary = manager::bundled_binary_for_state(settings_snap.core_binary_path.as_deref())
         .map_err(AppError::Core)?;
 
     let caps = tokio::task::spawn_blocking(move || {

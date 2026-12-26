@@ -8,6 +8,7 @@ import {
   apiConfigAtom,
   attempt,
   coreStatusAtom,
+  coreUpdateAtom,
   notify,
   outboundModeAtom,
   platformInfoAtom,
@@ -29,6 +30,7 @@ export function useCore() {
   const api = useAtomValue(apiConfigAtom);
   const platform = useAtomValue(platformInfoAtom)?.platform;
   const setTab = useSetAtom(activeTabAtom);
+  const setUpdate = useSetAtom(coreUpdateAtom);
   const running = status.state === 'running';
 
   const guarded = async (action: () => Promise<void>) => {
@@ -65,6 +67,13 @@ export function useCore() {
     start: () => launch(tauriApi.startCore),
     stop: () => launch(tauriApi.stopCore),
     restart: () => launch(tauriApi.restartCore),
+    updateCore: () =>
+      guarded(async () => {
+        setStatus(await tauriApi.updateCore());
+        setUpdate(await tauriApi.getCoreUpdate());
+        setTun(await tauriApi.getTunStatus());
+        notify(tr('内核已更新', 'Core updated'), 'success');
+      }),
     startWithoutTun: () =>
       launch(async () => {
         setTun(await tauriApi.setTunEnabled(false));

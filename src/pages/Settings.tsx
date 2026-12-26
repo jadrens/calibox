@@ -9,7 +9,7 @@ import { useSettings } from '~/app/useSettings';
 import { NodeDisplay } from '~/components/NodeDisplay';
 import { Button, Field, KeyValue, Page, Segmented, Select, SettingRow, Switch, Tabs, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, notify, platformInfoAtom, refreshAll, tunStatusAtom } from '~/store/app';
+import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, notify, platformInfoAtom, refreshAll, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
 import type { RuntimeOverrideItem } from '~/types/calibox';
 import type { AppSettings, CloseAction, ResourceFileInfo, ThemeMode } from '~/types/ipc';
@@ -274,7 +274,8 @@ function CoreSettings() {
   const { tr } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { settings, update } = useSettings();
-  const { running, status } = useCore();
+  const { running, status, busy, updateCore } = useCore();
+  const coreUpdate = useAtomValue(coreUpdateAtom);
   const platform = useAtomValue(platformInfoAtom);
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
   const [overrides, setOverrides] = useState<RuntimeOverrideItem[]>([]);
@@ -397,6 +398,16 @@ function CoreSettings() {
             {tr('选择', 'Browse')}
           </Button>
         </SettingRow>
+        {coreUpdate && (
+          <SettingRow
+            label={tr('内核有更新', 'Core update available')}
+            hint={tr(`正在使用 ${coreUpdate.current}，应用自带 ${coreUpdate.bundled}`, `In use ${coreUpdate.current}, included in the app ${coreUpdate.bundled}`)}
+          >
+            <Button kind="primary" disabled={busy} onClick={() => void updateCore()}>
+              {tr('更新内核', 'Update core')}
+            </Button>
+          </SettingRow>
+        )}
         <KeyValue label={tr('正在使用', 'In use')}>{status.binaryPath || platform?.coreBinaryPath || '—'}</KeyValue>
         <KeyValue label={tr('控制地址', 'Controller')}>
           {status.controller.host}:{status.controller.port}

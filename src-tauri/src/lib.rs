@@ -335,6 +335,8 @@ pub fn run() {
             commands::core::start_core,
             commands::core::stop_core,
             commands::core::restart_core,
+            commands::core::get_core_update,
+            commands::core::update_core,
             commands::core::reload_core_config,
             commands::core::validate_profile_yaml,
             commands::core::read_core_log_tail,

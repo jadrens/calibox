@@ -12,6 +12,8 @@ import type {
   DnsQueryResponse,
   DynamicMitmRule,
   DynamicRouteRule,
+  HistoryQuery,
+  HistoryResponse,
   LogEntry,
   MemorySample,
   MitmHostsView,
@@ -20,6 +22,7 @@ import type {
   RulesResponse,
   RuntimeOverridesResponse,
   StatsResponse,
+  StatsScope,
   TrafficSample,
   UpdateRouteRule,
   UsersResponse,
@@ -223,7 +226,16 @@ export const caliboxApi = {
     subscribeJsonWs<ConnectionsSnapshot>(cfg, '/connections', onData),
 
   // Stats, Traffic, Memory, Users
-  getStats: (cfg: CaliboxApiConfig) => reqJson<StatsResponse>(cfg, '/stats'),
+  getStats: (cfg: CaliboxApiConfig, scope: StatsScope = 'all') => reqJson<StatsResponse>(cfg, `/stats?scope=${scope}`),
+  getStatsHistory: async (cfg: CaliboxApiConfig, query: HistoryQuery): Promise<HistoryResponse | null> => {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
+    const res = await fetch(`${trimSlash(cfg.baseURL)}/stats/history?${params}`, { headers: buildHeaders(cfg) });
+    if (res.status === 404 || res.status === 501) return null;
+    if (!res.ok) throw new Error(await readErr(res));
+    return (await res.json()) as HistoryResponse;
+  },
+  clearStatsHistory: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/stats/history', { method: 'DELETE' }),
   resetStats: (cfg: CaliboxApiConfig) => reqVoid(cfg, '/stats', { method: 'DELETE' }),
   getUsers: (cfg: CaliboxApiConfig) => reqJson<UsersResponse>(cfg, '/users'),
   subscribeTraffic: (cfg: CaliboxApiConfig, onData: (sample: TrafficSample) => void) =>

@@ -64,6 +64,13 @@ export interface SystemProxyStatus {
 
 export type TunPrivilegeRequest = 'start' | 'enable';
 
+export interface CoreUpdate {
+  current: string;
+  bundled: string;
+  needsPassword: boolean;
+  asked: boolean;
+}
+
 export interface TunStatus {
   enabled: boolean;
   supported: boolean;
@@ -121,6 +128,7 @@ export interface AppSettings {
   autoConvertClashProfiles: boolean;
   showRegionFlags: boolean;
   foldRelayNodes: boolean;
+  trafficHistory: boolean | null;
   coreBinaryPath: string | null;
   controllerHost: string;
   controllerPort: number;

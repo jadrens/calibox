@@ -12,6 +12,7 @@ import {
   type ConnectivityTargetResult,
   type CoreStatus,
   type CoreStatusEvent,
+  type CoreUpdate,
   type CreateSubscriptionProfileInput,
   type DeepLinkImportPayload,
   type ImportLocalProfileInput,
@@ -34,6 +35,8 @@ export const tauriApi = {
   startCore: () => invoke<CoreStatus>('start_core'),
   stopCore: () => invoke<CoreStatus>('stop_core'),
   restartCore: () => invoke<CoreStatus>('restart_core'),
+  getCoreUpdate: () => invoke<CoreUpdate | null>('get_core_update'),
+  updateCore: () => invoke<CoreStatus>('update_core'),
   reloadCoreConfig: () => invoke<void>('reload_core_config'),
   validateProfileYaml: (yamlContent: string) =>
     invoke<void>('validate_profile_yaml', { yamlContent }),

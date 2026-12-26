@@ -248,6 +248,15 @@ impl Default for TunStatus {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreUpdate {
+    pub current: String,
+    pub bundled: String,
+    pub needs_password: bool,
+    pub asked: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CaliboxConfigOverrides {
@@ -334,6 +343,7 @@ pub struct AppSettings {
     pub system_proxy_bypass: String,
     pub pac_script: Option<String>,
     pub tun_enabled: Option<bool>,
+    pub traffic_history: Option<bool>,
     pub geoip_url: Option<String>,
     pub geosite_url: Option<String>,
     pub config_overrides: CaliboxConfigOverrides,
@@ -366,6 +376,7 @@ impl Default for AppSettings {
                 .to_string(),
             pac_script: None,
             tun_enabled: None,
+            traffic_history: None,
             geoip_url: None,
             geosite_url: None,
             config_overrides: CaliboxConfigOverrides::default(),
