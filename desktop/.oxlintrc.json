@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    "no-unused-vars": "warn",
+    "no-debugger": "error",
+    "eqeqeq": "warn"
+  },
+  "ignorePatterns": ["dist", "node_modules", "src-tauri/target", "worktree"]
+}

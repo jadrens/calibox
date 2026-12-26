@@ -1,0 +1,24 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/calibox-core"
+    ],
+    "resources": {
+      "resources/windows-driver/WinDivert.dll": "WinDivert.dll",
+      "resources/windows-driver/WinDivert64.sys": "WinDivert64.sys",
+      "resources/windows-driver/wintun.dll": "wintun.dll",
+      "resources/licenses/LICENSE.txt": "licenses/LICENSE.txt",
+      "resources/licenses/NOTICE.txt": "licenses/NOTICE.txt",
+      "resources/licenses/WinDivert-LICENSE.txt": "licenses/WinDivert-LICENSE.txt",
+      "resources/licenses/Wintun-LICENSE.txt": "licenses/Wintun-LICENSE.txt",
+      "resources/licenses/THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md"
+    },
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
+}

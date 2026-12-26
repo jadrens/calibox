@@ -1,0 +1,710 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::core::manager;
+use crate::error::{AppError, AppResult};
+use crate::platform;
+use crate::profile::store as profile_store;
+use crate::settings;
+use crate::state::{
+    AppSettings, AppState, ConnectivityTargetResult, CoreRunState, OutboundIpInfo, ProfileMeta,
+    ResourceFileInfo, SystemProxyStatus, TunPrivilegeRequest, TunStatus, WebDavConfig,
+};
+use crate::sysproxy;
+use crate::tun;
+
+#[tauri::command]
+pub async fn get_system_proxy_status(state: State<'_, AppState>) -> AppResult<SystemProxyStatus> {
+    sysproxy::get_system_proxy_status(&state).await
+}
+
+#[tauri::command]
+pub async fn set_system_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<SystemProxyStatus> {
+    sysproxy::set_system_proxy(&app, &state, enabled).await
+}
+
+#[tauri::command]
+pub async fn get_tun_status(state: State<'_, AppState>) -> AppResult<TunStatus> {
+    Ok(tun::get_tun_status(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_tun_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<TunStatus> {
+    tun::set_tun_enabled(&app, &state, enabled).await
+}
+
+#[tauri::command]
+pub async fn take_tun_privilege_request(
+    state: State<'_, AppState>,
+) -> AppResult<Option<TunPrivilegeRequest>> {
+    Ok(state.pending_tun_privilege.lock().await.take())
+}
+
+#[tauri::command]
+pub async fn prepare_tun_privilege(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<TunStatus> {
+    tun::prepare_tun_privilege(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn remove_tun_service(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<TunStatus> {
+    tun::remove_tun_service(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn get_app_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
+    Ok(state.settings.lock().await.clone())
+}
+
+fn validate_custom_yaml(custom_yaml: &Option<String>) -> AppResult<()> {
+    if let Some(ref raw) = custom_yaml {
+        if !raw.trim().is_empty() {
+            let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(raw)?;
+            if !parsed.is_mapping() {
+                return Err(AppError::InvalidInput(
+                    "customYaml override must be a YAML mapping".to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_app_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut settings: AppSettings,
+) -> AppResult<AppSettings> {
+    validate_custom_yaml(&settings.config_overrides.custom_yaml)?;
+
+    let (should_reload, proxy_changed, language_changed) = {
+        let prev = state.settings.lock().await;
+        settings.tun_enabled = prev.tun_enabled;
+        settings.system_proxy_enabled = prev.system_proxy_enabled;
+        if settings.window_geometry.is_none() {
+            settings.window_geometry = prev.window_geometry.clone();
+        }
+        let reload = prev.geoip_url != settings.geoip_url
+            || prev.geosite_url != settings.geosite_url
+            || prev.config_overrides != settings.config_overrides;
+        let proxy = prev.system_proxy_bypass != settings.system_proxy_bypass
+            || prev.system_proxy_mode != settings.system_proxy_mode
+            || prev.pac_script != settings.pac_script;
+        let lang = prev.language != settings.language;
+        (reload, proxy, lang)
+    };
+
+    settings::save_settings(&state.paths, &settings)?;
+    *state.settings.lock().await = settings.clone();
+    if let Ok(mut action) = state.close_action.lock() {
+        *action = settings.close_action;
+    }
+
+    if should_reload {
+        let _ = manager::reload_core_config(&app, &state).await;
+    }
+    if proxy_changed && *state.system_proxy_managed.lock().await {
+        let core_running = state.core_status.lock().await.state == CoreRunState::Running;
+        sysproxy::sync_system_proxy_with_core(&app, &state, core_running).await;
+    }
+    if language_changed {
+        crate::tray::rebuild_or_sync_tray(&app).await;
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+pub async fn sync_outbound_mode(app: AppHandle, _mode: String) -> AppResult<()> {
+    crate::tray::rebuild_or_sync_tray(&app).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sync_tray_proxies(app: AppHandle) -> AppResult<()> {
+    crate::tray::rebuild_or_sync_tray(&app).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn hide_to_tray(app: AppHandle) -> AppResult<()> {
+    crate::hide_main_window_to_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn enter_lightweight_mode(app: AppHandle) -> AppResult<()> {
+    crate::enter_lightweight_mode_now(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn quit_app(app: AppHandle, keep_core: bool) -> AppResult<()> {
+    crate::quit_app(&app, keep_core);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct IpSbResponse {
+    ip: Option<String>,
+    country: Option<String>,
+    organization: Option<String>,
+    isp: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IpApiResponse {
+    status: Option<String>,
+    query: Option<String>,
+    country: Option<String>,
+    isp: Option<String>,
+}
+
+fn non_empty(opt: Option<String>) -> Option<String> {
+    opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+#[tauri::command]
+pub async fn probe_outbound_ip(state: State<'_, AppState>) -> AppResult<OutboundIpInfo> {
+    let core_running = state.core_status.lock().await.state == CoreRunState::Running;
+    let port = *state.active_proxy_port.lock().await;
+
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(5));
+    if core_running {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}"))
+            .map_err(|e| AppError::Core(format!("Invalid local proxy URL: {e}")))?;
+        builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build()?;
+
+    let t1 = Instant::now();
+    if let Ok(resp) = client.get("https://api.ip.sb/geoip").send().await {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.json::<IpSbResponse>().await {
+                if let Some(ip) = non_empty(body.ip) {
+                    return Ok(OutboundIpInfo {
+                        ip,
+                        country: non_empty(body.country),
+                        org: non_empty(body.organization).or_else(|| non_empty(body.isp)),
+                        latency_ms: t1.elapsed().as_millis() as u64,
+                    });
+                }
+            }
+        }
+    }
+
+    let t2 = Instant::now();
+    if let Ok(resp) = client
+        .get("http://ip-api.com/json/?fields=status,country,isp,query")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.json::<IpApiResponse>().await {
+                if body.status.as_deref() != Some("fail") {
+                    if let Some(ip) = non_empty(body.query) {
+                        return Ok(OutboundIpInfo {
+                            ip,
+                            country: non_empty(body.country),
+                            org: non_empty(body.isp),
+                            latency_ms: t2.elapsed().as_millis() as u64,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let t3 = Instant::now();
+    let resp = client.get("https://ifconfig.me/ip").send().await?;
+    if !resp.status().is_success() {
+        return Err(AppError::Core(format!(
+            "Outbound IP probe failed with HTTP {}",
+            resp.status()
+        )));
+    }
+    let ip_str = resp.text().await?.trim().to_string();
+    if ip_str.parse::<IpAddr>().is_err() {
+        return Err(AppError::Core(
+            "Outbound IP probe returned invalid IP address".to_string(),
+        ));
+    }
+    Ok(OutboundIpInfo {
+        ip: ip_str,
+        country: None,
+        org: None,
+        latency_ms: t3.elapsed().as_millis() as u64,
+    })
+}
+
+#[tauri::command]
+pub async fn get_lan_ips() -> AppResult<Vec<String>> {
+    tokio::task::spawn_blocking(platform::collect_lan_ips)
+        .await
+        .map_err(|e| AppError::Core(format!("Failed to collect LAN IPs: {e}")))
+}
+
+#[tauri::command]
+pub async fn get_proxy_env_command(state: State<'_, AppState>) -> AppResult<String> {
+    let port = *state.active_proxy_port.lock().await;
+    Ok(platform::format_proxy_env_command(port))
+}
+
+#[tauri::command]
+pub async fn export_text_file(dest_path: String, content: String) -> AppResult<()> {
+    let trimmed = dest_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Destination path cannot be empty".to_string(),
+        ));
+    }
+    tokio::fs::write(trimmed, content.as_bytes()).await?;
+    Ok(())
+}
+
+async fn probe_single_target(
+    client: &reqwest::Client,
+    name: &str,
+    url: &str,
+) -> ConnectivityTargetResult {
+    let start = Instant::now();
+    match client.get(url).send().await {
+        Ok(resp) => {
+            let code = resp.status().as_u16();
+            let ok = resp.status().is_success() || resp.status().is_redirection();
+            ConnectivityTargetResult {
+                name: name.to_string(),
+                url: url.to_string(),
+                ok,
+                status: Some(code),
+                latency_ms: Some(start.elapsed().as_millis() as u64),
+                error: if ok {
+                    None
+                } else {
+                    Some(format!("HTTP {}", resp.status()))
+                },
+            }
+        }
+        Err(e) => ConnectivityTargetResult {
+            name: name.to_string(),
+            url: url.to_string(),
+            ok: false,
+            status: None,
+            latency_ms: None,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn probe_connectivity(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<ConnectivityTargetResult>> {
+    let core_running = state.core_status.lock().await.state == CoreRunState::Running;
+    let port = *state.active_proxy_port.lock().await;
+
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(5));
+    if core_running {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}"))
+            .map_err(|e| AppError::Core(format!("Invalid local proxy URL: {e}")))?;
+        builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build()?;
+
+    let (r1, r2, r3, r4) = tokio::join!(
+        probe_single_target(
+            &client,
+            "Google 204",
+            "https://www.gstatic.com/generate_204"
+        ),
+        probe_single_target(&client, "GitHub", "https://github.com"),
+        probe_single_target(
+            &client,
+            "Cloudflare",
+            "https://cp.cloudflare.com/generate_204"
+        ),
+        probe_single_target(
+            &client,
+            "Apple",
+            "http://captive.apple.com/hotspot-detect.html"
+        ),
+    );
+
+    Ok(vec![r1, r2, r3, r4])
+}
+
+#[tauri::command]
+pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<ResourceFileInfo>> {
+    const FILES: &[&str] = &["geoip.dat", "geosite.dat", "ASN.mmdb"];
+    let mut results = Vec::with_capacity(FILES.len());
+    for name in FILES {
+        let path = state.paths.work_dir.join(name);
+        let path_str = path.to_string_lossy().to_string();
+        match tokio::fs::metadata(&path).await {
+            Ok(meta) if meta.is_file() => {
+                let modified_at = meta
+                    .modified()
+                    .ok()
+                    .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+                results.push(ResourceFileInfo {
+                    name: (*name).to_string(),
+                    path: path_str,
+                    exists: true,
+                    byte_size: meta.len(),
+                    modified_at,
+                });
+            }
+            _ => results.push(ResourceFileInfo {
+                name: (*name).to_string(),
+                path: path_str,
+                exists: false,
+                byte_size: 0,
+                modified_at: None,
+            }),
+        }
+    }
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn open_app_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: String,
+) -> AppResult<()> {
+    let dir = match target.trim().to_ascii_lowercase().as_str() {
+        "config" => state.paths.config_dir.clone(),
+        "profiles" => state.paths.profiles_dir.clone(),
+        "work" | "logs" => state.paths.work_dir.clone(),
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Unknown directory target: {other}"
+            )))
+        }
+    };
+    tokio::fs::create_dir_all(&dir).await?;
+    app.opener()
+        .open_path(dir.to_string_lossy().as_ref(), None::<&str>)
+        .map_err(|e| AppError::Core(format!("Failed to open directory: {e}")))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_dns_leak_docs(app: AppHandle, zh: bool) -> AppResult<()> {
+    let locale = if zh { "zh" } else { "en" };
+    let url = format!("https://jadrens.github.io/calibox-core/{locale}/docs/config/dns/leak/");
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| AppError::Core(format!("Failed to open the browser: {e}")))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupBundle {
+    version: u32,
+    exported_at: String,
+    settings: AppSettings,
+    profiles: Vec<ProfileMeta>,
+    yamls: HashMap<String, String>,
+}
+
+async fn build_backup_bundle(
+    paths: &crate::state::AppPaths,
+    mut settings: AppSettings,
+) -> AppResult<BackupBundle> {
+    // Never serialize WebDAV passwords into exported or cloud backup bundles
+    settings.webdav.password.clear();
+    let profiles = profile_store::list_profiles(paths).await?;
+    let mut yamls = HashMap::new();
+    for p in &profiles {
+        if let Ok(yaml) = profile_store::read_profile_yaml(paths, &p.id).await {
+            yamls.insert(p.id.clone(), yaml);
+        }
+    }
+    Ok(BackupBundle {
+        version: 1,
+        exported_at: Utc::now().to_rfc3339(),
+        settings,
+        profiles,
+        yamls,
+    })
+}
+
+fn merge_preserved_webdav(restored: &mut AppSettings, existing: &WebDavConfig) {
+    if restored.webdav.url.trim().is_empty() && !existing.url.trim().is_empty() {
+        restored.webdav = existing.clone();
+        return;
+    }
+    if restored.webdav.password.is_empty()
+        && !existing.password.is_empty()
+        && restored.webdav.url.trim() == existing.url.trim()
+        && restored.webdav.username.trim() == existing.username.trim()
+    {
+        restored.webdav.password = existing.password.clone();
+    }
+}
+
+async fn restore_backup_bundle(
+    paths: &crate::state::AppPaths,
+    mut bundle: BackupBundle,
+    existing_webdav: Option<&WebDavConfig>,
+) -> AppResult<(AppSettings, usize)> {
+    validate_custom_yaml(&bundle.settings.config_overrides.custom_yaml)?;
+    if let Some(prev) = existing_webdav {
+        merge_preserved_webdav(&mut bundle.settings, prev);
+    }
+
+    let mut seen = HashSet::new();
+    for p in &bundle.profiles {
+        profile_store::validate_profile_id(&p.id)?;
+        if !seen.insert(p.id.clone()) {
+            return Err(AppError::InvalidInput(format!(
+                "Duplicate profile id in backup: {}",
+                p.id
+            )));
+        }
+        if !bundle.yamls.contains_key(&p.id) {
+            return Err(AppError::InvalidInput(format!(
+                "Backup missing YAML for profile: {}",
+                p.id
+            )));
+        }
+    }
+
+    if !bundle.profiles.is_empty() {
+        let mut found_active = false;
+        for p in &mut bundle.profiles {
+            if p.active {
+                if !found_active {
+                    found_active = true;
+                } else {
+                    p.active = false;
+                }
+            }
+        }
+        if !found_active {
+            bundle.profiles[0].active = true;
+        }
+    }
+
+    let count = bundle.profiles.len();
+    for p in &bundle.profiles {
+        if let Some(yaml) = bundle.yamls.get(&p.id) {
+            profile_store::write_profile_file_atomic(paths, &p.id, yaml).await?;
+        }
+    }
+    profile_store::save_profiles_index(paths, &bundle.profiles).await?;
+    settings::save_settings(paths, &bundle.settings)?;
+    Ok((bundle.settings, count))
+}
+
+async fn apply_restored_state(
+    app: &AppHandle,
+    state: &AppState,
+    restored: AppSettings,
+    count: usize,
+) -> AppSettings {
+    *state.settings.lock().await = restored.clone();
+    if let Ok(mut action) = state.close_action.lock() {
+        *action = restored.close_action;
+    }
+    let _ = app.emit("profiles-updated", serde_json::json!({ "imported": count }));
+    if state.core_status.lock().await.state == CoreRunState::Running {
+        let _ = manager::reload_core_config(app, state).await;
+    }
+    crate::tray::rebuild_or_sync_tray(app).await;
+    restored
+}
+
+#[tauri::command]
+pub async fn export_backup(state: State<'_, AppState>, dest_path: String) -> AppResult<()> {
+    let trimmed = dest_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Destination path cannot be empty".to_string(),
+        ));
+    }
+    let settings = state.settings.lock().await.clone();
+    let _guard = state.profile_lock.lock().await;
+    let bundle = build_backup_bundle(&state.paths, settings).await?;
+    let json = serde_json::to_string_pretty(&bundle)?;
+    tokio::fs::write(trimmed, json.as_bytes()).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    src_path: String,
+) -> AppResult<AppSettings> {
+    let trimmed = src_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Source path cannot be empty".to_string(),
+        ));
+    }
+    let existing_webdav = state.settings.lock().await.webdav.clone();
+    let (restored, count) = {
+        let _guard = state.profile_lock.lock().await;
+        let raw = tokio::fs::read_to_string(trimmed).await?;
+        let bundle: BackupBundle = serde_json::from_str(&raw)?;
+        restore_backup_bundle(&state.paths, bundle, Some(&existing_webdav)).await?
+    };
+    Ok(apply_restored_state(&app, &state, restored, count).await)
+}
+
+fn resolve_webdav_urls(cfg: &WebDavConfig) -> AppResult<(String, String)> {
+    let base = cfg.url.trim();
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err(AppError::InvalidInput(
+            "WebDAV URL must start with http:// or https://".to_string(),
+        ));
+    }
+    let file_name = if cfg.file_name.trim().is_empty() {
+        "calibox-backup.json"
+    } else {
+        cfg.file_name.trim()
+    };
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err(AppError::InvalidInput(
+            "WebDAV backup filename must be a plain file name".to_string(),
+        ));
+    }
+    let trimmed = base.trim_end_matches('/');
+    let suffix = format!("/{file_name}");
+    if trimmed.ends_with(&suffix) {
+        let dir = trimmed[..trimmed.len() - file_name.len()].to_string();
+        return Ok((dir, trimmed.to_string()));
+    }
+    Ok((format!("{trimmed}/"), format!("{trimmed}/{file_name}")))
+}
+
+fn apply_webdav_auth(req: reqwest::RequestBuilder, cfg: &WebDavConfig) -> reqwest::RequestBuilder {
+    if cfg.username.trim().is_empty() && cfg.password.is_empty() {
+        req
+    } else {
+        req.basic_auth(cfg.username.trim(), Some(cfg.password.as_str()))
+    }
+}
+
+#[tauri::command]
+pub async fn test_webdav_connection(config: WebDavConfig) -> AppResult<String> {
+    let (dir_url, _) = resolve_webdav_urls(&config)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let propfind = reqwest::Method::from_bytes(b"PROPFIND")
+        .map_err(|e| AppError::Core(format!("Invalid PROPFIND method: {e}")))?;
+    let resp = apply_webdav_auth(
+        client.request(propfind, &dir_url).header("Depth", "0"),
+        &config,
+    )
+    .send()
+    .await?;
+    let status = resp.status();
+    if status.is_success() || status.as_u16() == 207 {
+        return Ok(format!("HTTP {}", status.as_u16()));
+    }
+    if status.as_u16() == 405 {
+        let opt = apply_webdav_auth(client.request(reqwest::Method::OPTIONS, &dir_url), &config)
+            .send()
+            .await?;
+        if opt.status().is_success() {
+            return Ok(format!("HTTP {}", opt.status().as_u16()));
+        }
+    }
+    Err(AppError::Core(format!(
+        "WebDAV connection failed with HTTP {}",
+        status
+    )))
+}
+
+#[tauri::command]
+pub async fn webdav_upload_backup(
+    state: State<'_, AppState>,
+    config: Option<WebDavConfig>,
+) -> AppResult<String> {
+    let settings = state.settings.lock().await.clone();
+    let cfg = config.unwrap_or_else(|| settings.webdav.clone());
+    let (_, file_url) = resolve_webdav_urls(&cfg)?;
+    let bundle = {
+        let _guard = state.profile_lock.lock().await;
+        build_backup_bundle(&state.paths, settings).await?
+    };
+    let json = serde_json::to_string_pretty(&bundle)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let resp = apply_webdav_auth(client.put(&file_url), &cfg)
+        .header("Content-Type", "application/json")
+        .body(json)
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Err(AppError::Core(format!(
+            "WebDAV upload failed with HTTP {}",
+            resp.status()
+        )));
+    }
+    Ok("ok".to_string())
+}
+
+#[tauri::command]
+pub async fn sync_autostart_entry() -> AppResult<()> {
+    #[cfg(target_os = "linux")]
+    crate::platform::linux::fix_appimage_autostart_entry();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn webdav_restore_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: Option<WebDavConfig>,
+) -> AppResult<AppSettings> {
+    let existing_webdav = state.settings.lock().await.webdav.clone();
+    let cfg = config.unwrap_or_else(|| existing_webdav.clone());
+    let (_, file_url) = resolve_webdav_urls(&cfg)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let resp = apply_webdav_auth(client.get(&file_url), &cfg)
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        return Err(AppError::Core(format!(
+            "WebDAV restore failed with HTTP {}",
+            resp.status()
+        )));
+    }
+    let raw = resp.text().await?;
+    let bundle: BackupBundle = serde_json::from_str(&raw)?;
+    let (restored, count) = {
+        let _guard = state.profile_lock.lock().await;
+        restore_backup_bundle(&state.paths, bundle, Some(&cfg)).await?
+    };
+    Ok(apply_restored_state(&app, &state, restored, count).await)
+}
