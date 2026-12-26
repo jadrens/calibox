@@ -211,7 +211,7 @@ calibox-core 自身仍会写入 `work-dir/cache.db` 等运行文件；APK 除启
 代理组图标都在 `res/drawable/ic_brand_*.xml`。AI 品牌来自 [lobe-icons](https://github.com/lobehub/lobe-icons)（MIT），由 `android/tools/svg2vd.py` 转换；其余品牌（[Simple Icons](https://simpleicons.org)，CC0）、通用图标（[Material Design Icons](https://pictogrammers.com/library/mdi/)）和国旗（[country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons)，MIT）由 `android/tools/gen_icons.py` 按固定版本从 npm 拉取后生成，加图标就往它的 `ICONS` 里加一项，再在 `Brands.BRANDS` 里配关键词。
 
 
-发布版使用 `./build.sh release`。签名只从环境变量 `CALIBOX_KEYSTORE`、`CALIBOX_STORE_PASSWORD`、`CALIBOX_KEY_ALIAS`、`CALIBOX_KEY_PASSWORD` 读取；缺失时明确失败，不回退到调试签名。默认版本为 1.2.0 / 3，后续发布通过 Gradle 属性 `appVersionName`、`appVersionCode`（或对应 `ORG_GRADLE_PROJECT_*` 环境变量）指定递增版本。已有个人安装可继续使用保留的 debug 构建，切换签名身份前需处理原安装的签名兼容。
+发布版使用 `./build.sh release`。签名只从环境变量 `CALIBOX_KEYSTORE`、`CALIBOX_STORE_PASSWORD`、`CALIBOX_KEY_ALIAS`、`CALIBOX_KEY_PASSWORD` 读取；缺失时明确失败，不回退到调试签名。默认版本名取自仓库根目录的 `VERSION` 文件，版本号为 3，后续发布通过 Gradle 属性 `appVersionName`、`appVersionCode`（或对应 `ORG_GRADLE_PROJECT_*` 环境变量）指定递增版本。已有个人安装可继续使用保留的 debug 构建，切换签名身份前需处理原安装的签名兼容。
 
 `bash tests/run.sh` 运行宿主机回归测试，覆盖并发文件写入、配置替换失败恢复、持续及暂停日志、测速结果解析、连续节点切换，订阅请求头、下载代理解析、下载进度计数，以及主题色的对比度。`tools/verify_apk.py` 校验 APK 中的必需 payload、架构和摘要，并拒绝个人配置、订阅更新脚本和缓存数据库。GitHub Actions 在干净环境中构建、运行回归测试和 Lint、检查缺失 payload 必须报错，并输出 APK 校验和；手动触发时可选择使用仓库 secrets 构建签名发布版。第三方许可证和来源说明位于 `android/app/src/main/assets/licenses/`，随 APK 分发。
 

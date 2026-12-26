@@ -3,9 +3,9 @@ name: Desktop
 on:
   push:
     branches: ['**']
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'VERSION', '.github/workflows/desktop.yml']
   pull_request:
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'VERSION', '.github/workflows/desktop.yml']
   workflow_dispatch:
 
 permissions:

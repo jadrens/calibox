@@ -1,14 +1,14 @@
 name: Release
 
-# A tag like v0.2.0 or v0.2.0-alpha.1 builds Android, Linux and Windows and puts them in one draft release.
-# The tag must match the version in desktop/package.json.
+# A tag like alpha-0.1.0 builds Android, Linux and Windows and puts them in one draft release.
+# The tag must match the VERSION file.
 on:
   push:
-    tags: ['v*']
+    tags: ['alpha-*', 'beta-*', '[0-9]*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag for the draft release, e.g. v0.2.0-alpha.1
+        description: Tag for the draft release, e.g. alpha-0.1.0
         required: true
 
 permissions:
@@ -31,10 +31,8 @@ jobs:
           persist-credentials: false
       - id: v
         run: |
-          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)$ ]] || { echo "Tag must look like v1.3.0 or v1.3.0-alpha.1, got $TAG"; exit 1; }
-          name="${BASH_REMATCH[1]}"
-          desktop="$(jq -r .version desktop/package.json)"
-          [[ "$name" == "$desktop" ]] || { echo "Tag $TAG does not match desktop/package.json version $desktop"; exit 1; }
+          name="$(cat VERSION)"
+          [[ "$TAG" == "$name" ]] || { echo "Tag $TAG does not match VERSION $name"; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
   build-android:
@@ -251,6 +249,6 @@ jobs:
         run: |
           cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
           flags=(--draft)
-          [[ "$NAME" == *-* ]] && flags+=(--prerelease)
+          [[ "$NAME" == [a-z]*-* ]] && flags+=(--prerelease)
           gh release create "$TAG" * -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Calibox $NAME" --generate-notes "${flags[@]}"

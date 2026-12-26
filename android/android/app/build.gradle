@@ -15,7 +15,7 @@ def releaseAlias = System.getenv('CALIBOX_KEY_ALIAS') ?: localKey.getProperty('k
 def releaseKeyPassword = System.getenv('CALIBOX_KEY_PASSWORD') ?: localKey.getProperty('keyPassword')
 def releaseSigningReady = [releaseStore, releasePassword, releaseAlias, releaseKeyPassword].every { it }
 def appVersionCode = providers.gradleProperty('appVersionCode').orElse('3').get().toInteger()
-def appVersionName = providers.gradleProperty('appVersionName').orElse('1.2.0').get()
+def appVersionName = providers.gradleProperty('appVersionName').orElse(rootProject.file('../../VERSION').text.trim()).get()
 
 // Files the app releases into /data/adb/calibox. clash_profile.yaml holds credentials and
 // cache.db is runtime state, so neither is ever bundled. overwrite=false is only written

@@ -62,7 +62,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## Building Release Packages
 
-`package.json` (`"version"`) is the single version source of truth across the frontend, `Cargo.toml` (`build.rs` check), `tauri.conf.json`, and release artifact filenames.
+`package.json` (`"version"`) sets the package version and must match `Cargo.toml` (`build.rs` check). Release file names use the repository `VERSION` file, for example `alpha-0.1.0`, whose number must match `package.json`.
 
 Run these from `desktop/`. Both local builds and GitHub Actions use `scripts/build-release.sh` and output artifacts plus `SHA256SUMS` to `dist-release/`:
 
