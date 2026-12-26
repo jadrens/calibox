@@ -2,22 +2,42 @@ name: Android
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!ci/release*']
     paths: ['android/**', 'tools/**', 'core.sha256', 'VERSION', '.github/workflows/android.yml']
   pull_request:
     paths: ['android/**', 'tools/**', 'core.sha256', 'VERSION', '.github/workflows/android.yml']
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.workflow }}-${{ github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # A push skips a commit that already passed on another branch.
+  passed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.runs.outputs.skip }}
+    steps:
+      - id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          fi
+          echo "skip=$([ "$runs" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: passed
+    if: needs.passed.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:

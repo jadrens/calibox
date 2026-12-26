@@ -42,14 +42,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  check-android:
-    needs: version
-    uses: ./.github/workflows/android.yml
-
-  check-desktop:
-    needs: version
-    uses: ./.github/workflows/desktop.yml
-
   android:
     needs: version
     name: android-${{ matrix.arch }}
@@ -307,15 +299,30 @@ jobs:
           path: shots
 
   publish:
-    needs: [version, check-android, check-desktop, android, linux, windows, test-linux, test-android]
+    needs: [version, android, linux, windows, test-linux, test-android]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
     steps:
+      # They run on main only when their files change, so the last run counts.
+      - name: Wait for the checks on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in android desktop; do
+            for _ in {1..60}; do
+              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs?branch=main&per_page=1" --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"')
+              echo "$workflow: $state"
+              case $state in "completed success") continue 2 ;; completed*) exit 1 ;; esac
+              sleep 30
+            done
+            exit 1
+          done
       - uses: actions/download-artifact@v4
         with:
           pattern: '{android,linux,windows}-*'

@@ -2,18 +2,17 @@ name: Desktop
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!ci/release*']
     paths: ['desktop/**', 'VERSION', '.github/workflows/desktop.yml']
   pull_request:
     paths: ['desktop/**', 'VERSION', '.github/workflows/desktop.yml']
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,7 +20,28 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
+  # A push skips a commit that already passed on another branch.
+  passed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.runs.outputs.skip }}
+    steps:
+      - id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          fi
+          echo "skip=$([ "$runs" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   checks:
+    needs: passed
+    if: needs.passed.outputs.skip != 'true'
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
