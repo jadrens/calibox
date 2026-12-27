@@ -353,6 +353,20 @@ fn without_privilege_errors(config: &str) -> AppResult<String> {
     Ok(serde_yaml_ng::to_string(&root)?)
 }
 
+/// Checking the active profile downloads the databases that its rules need.
+#[cfg(target_os = "windows")]
+pub async fn fetch_rule_databases(app: &AppHandle, state: &AppState) {
+    let Ok(profiles) = profile_store::list_profiles(&state.paths).await else {
+        return;
+    };
+    let Some(active) = profiles.into_iter().find(|p| p.active) else {
+        return;
+    };
+    if let Ok(yaml) = profile_store::read_profile_yaml(&state.paths, &active.id).await {
+        let _ = validate_profile_yaml(app, state, &yaml).await;
+    }
+}
+
 pub async fn validate_profile_yaml(
     app: &AppHandle,
     state: &AppState,

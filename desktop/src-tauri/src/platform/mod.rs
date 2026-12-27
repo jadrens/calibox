@@ -53,6 +53,7 @@ mod fallback {
         _binary_path: &Path,
         _listen_addr: &str,
         _api_secret: &str,
+        _work_dir: &Path,
     ) -> Result<PlatformCapabilities, ElevationError> {
         Err(ElevationError::UnsupportedOperation)
     }
@@ -189,6 +190,8 @@ pub struct PlatformCapabilities {
     pub hint: String,
 }
 
+pub const RULE_DATABASES: [&str; 3] = ["geoip.dat", "geosite.dat", "ASN.mmdb"];
+
 pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     os_impl::check_core_privileges(binary_path)
 }
@@ -197,8 +200,9 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     listen_addr: &str,
     api_secret: &str,
+    work_dir: &Path,
 ) -> Result<PlatformCapabilities, ElevationError> {
-    os_impl::elevate_core_privileges(binary_path, listen_addr, api_secret)
+    os_impl::elevate_core_privileges(binary_path, listen_addr, api_secret, work_dir)
 }
 
 pub fn remove_core_privileges(

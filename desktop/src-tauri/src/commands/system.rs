@@ -379,10 +379,15 @@ pub async fn probe_connectivity(
 
 #[tauri::command]
 pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<ResourceFileInfo>> {
-    const FILES: &[&str] = &["geoip.dat", "geosite.dat", "ASN.mmdb"];
-    let mut results = Vec::with_capacity(FILES.len());
-    for name in FILES {
-        let path = state.paths.work_dir.join(name);
+    let binary = state.settings.lock().await.core_binary_path.clone();
+    let binary = manager::resolve_binary_for_state(binary.as_deref()).ok();
+    let mut results = Vec::with_capacity(crate::platform::RULE_DATABASES.len());
+    for name in crate::platform::RULE_DATABASES {
+        let mut path = state.paths.work_dir.join(name);
+        let installed = binary.as_ref().map(|binary| binary.with_file_name(name));
+        if let Some(installed) = installed.filter(|file| !path.is_file() && file.is_file()) {
+            path = installed;
+        }
         let path_str = path.to_string_lossy().to_string();
         match tokio::fs::metadata(&path).await {
             Ok(meta) if meta.is_file() => {
@@ -391,7 +396,7 @@ pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<Res
                     .ok()
                     .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
                 results.push(ResourceFileInfo {
-                    name: (*name).to_string(),
+                    name: name.to_string(),
                     path: path_str,
                     exists: true,
                     byte_size: meta.len(),
@@ -399,7 +404,7 @@ pub async fn list_geo_resources(state: State<'_, AppState>) -> AppResult<Vec<Res
                 });
             }
             _ => results.push(ResourceFileInfo {
-                name: (*name).to_string(),
+                name: name.to_string(),
                 path: path_str,
                 exists: false,
                 byte_size: 0,

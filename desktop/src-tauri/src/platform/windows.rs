@@ -978,6 +978,30 @@ fn copy_file_no_reparse(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Keeps the newest copy of each database next to the core, where the app and the service find it.
+fn install_rule_databases(work_dir: &Path, data_dir: &Path, service_dir: &Path) {
+    let modified = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    for name in super::RULE_DATABASES {
+        let dst = service_dir.join(name);
+        let old = data_dir.join(name);
+        for src in [&old, &work_dir.join(name)] {
+            if src.is_file()
+                && modified(src) > modified(&dst)
+                && copy_file_no_reparse(src, &dst).is_err()
+            {
+                let _ = std::fs::remove_file(&dst);
+            }
+        }
+        if dst.is_file() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+}
+
 pub fn is_tun_supported() -> bool {
     true
 }
@@ -1656,6 +1680,7 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     listen_addr: &str,
     api_secret: &str,
+    work_dir: &Path,
 ) -> Result<PlatformCapabilities, ElevationError> {
     if !binary_path.is_file() {
         return Err(ElevationError::CoreBinaryMissing);
@@ -1711,6 +1736,7 @@ pub fn elevate_core_privileges(
         user_sid,
         dll_arg,
         lic_arg,
+        work_dir.to_string_lossy().to_string(),
     ];
 
     let res = if is_current_process_elevated() {
@@ -1725,6 +1751,11 @@ pub fn elevate_core_privileges(
     }
 
     res?;
+    for name in super::RULE_DATABASES {
+        if binary_path.with_file_name(name).is_file() {
+            let _ = std::fs::remove_file(work_dir.join(name));
+        }
+    }
     Ok(check_core_privileges(binary_path))
 }
 
@@ -1751,7 +1782,7 @@ pub fn remove_core_privileges(
 }
 
 pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), ElevationExitCode> {
-    if args.len() < 7 {
+    if args.len() < 8 {
         return Err(ElevationExitCode::InvalidArguments);
     }
     let source_core_exe = PathBuf::from(&args[0]);
@@ -1765,6 +1796,7 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), Elevati
         .to_string();
     let staged_dll = args[5].trim();
     let staged_lic = args[6].trim();
+    let work_dir = PathBuf::from(&args[7]);
 
     let raw_secret = std::fs::read_to_string(&secret_file)
         .unwrap_or_default()
@@ -1923,6 +1955,8 @@ pub fn run_windows_setup_service_elevated(args: &[String]) -> Result<(), Elevati
                 return Err(ElevationExitCode::HashMismatch);
             }
         }
+
+        install_rule_databases(&work_dir, &data_dir, &service_dir);
 
         let runtime_yaml = data_dir.join("runtime.yaml");
         let data_dir_str = data_dir.to_string_lossy().replace('\\', "/");

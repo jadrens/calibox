@@ -81,6 +81,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\calibox-desktop.exe"; Description: "{cm:LaunchProgram,Calibox}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
+[UninstallDelete]
+Type: files; Name: "{app}\geoip.dat"
+Type: files; Name: "{app}\geosite.dat"
+Type: files; Name: "{app}\ASN.mmdb"
+
 [UninstallRun]
 Filename: "{app}\calibox-desktop.exe"; Parameters: "--windows-remove-service"; Flags: runhidden; RunOnceId: "service"
 

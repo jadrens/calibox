@@ -78,8 +78,12 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
     let binary = manager::bundled_binary_for_state(settings_snap.core_binary_path.as_deref())
         .map_err(AppError::Core)?;
 
+    #[cfg(target_os = "windows")]
+    manager::fetch_rule_databases(app, state).await;
+    let work_dir = state.paths.work_dir.clone();
+
     let caps = tokio::task::spawn_blocking(move || {
-        platform::elevate_core_privileges(&binary, &listen_addr, &api_secret)
+        platform::elevate_core_privileges(&binary, &listen_addr, &api_secret, &work_dir)
     })
     .await
     .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?

@@ -257,6 +257,7 @@ pub fn elevate_core_privileges(
     binary_path: &Path,
     _listen_addr: &str,
     _api_secret: &str,
+    _work_dir: &Path,
 ) -> Result<PlatformCapabilities, ElevationError> {
     if !binary_path.is_file() {
         return Err(ElevationError::CoreBinaryMissing);
