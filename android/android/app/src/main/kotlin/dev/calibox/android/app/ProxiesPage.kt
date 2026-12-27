@@ -1681,7 +1681,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             if (provider.expire > 0) detail.append(" · ").append(
                 activity.getString(
                     R.string.proxies_expires,
-                    EXPIRE_DATE.format(Instant.ofEpochSecond(provider.expire).atZone(ZoneId.systemDefault()))
+                    EXPIRE_DATE.format(Instant.ofEpochSecond(min(provider.expire, MAX_EXPIRE)).atZone(ZoneId.systemDefault()))
                 )
             )
             val used = min(1f, (provider.upload + provider.download) / provider.total.toFloat())
@@ -1725,6 +1725,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
 
         // A trailing [abc] puts the group into drawer abc, like the web dashboard.
         private val DRAWER: Pattern = Pattern.compile("^(.*\\S)\\s*\\[([^\\[\\]]+)]$")
+        private const val MAX_EXPIRE = 253402214400L
         private val EXPIRE_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT)
 
         private const val DRAWER_ROW = 0

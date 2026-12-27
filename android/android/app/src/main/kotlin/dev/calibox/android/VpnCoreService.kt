@@ -454,6 +454,8 @@ class VpnCoreService : VpnService() {
                 lastPhysicalNetSig = initialSig
             }
             cm.registerNetworkCallback(req, callback, handler)
+            // The service may have stopped before there was anything to unregister.
+            if (synchronized(lock) { networkCallback !== callback }) cm.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
             Log.w(TAG, "physical network watcher unavailable", e)
             synchronized(lock) {

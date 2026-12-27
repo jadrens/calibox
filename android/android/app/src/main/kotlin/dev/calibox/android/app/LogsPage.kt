@@ -228,7 +228,6 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
 
     private fun stop() {
         streamVersion++
-        activity.main.removeCallbacks(flush)
         activity.main.removeCallbacks(reconnect)
         if (stream != null) {
             try {

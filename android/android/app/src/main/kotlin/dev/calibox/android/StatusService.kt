@@ -422,22 +422,6 @@ class StatusService : Service() {
             return
         }
         val observedTun: Boolean? = tunState(config.json)
-        if (observedTun == false) {
-            synchronized(stateLock) {
-                if (!running || revision != stateRevision) return
-                tunEnabledSinceElapsed = -1
-                tun = false
-                phase = R.string.notif_disabled
-                downloadRate = "—"
-                uploadRate = "—"
-                connectionCount = 0
-                downloadTotal = "—"
-                uploadTotal = "—"
-                updateNotification()
-            }
-            return
-        }
-
         val traffic = CoreApi.request(reqPort, reqSecret, "/traffic", "GET", "")
         val connsStatsEnabled = config.json.optJSONObject("stats")?.optBoolean("connections", true) ?: true
         val activeConnections: Int? = if (traffic.code == 200 && traffic.json != null && connsStatsEnabled) {
@@ -462,8 +446,13 @@ class StatusService : Service() {
             }
             if (true == observedTun && tunEnabledSinceElapsed < 0) tunEnabledSinceElapsed =
                 SystemClock.elapsedRealtime()
+            else if (false == observedTun) tunEnabledSinceElapsed = -1
             tun = observedTun
-            phase = if (tun == null) R.string.notif_unknown else R.string.notif_enabled
+            phase = when (observedTun) {
+                null -> R.string.notif_unknown
+                true -> R.string.notif_enabled
+                false -> R.string.notif_disabled
+            }
             downloadRate = human(traffic.json.optLong("down"))
             uploadRate = human(traffic.json.optLong("up"))
             connectionCount = activeConnections ?: 0
