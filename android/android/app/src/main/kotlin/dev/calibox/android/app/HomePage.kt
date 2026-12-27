@@ -86,6 +86,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     private var statusGeneration = 0
     private var lastStatus: Deployer.Status? = null
     private val connectionPoll = Runnable { this.pollConnections() }
+    private val restartStreamsTask = Runnable { this.restartStreams() }
 
     override fun title(): String? {
         return activity.getString(R.string.app_name)
@@ -532,7 +533,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         }, Runnable {
             activity.main.post(Runnable {
                 clearTraffic()
-                activity.main.postDelayed(Runnable { this.restartStreams() }, 3000)
+                activity.main.removeCallbacks(restartStreamsTask)
+                activity.main.postDelayed(restartStreamsTask, 3000)
             })
         })
         memoryStream = api.stream("/memory", 10000, LineHandler { line: String? ->
@@ -575,6 +577,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     }
 
     private fun stopStreams() {
+        activity.main.removeCallbacks(restartStreamsTask)
         close(traffic)
         close(memoryStream)
         traffic = null
@@ -620,10 +623,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         }
         val api = activity.api()
         activity.async<Int?>(
-            Work {
-                val list = api.json("/connections").optJSONArray("connections")
-                if (list == null) 0 else list.length()
-            },
+            Work { api.countConnections() },
             Done { count: Int? ->
                 connections!!.setText(
                     if (coreLoaded && !connectionsStatsEnabled)

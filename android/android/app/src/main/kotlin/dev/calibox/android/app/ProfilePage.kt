@@ -328,6 +328,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             autoUpdating = false
             return
         }
+        view()
         download(entry, entry.id == profiles.active, Runnable {
             entry.updated = System.currentTimeMillis()
             save()
@@ -417,7 +418,9 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
                 }
             }.setNegativeButton(R.string.cancel, null)
         }
-        builder.show()
+        val dialog = builder.create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     fun scanQr() {

@@ -96,18 +96,38 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         if (activity.isActive(this)) load()
     }
 
+    private class LoadedRules(
+        val rules: ArrayList<Rule>,
+        val providers: ArrayList<Provider>,
+        val dynamic: ArrayList<RouteRule>,
+        val slots: List<String>,
+        val hasDynamic: Boolean
+    )
+
     private fun load() {
         if (loading) return
         loading = true
         val current = ++version
         val api = activity.api()
-        activity.async<Array<JSONObject>>(Work {
-            arrayOf(api.json("/rules"), providersOrEmpty(api), dynamicOrEmpty(api))
-        }, Done { values: Array<JSONObject> ->
+        activity.async<LoadedRules>(Work {
+            val rulesJson = api.json("/rules")
+            val providersJson = providersOrEmpty(api)
+            val dynamicJson = dynamicOrEmpty(api)
+            parseSnapshot(rulesJson, providersJson, dynamicJson)
+        }, Done { snap: LoadedRules ->
             if (current != version) return@Done
             loading = false
-            parse(values[0], values[1])
-            parseDynamic(values[2])
+            rules.clear()
+            rules.addAll(snap.rules)
+            providers.clear()
+            providers.addAll(snap.providers)
+            dynamic.clear()
+            dynamic.addAll(snap.dynamic)
+            slots = snap.slots
+            if (dynamicSupported != snap.hasDynamic) {
+                dynamicSupported = snap.hasDynamic
+                if (activity.isActive(this)) activity.refreshDashboardChrome()
+            }
             apply()
         }, Done { e: Exception ->
             if (current != version) return@Done
@@ -120,73 +140,129 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
         })
     }
 
-    private fun parse(rulesJson: JSONObject, providersJson: JSONObject) {
-        rules.clear()
-        providers.clear()
+    private fun parseSnapshot(
+        rulesJson: JSONObject,
+        providersJson: JSONObject,
+        dynamicJson: JSONObject
+    ): LoadedRules {
         val list = rulesJson.optJSONArray("rules")
+        val parsedRules = ArrayList<Rule>(list?.length() ?: 0)
         if (list != null) for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
-            rules.add(
+            parsedRules.add(
                 Rule(
                     item.optInt("index", i), item.optString("type"), item.optString("payload"),
                     item.optString("proxy"), item.optInt("size", -1)
                 )
             )
         }
-        val map = providersJson.optJSONObject("providers") ?: return
-        for (key in map.keys()) {
-            val item = map.optJSONObject(key) ?: continue
-            providers.add(
-                Provider(
-                    item.optString("name", key), item.optString("behavior"), item.optString("vehicleType"),
-                    item.optInt("ruleCount"), item.optString("updatedAt")
+        val parsedProviders = ArrayList<Provider>()
+        val map = providersJson.optJSONObject("providers")
+        if (map != null) {
+            for (key in map.keys()) {
+                val item = map.optJSONObject(key) ?: continue
+                parsedProviders.add(
+                    Provider(
+                        item.optString("name", key), item.optString("behavior"), item.optString("vehicleType"),
+                        item.optInt("ruleCount"), item.optString("updatedAt")
+                    )
                 )
-            )
+            }
+            parsedProviders.sortBy { it.name.lowercase() }
         }
-        providers.sortBy { it.name.lowercase() }
-    }
 
-    private fun parseDynamic(json: JSONObject) {
-        dynamic.clear()
-        val list = json.optJSONArray("rules")
-        val slotList = json.optJSONArray("slots")
-        slots = if (slotList == null) emptyList() else (0 until slotList.length()).map { slotList.optString(it) }
+        val dynList = dynamicJson.optJSONArray("rules")
+        val slotList = dynamicJson.optJSONArray("slots")
+        val parsedSlots = if (slotList == null) emptyList() else (0 until slotList.length()).map { slotList.optString(it) }
         val inactive = HashMap<Long, String>()
-        val skipped = json.optJSONArray("inactive")
+        val skipped = dynamicJson.optJSONArray("inactive")
         if (skipped != null) for (i in 0 until skipped.length()) {
             val item = skipped.optJSONObject(i) ?: continue
             inactive[item.optLong("id")] = item.optString("reason")
         }
-        if (list != null) for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
+        val parsedDynamic = ArrayList<RouteRule>(dynList?.length() ?: 0)
+        if (dynList != null) for (i in 0 until dynList.length()) {
+            val item = dynList.optJSONObject(i) ?: continue
             val id = item.optLong("id")
-            dynamic.add(
+            parsedDynamic.add(
                 RouteRule(
                     id, item.optString("rule"), item.optBoolean("enabled"), item.optInt("priority"),
                     item.optString("slot"), if (item.isNull("note")) "" else item.optString("note"), inactive[id]
                 )
             )
         }
-        if (dynamicSupported != (list != null)) {
-            dynamicSupported = list != null
-            if (activity.isActive(this)) activity.refreshDashboardChrome()
-        }
+        return LoadedRules(parsedRules, parsedProviders, parsedDynamic, parsedSlots, dynList != null)
     }
 
     private fun apply() {
         visibleRows.clear()
-        val shownDynamic = dynamic.filter {
-            filter.matches(mapOf("rule" to it.rule, "payload" to it.rule, "slot" to it.slot, "note" to it.note))
+        val noFilter = filter.isEmpty()
+        val shownDynamic: List<RouteRule> = if (noFilter) {
+            dynamic
+        } else {
+            dynamic.filter { r ->
+                filter.matches(
+                    { f ->
+                        when (f) {
+                            "rule", "payload" -> r.rule
+                            "slot" -> r.slot
+                            "note" -> r.note
+                            else -> null
+                        }
+                    },
+                    { t ->
+                        r.rule.contains(t, ignoreCase = true) ||
+                            r.slot.contains(t, ignoreCase = true) ||
+                            r.note.contains(t, ignoreCase = true)
+                    }
+                )
+            }
         }
         if (shownDynamic.isNotEmpty()) {
             visibleRows.add(activity.getString(R.string.route_count, shownDynamic.size))
             visibleRows.addAll(shownDynamic)
         }
-        val shownProviders = providers.filter {
-            filter.matches(mapOf("provider" to it.name, "name" to it.name, "behavior" to it.behavior, "type" to it.vehicle))
+        val shownProviders: List<Provider> = if (noFilter) {
+            providers
+        } else {
+            providers.filter { p ->
+                filter.matches(
+                    { f ->
+                        when (f) {
+                            "provider", "name" -> p.name
+                            "behavior" -> p.behavior
+                            "type" -> p.vehicle
+                            else -> null
+                        }
+                    },
+                    { t ->
+                        p.name.contains(t, ignoreCase = true) ||
+                            p.behavior.contains(t, ignoreCase = true) ||
+                            p.vehicle.contains(t, ignoreCase = true)
+                    }
+                )
+            }
         }
-        val shownRules = rules.filter {
-            filter.matches(mapOf("type" to it.type, "payload" to it.payload, "proxy" to it.proxy, "node" to it.proxy))
+        val shownRules: List<Rule> = if (noFilter) {
+            rules
+        } else {
+            rules.filter { r ->
+                filter.matches(
+                    { f ->
+                        when (f) {
+                            "type" -> r.type
+                            "payload" -> r.payload
+                            "proxy", "node" -> r.proxy
+                            else -> null
+                        }
+                    },
+                    { t ->
+                        r.type.contains(t, ignoreCase = true) ||
+                            r.payload.contains(t, ignoreCase = true) ||
+                            r.proxy.contains(t, ignoreCase = true)
+                    }
+                )
+            }
         }
         if (shownProviders.isNotEmpty()) {
             visibleRows.add(activity.getString(R.string.rules_providers, shownProviders.size))
@@ -211,12 +287,14 @@ internal class RulesPage(activity: MainActivity) : Page(activity) {
 
     private fun confirmUpdate(provider: Provider) {
         if (provider.vehicle != "HTTP") return
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(provider.name)
             .setMessage(R.string.rules_provider_update_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.rules_provider_update) { _, _ -> update(provider) }
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private fun update(provider: Provider) {

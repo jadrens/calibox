@@ -1,9 +1,12 @@
 package dev.calibox.android.app
 
+import dev.calibox.android.ControllerParser
 import dev.calibox.android.CoreApi
 import dev.calibox.android.R
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -38,6 +41,7 @@ object ExtendedRegressionTests {
         captureFormattingAndHar()
         coreApiAndControllerHttp()
         brandsAndRootQuoting()
+        streamingParsersAndPerformanceRegressions()
     }
 
     private fun historyMath() {
@@ -335,5 +339,170 @@ object ExtendedRegressionTests {
         check(Root.quote("/data/adb/calibox") == "'/data/adb/calibox'", "Root.quote simple path")
         check(Root.quote("a'b") == "'a'\\''b'", "Root.quote escapes single quotes safely")
         println("  brands & root: word-boundary matching, GeoSite negation stripping, and shell quoting")
+    }
+
+    @Throws(Exception::class)
+    private fun streamingParsersAndPerformanceRegressions() {
+        // 1. CoreApi.countTopLevelArray streaming counter across edge cases
+        val countJson = { raw: String ->
+            CoreApi.countTopLevelArray(ByteArrayInputStream(raw.toByteArray(StandardCharsets.UTF_8)), "connections")
+        }
+        check(countJson("""{"downloadTotal":10,"connections":null,"uploadTotal":20}""") == 0, "null connections counts as 0")
+        check(countJson("""{"connections":[]}""") == 0, "empty connections array counts as 0")
+        check(countJson("""{"downloadTotal":10,"uploadTotal":20}""") == 0, "missing connections key counts as 0")
+        check(
+            countJson(
+                """{"meta":{"connections":[1,2,3,4]},"connections":[""" +
+                    """{"id":"c1","chains":["GLOBAL","US-01"],"metadata":{"note":"quote \" ] } inside string"}},""" +
+                    """{"id":"c2","chains":["DIRECT"],"metadata":{"nested":{"arr":[10,20]}}},""" +
+                    """{"id":"c3","chains":[]}],"uploadTotal":99}"""
+            ) == 3,
+            "nested connections key ignored and top-level connections array with nested structures/quotes counted accurately"
+        )
+        check(countJson("not-json") == null, "malformed stream returns null")
+
+        // 2. CoreApi multi-chunk large payload + chunked response + live countConnections / Controller.countConnections
+        val largeBuilder = StringBuilder(96 * 1024)
+        largeBuilder.append("""{"uploadTotal":123,"connections":[""")
+        for (i in 0 until 250) {
+            if (i > 0) largeBuilder.append(',')
+            largeBuilder.append("""{"id":"conn-$i","chains":["Proxy","HK-Node-$i"],"rulePayload":"domain-$i.example.com"}""")
+        }
+        largeBuilder.append("""],"downloadTotal":456}""")
+        val largePayload = largeBuilder.toString()
+
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val worker = Thread {
+                try {
+                    // Request 1: CoreApi.request with >64 KB JSON written in 1 KB chunks
+                    server.accept().use { s ->
+                        s.getInputStream().read(ByteArray(1024))
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        val raw = largePayload.toByteArray(StandardCharsets.UTF_8)
+                        var off = 0
+                        while (off < raw.size) {
+                            val n = minOf(1024, raw.size - off)
+                            out.write(raw, off, n)
+                            out.flush()
+                            off += n
+                        }
+                    }
+                    // Request 2: CoreApi.request with Transfer-Encoding: chunked
+                    server.accept().use { s ->
+                        s.getInputStream().read(ByteArray(1024))
+                        val p1 = """{"mode":"rule","""
+                        val p2 = """"tun":{"enable":true,"device":"tun0"}}"""
+                        val raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+                            Integer.toHexString(p1.length) + "\r\n" + p1 + "\r\n" +
+                            Integer.toHexString(p2.length) + "\r\n" + p2 + "\r\n0\r\n\r\n"
+                        s.getOutputStream().write(raw.toByteArray(StandardCharsets.UTF_8))
+                    }
+                    // Request 3: CoreApi.countConnections over chunked HTTP stream
+                    server.accept().use { s ->
+                        s.getInputStream().read(ByteArray(1024))
+                        val bytes = largePayload.toByteArray(StandardCharsets.UTF_8)
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        var off = 0
+                        while (off < bytes.size) {
+                            val n = minOf(2048, bytes.size - off)
+                            out.write((Integer.toHexString(n) + "\r\n").toByteArray(StandardCharsets.UTF_8))
+                            out.write(bytes, off, n)
+                            out.write("\r\n".toByteArray(StandardCharsets.UTF_8))
+                            off += n
+                        }
+                        out.write("0\r\n\r\n".toByteArray(StandardCharsets.UTF_8))
+                        out.flush()
+                    }
+                    // Request 4: Controller.countConnections
+                    server.accept().use { s ->
+                        s.getInputStream().read(ByteArray(1024))
+                        val raw = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n$largePayload"
+                        s.getOutputStream().write(raw.toByteArray(StandardCharsets.UTF_8))
+                    }
+                } catch (_: Exception) {
+                }
+            }.apply { isDaemon = true; start() }
+
+            val bigRes = CoreApi.request(port, "tok", "/connections", "GET", "")
+            check(
+                bigRes.code == 200 && bigRes.json?.optJSONArray("connections")?.length() == 250,
+                "CoreApi.request parses multi-chunk >64KB JSON accurately"
+            )
+            val chunkedRes = CoreApi.request(port, "tok", "/configs", "GET", "")
+            check(
+                chunkedRes.code == 200 && chunkedRes.json?.optJSONObject("tun")?.optString("device") == "tun0",
+                "CoreApi.request decodes Transfer-Encoding: chunked body"
+            )
+            check(CoreApi.countConnections(port, "tok") == 250, "CoreApi.countConnections counts chunked /connections in constant memory")
+            val ctrl = Controller("127.0.0.1", port, "tok")
+            check(ctrl.countConnections() == 250, "Controller.countConnections counts 250 active connections")
+            worker.join(2000)
+        }
+
+        // 3. ControllerParser.parse(File) streaming & ControllerParser.tail reverse scan
+        val tempYaml = File.createTempFile("calibox-ctrl-stream-", ".yaml")
+        try {
+            val sb = StringBuilder()
+            sb.append("proxies:\n")
+            for (i in 0 until 1500) {
+                sb.append("  - { name: 'Node-$i', type: ss, server: 192.0.2.1, port: 443 }\n")
+            }
+            sb.append("external-controller: 127.0.0.1:9090\n")
+            sb.append("secret: old-secret\n")
+            sb.append("api:\n  enable: true\n  listen: 127.0.0.1:29090\n  secret: 'stream-secret'\n")
+            tempYaml.writeText(sb.toString(), StandardCharsets.UTF_8)
+            val fromFile = ControllerParser.parse(tempYaml)
+            val fromText = ControllerParser.parse(sb.toString())
+            check(fromFile == fromText && fromFile.port == 29090 && fromFile.secret == "stream-secret", "ControllerParser.parse(File) matches parse(String)")
+        } finally {
+            tempYaml.delete()
+        }
+
+        check(ControllerParser.tail("", 10) == "", "tail empty string")
+        check(ControllerParser.tail("  \n\r\n  ", 10) == "", "tail whitespace-only string")
+        check(ControllerParser.tail("line1\nline2\nline3\n", 2) == "line2\nline3", "tail last 2 lines")
+        check(ControllerParser.tail("only1\nonly2", 5) == "only1\nonly2", "tail more lines than input")
+
+        // 4. QueryFilter allocation-free matches(fieldLookup, anyFieldMatches) parity with matches(Map)
+        val mapFields = mapOf(
+            "host" to "api.OpenAI.com:443",
+            "process" to "com.telegram.messenger",
+            "node" to "HK-IPLC-01",
+            "rule" to "GEOSITE(openai)",
+            "network" to "TCP"
+        )
+        val queries = listOf(
+            "",
+            "openai",
+            "host:openai.com -network:udp",
+            "process:Telegram node:hk",
+            "http:8080",
+            "-host:google.com rule:geosite"
+        )
+        for (rawQ in queries) {
+            val qf = QueryFilter.parse(rawQ)
+            val viaMap = qf.matches(mapFields)
+            val viaLambda = qf.matches(
+                { field -> mapFields[field] },
+                { needle -> mapFields.values.any { it.contains(needle, ignoreCase = true) } }
+            )
+            check(viaMap == viaLambda, "QueryFilter lambda overload matches map overload for '$rawQ'")
+        }
+
+        // 5. PendingLogs.clear() resets scheduled flag so subsequent offer() reschedules flush
+        val pending = PendingLogs<String>(8)
+        check(pending.offer("first"), "initial offer schedules flush")
+        check(!pending.offer("second"), "second offer while scheduled returns false")
+        pending.clear()
+        check(pending.offer("after-clear"), "offer after clear() must return true to schedule a new flush")
+        check(pending.drain(false) == listOf("after-clear"), "drain returns post-clear entry")
+
+        // 6. Brands bounded cache consistency across repeat lookups
+        check(Brands.icon("US GPT Pool") == R.drawable.ic_brand_openai && Brands.icon("US GPT Pool") == R.drawable.ic_brand_openai, "Brands.icon cache repeat lookup")
+        check(Brands.geosite("geolocation-!cn") == 0 && Brands.geosite("geolocation-!cn") == 0, "Brands.geosite cache repeat lookup")
+        println("  streaming & perf regressions: CoreApi array counter, chunked client, File YAML parser, QueryFilter, PendingLogs")
     }
 }

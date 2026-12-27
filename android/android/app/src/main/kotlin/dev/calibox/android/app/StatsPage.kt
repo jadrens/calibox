@@ -303,9 +303,10 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         }
         polling = true
         val api = activity.api()
+        val appCtx = activity.applicationContext
         activity.async<JSONObject>(
             Work {
-                try {
+                val snap = try {
                     val res = api.get("/stats")
                     if (res.ok()) {
                         res.json()
@@ -314,8 +315,19 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
                         synthesizeFromConnections(api.json("/connections"))
                     }
                 } catch (e: IOException) {
-                    StatsControl.readOfflineSnapshot(activity) ?: throw e
+                    StatsControl.readOfflineSnapshot(appCtx) ?: throw e
                 }
+                val apps = snap.optJSONArray(DIM_APPS)
+                if (apps != null) {
+                    for (i in 0 until apps.length()) {
+                        val item = apps.optJSONObject(i) ?: continue
+                        val rawKey = item.optString("key", "unknown")
+                        val rawProc = item.optString("process", "").ifEmpty { rawKey }
+                        val uid = if (item.has("uid") && !item.isNull("uid")) item.optInt("uid", -1) else -1
+                        AppLabels.resolve(appCtx, rawProc, uid)
+                    }
+                }
+                snap
             },
             Done { snap ->
                 polling = false
@@ -463,14 +475,13 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
 
         dimensionTotalBytes = max(1L, parsed.sumOf { it.total })
 
-        val q = queryText.lowercase(Locale.ROOT)
-        val filtered = if (q.isEmpty()) {
+        val filtered = if (queryText.isEmpty()) {
             parsed
         } else {
             parsed.filter { row ->
-                row.title.lowercase(Locale.ROOT).contains(q) ||
-                    row.key.lowercase(Locale.ROOT).contains(q) ||
-                    row.subtitle.lowercase(Locale.ROOT).contains(q)
+                row.title.contains(queryText, ignoreCase = true) ||
+                    row.key.contains(queryText, ignoreCase = true) ||
+                    row.subtitle.contains(queryText, ignoreCase = true)
             }
         }
 
@@ -582,7 +593,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun confirmReset() {
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.stats_reset)
             .setMessage(R.string.stats_reset_confirm)
             .setNegativeButton(R.string.cancel, null)
@@ -611,7 +622,9 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
                     Done { e -> activity.showErrorOrToast(MainActivity.message(e)) }
                 )
             }
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private fun showRowActions(row: StatRow) {
