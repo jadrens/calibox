@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::core::compiler::controller_base_url;
 use crate::core::manager;
+use crate::i18n::{tr, Language};
 use crate::platform;
 use crate::profile::store as profile_store;
 use crate::state::{AppState, CoreRunState};
@@ -12,73 +13,6 @@ use crate::sysproxy;
 use crate::tun;
 
 const TRAY_ID: &str = "calibox-main-tray";
-
-fn labels(zh: bool) -> TrayLabels {
-    if zh {
-        TrayLabels {
-            show: "显示主窗口",
-            start_core: "启动内核",
-            stop_core: "停止内核",
-            restart_core: "重启内核",
-            mode: "出站模式",
-            mode_rule: "规则模式",
-            mode_global: "全局模式",
-            mode_direct: "直连模式",
-            sys_proxy: "系统代理",
-            sys_proxy_pending: "系统代理（启动后生效）",
-            tun_mode: "虚拟网卡 (TUN)",
-            tun_mode_pending: "虚拟网卡（启动后生效）",
-            profiles: "配置文件",
-            proxies: "策略组快切",
-            copy_env: "复制终端代理命令",
-            lightweight: "轻量模式（关闭界面，释放内存）",
-            detach: "脱机模式（退出程序，内核继续运行）",
-            quit: "退出并停止内核",
-        }
-    } else {
-        TrayLabels {
-            show: "Show Window",
-            start_core: "Start Core",
-            stop_core: "Stop Core",
-            restart_core: "Restart Core",
-            mode: "Outbound Mode",
-            mode_rule: "Rule Mode",
-            mode_global: "Global Mode",
-            mode_direct: "Direct Mode",
-            sys_proxy: "System Proxy",
-            sys_proxy_pending: "System Proxy (on start)",
-            tun_mode: "TUN Mode",
-            tun_mode_pending: "TUN Mode (on start)",
-            profiles: "Profiles",
-            proxies: "Proxy Groups",
-            copy_env: "Copy Proxy Env Command",
-            lightweight: "Light Mode (close window, free memory)",
-            detach: "Detached Mode (quit, keep core running)",
-            quit: "Quit and Stop Core",
-        }
-    }
-}
-
-struct TrayLabels {
-    show: &'static str,
-    start_core: &'static str,
-    stop_core: &'static str,
-    restart_core: &'static str,
-    mode: &'static str,
-    mode_rule: &'static str,
-    mode_global: &'static str,
-    mode_direct: &'static str,
-    sys_proxy: &'static str,
-    sys_proxy_pending: &'static str,
-    tun_mode: &'static str,
-    tun_mode_pending: &'static str,
-    profiles: &'static str,
-    proxies: &'static str,
-    copy_env: &'static str,
-    lightweight: &'static str,
-    detach: &'static str,
-    quit: &'static str,
-}
 
 async fn fetch_selector_groups(state: &AppState) -> (String, Vec<(String, String, Vec<String>)>) {
     let status = state.core_status.lock().await.clone();
@@ -202,8 +136,8 @@ async fn switch_group_proxy(state: &AppState, group: &str, node: &str) {
 pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().await.clone();
-    let zh = settings.language.starts_with("zh");
-    let l = labels(zh);
+    let language = Language::from_setting(&settings.language);
+    let label = |text| tr(language, text, &[]);
     let core_running = state.core_status.lock().await.state == CoreRunState::Running;
     let sys_pref = settings.system_proxy_enabled;
     let sys_active = core_running && *state.system_proxy_managed.lock().await;
@@ -215,26 +149,33 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     let (current_mode, groups) = fetch_selector_groups(&state).await;
 
     let menu = Menu::new(app)?;
-    let show_item = MenuItem::with_id(app, "show", l.show, true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", label("Show Window"), true, None::<&str>)?;
     menu.append(&show_item)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     if core_running {
-        let stop_item = MenuItem::with_id(app, "core:stop", l.stop_core, true, None::<&str>)?;
-        let restart_item =
-            MenuItem::with_id(app, "core:restart", l.restart_core, true, None::<&str>)?;
+        let stop_item =
+            MenuItem::with_id(app, "core:stop", label("Stop Core"), true, None::<&str>)?;
+        let restart_item = MenuItem::with_id(
+            app,
+            "core:restart",
+            label("Restart Core"),
+            true,
+            None::<&str>,
+        )?;
         menu.append(&stop_item)?;
         menu.append(&restart_item)?;
     } else {
-        let start_item = MenuItem::with_id(app, "core:start", l.start_core, true, None::<&str>)?;
+        let start_item =
+            MenuItem::with_id(app, "core:start", label("Start Core"), true, None::<&str>)?;
         menu.append(&start_item)?;
     }
 
-    let mode_menu = Submenu::with_id(app, "mode_menu", l.mode, core_running)?;
+    let mode_menu = Submenu::with_id(app, "mode_menu", label("Outbound Mode"), core_running)?;
     mode_menu.append(&CheckMenuItem::with_id(
         app,
         "mode:rule",
-        l.mode_rule,
+        label("Rule Mode"),
         core_running,
         current_mode == "rule",
         None::<&str>,
@@ -242,7 +183,7 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     mode_menu.append(&CheckMenuItem::with_id(
         app,
         "mode:global",
-        l.mode_global,
+        label("Global Mode"),
         core_running,
         current_mode == "global",
         None::<&str>,
@@ -250,7 +191,7 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     mode_menu.append(&CheckMenuItem::with_id(
         app,
         "mode:direct",
-        l.mode_direct,
+        label("Direct Mode"),
         core_running,
         current_mode == "direct",
         None::<&str>,
@@ -261,9 +202,9 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         app,
         "toggle:sysproxy",
         if sys_pref && !core_running {
-            l.sys_proxy_pending
+            label("System Proxy (on start)")
         } else {
-            l.sys_proxy
+            label("System Proxy")
         },
         true,
         sys_active || sys_pref,
@@ -273,9 +214,9 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         app,
         "toggle:tun",
         if tun_pref && !core_running {
-            l.tun_mode_pending
+            label("TUN Mode (on start)")
         } else {
-            l.tun_mode
+            label("TUN Mode")
         },
         cfg!(any(target_os = "linux", target_os = "windows")),
         tun_active || tun_pref,
@@ -283,7 +224,7 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     )?)?;
 
     if !profiles.is_empty() {
-        let profiles_menu = Submenu::with_id(app, "profiles_menu", l.profiles, true)?;
+        let profiles_menu = Submenu::with_id(app, "profiles_menu", label("Profiles"), true)?;
         for p in profiles.iter().take(15) {
             let item = CheckMenuItem::with_id(
                 app,
@@ -299,7 +240,7 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     }
 
     if !groups.is_empty() {
-        let proxies_menu = Submenu::with_id(app, "proxies_menu", l.proxies, true)?;
+        let proxies_menu = Submenu::with_id(app, "proxies_menu", label("Proxy Groups"), true)?;
         for (group_name, now, all) in groups {
             let sub = Submenu::with_id(
                 app,
@@ -327,25 +268,31 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     menu.append(&MenuItem::with_id(
         app,
         "copy_env",
-        l.copy_env,
+        label("Copy Proxy Env Command"),
         true,
         None::<&str>,
     )?)?;
     menu.append(&MenuItem::with_id(
         app,
         "lightweight",
-        l.lightweight,
+        label("Light Mode (close window, free memory)"),
         true,
         None::<&str>,
     )?)?;
     menu.append(&MenuItem::with_id(
         app,
         "detach",
-        l.detach,
+        label("Detached Mode (quit, keep core running)"),
         core_running,
         None::<&str>,
     )?)?;
-    menu.append(&MenuItem::with_id(app, "quit", l.quit, true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        label("Quit and Stop Core"),
+        true,
+        None::<&str>,
+    )?)?;
 
     Ok(menu)
 }

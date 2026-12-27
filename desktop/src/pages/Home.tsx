@@ -34,31 +34,31 @@ import { parseGroupName } from '~/utils/relayNames';
 import { importFile } from './Profiles';
 
 function ProfileSelect() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const profiles = useAtomValue(profilesAtom) ?? [];
   const active = profiles.find((p) => p.active);
   const [busy, setBusy] = useState(false);
   return (
     <Select
       className="title-select"
-      label={tr('当前配置', 'Current profile')}
+      label={t('Current profile')}
       value={active?.id ?? ''}
       disabled={busy}
       onChange={async (id) => {
         setBusy(true);
-        await attempt(() => tauriApi.activateProfile(id), tr('已切换配置', 'Profile switched'));
+        await attempt(() => tauriApi.activateProfile(id), t('Profile switched'));
         setBusy(false);
         refreshAll();
       }}
       options={profiles.map((p) => ({ value: p.id, label: p.name }))}
     >
-      <h1 className="clip">{active?.name ?? tr('选择配置', 'Choose a profile')}</h1>
+      <h1 className="clip">{active?.name ?? t('Choose a profile')}</h1>
     </Select>
   );
 }
 
 function FirstRun() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { start } = useCore();
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,7 +76,7 @@ function FirstRun() {
     const target = url.trim();
     void add(() =>
       tauriApi.createSubscriptionProfile({
-        name: target.match(/^https?:\/\/([^/:?#]+)/)?.[1] ?? tr('订阅', 'Subscription'),
+        name: target.match(/^https?:\/\/([^/:?#]+)/)?.[1] ?? t('Subscription'),
         url: target,
         downloadProxy: { mode: 'direct' },
         updateIntervalHours: 24,
@@ -88,31 +88,28 @@ function FirstRun() {
 
   return (
     <div className="start">
-      <h1>{tr('先添加一个配置', 'Add a profile first')}</h1>
+      <h1>{t('Add a profile first')}</h1>
       <p className="muted">
-        {tr(
-          '粘贴订阅链接即可。Clash、Xray、sing-box 的格式会自动转换。',
-          'Paste a subscription link. Clash, Xray and sing-box formats are converted for you.',
-        )}
+        {t('Paste a subscription link. Clash, Xray and sing-box formats are converted for you.')}
       </p>
       <form className="row" style={{ width: '100%' }} onSubmit={submit}>
         <input
           className="input grow"
           placeholder="https://"
-          aria-label={tr('订阅链接', 'Subscription link')}
+          aria-label={t('Subscription link')}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
         <Button kind="primary" type="submit" disabled={busy || !/^https?:\/\/.+/.test(url.trim())}>
-          {busy ? tr('正在导入…', 'Importing…') : tr('导入并启动', 'Import and start')}
+          {busy ? t('Importing…') : t('Import and start')}
         </Button>
       </form>
       <div className="row">
         <Button disabled={busy} onClick={() => void add(() => importFile(true))}>
-          {tr('打开本地文件', 'Open a file')}
+          {t('Open a file')}
         </Button>
         <Button kind="quiet" onClick={() => setTab('profiles')}>
-          {tr('更多选项', 'More options')}
+          {t('More options')}
         </Button>
       </div>
     </div>
@@ -120,7 +117,7 @@ function FirstRun() {
 }
 
 function NotRunning() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { status, busy, tun, start, startWithoutTun } = useCore();
   const setTab = useSetAtom(activeTabAtom);
   const failed = status.state === 'error';
@@ -128,34 +125,34 @@ function NotRunning() {
     <div className="start">
       <h1>
         {failed
-          ? tr('没能启动', 'It did not start')
+          ? t('It did not start')
           : busy
-            ? tr('正在启动…', 'Starting…')
-            : tr('内核没有运行', 'The core is not running')}
+            ? t('Starting…')
+            : t('The core is not running')}
       </h1>
       {failed ? (
         <div className="code">{status.error}</div>
       ) : (
         <p className="muted">
-          {tr('启动后，左边打开的系统代理和 TUN 才会接管网络。', 'System proxy and TUN on the left take effect once it runs.')}
+          {t('System proxy and TUN on the left take effect once it runs.')}
         </p>
       )}
       <div className="row wrap">
         <Button kind="primary" disabled={busy} onClick={() => void start()}>
-          {busy ? tr('请稍候…', 'Please wait…') : failed ? tr('重试', 'Retry') : tr('启动', 'Start')}
+          {busy ? t('Please wait…') : failed ? t('Retry') : t('Start')}
         </Button>
         {failed && (
           <>
             {tun.enabled && (
               <Button disabled={busy} onClick={() => void startWithoutTun()}>
-                {tr('关闭 TUN 再启动', 'Start without TUN')}
+                {t('Start without TUN')}
               </Button>
             )}
             <Button kind="quiet" onClick={() => setTab('profiles')}>
-              {tr('查看配置', 'Open profiles')}
+              {t('Open profiles')}
             </Button>
             <Button kind="quiet" onClick={() => setTab('logs')}>
-              {tr('查看日志', 'Open logs')}
+              {t('Open logs')}
             </Button>
           </>
         )}
@@ -165,14 +162,14 @@ function NotRunning() {
 }
 
 function Warnings() {
-  const { tr, isZh } = useI18n();
+  const { t } = useI18n();
   const { tun, canAuthorize, authorize, busy } = useCore();
   const platform = useAtomValue(platformInfoAtom)?.platform;
-  const list = useAtomValue(warningsAtom).map((w) => formatHumanWarning(w, platform, isZh));
+  const list = useAtomValue(warningsAtom).map((w) => formatHumanWarning(w, platform, t));
   if (list.length === 0) return null;
   return (
     <details className="notice">
-      <summary>{tr(`有 ${list.length} 项功能没有完全生效`, `${list.length} feature(s) not fully active`)}</summary>
+      <summary>{t('{0} feature(s) not fully active', list.length)}</summary>
       {list.map((w, i) => (
         <p key={i}>
           <b>{w.title}</b>
@@ -182,7 +179,7 @@ function Warnings() {
       ))}
       {canAuthorize && !tun.privilegeReady && list.some((w) => w.canAuthorize) && (
         <Button small disabled={busy} style={{ marginTop: 10 }} onClick={() => void authorize()}>
-          {tr('授权', 'Authorize')}
+          {t('Authorize')}
         </Button>
       )}
     </details>
@@ -190,7 +187,7 @@ function Warnings() {
 }
 
 function Speeds() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const history = useAtomValue(trafficHistoryAtom);
   const memory = useAtomValue(memorySampleAtom);
   const last = history[history.length - 1];
@@ -201,7 +198,7 @@ function Speeds() {
       <div className="speed">
         <small>
           <i style={{ background: 'var(--download)' }} />
-          {tr('下载', 'Download')}
+          {t('Download')}
         </small>
         <b>
           {down.value}
@@ -211,7 +208,7 @@ function Speeds() {
       <div className="speed">
         <small>
           <i style={{ background: 'var(--upload)' }} />
-          {tr('上传', 'Upload')}
+          {t('Upload')}
         </small>
         <b>
           {up.value}
@@ -220,15 +217,15 @@ function Speeds() {
       </div>
       <div className="facts num">
         <div>
-          <small>{tr('累计下载', 'Downloaded')}</small>
+          <small>{t('Downloaded')}</small>
           {formatBytes(last?.downTotal ?? 0)}
         </div>
         <div>
-          <small>{tr('累计上传', 'Uploaded')}</small>
+          <small>{t('Uploaded')}</small>
           {formatBytes(last?.upTotal ?? 0)}
         </div>
         <div>
-          <small>{tr('内存', 'Memory')}</small>
+          <small>{t('Memory')}</small>
           {formatBytes(memory.inuse)}
         </div>
       </div>
@@ -237,14 +234,14 @@ function Speeds() {
 }
 
 function QuickGroups() {
-  const { tr, isZh } = useI18n();
+  const { t } = useI18n();
   const nodes = useNodes();
   const [open, setOpen] = useState<string | null>(null);
   const proxies = nodes.proxies ?? {};
   return (
     <section className="card">
-      <div className="subhead">{tr('策略组', 'Groups')}</div>
-      {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{tr('这个配置没有策略组。', 'This profile has no groups.')}</p>}
+      <div className="subhead">{t('Groups')}</div>
+      {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       {nodes.groups.map((g) => {
         const delay = resolveDelay(proxies, g.name);
         return (
@@ -252,9 +249,9 @@ function QuickGroups() {
             <span className="clip">
               <NodeName name={parseGroupName(g.name).displayName} group />
             </span>
-            <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : tr('自动分配', 'Automatic')}</span>
+            <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</span>
             <span className="num" style={{ color: delayColor(delay) }}>
-              {formatDelayText(delay, isZh)}
+              {formatDelayText(delay, t)}
             </span>
             <ChevronRight size={16} className="muted" />
           </button>
@@ -266,7 +263,7 @@ function QuickGroups() {
 }
 
 function NetworkFacts() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { status } = useCore();
   const [lan, setLan] = useState<string[]>([]);
   const [exit, setExit] = useState<OutboundIpInfo | null>(null);
@@ -276,7 +273,7 @@ function NetworkFacts() {
 
   const copy = (text: string) => {
     void navigator.clipboard?.writeText(text);
-    notify(tr(`已复制 ${text}`, `Copied ${text}`), 'success');
+    notify(t('Copied {0}', text), 'success');
   };
   const check = async () => {
     setBusy(true);
@@ -291,49 +288,49 @@ function NetworkFacts() {
     <>
       <section className="card">
         <div className="subhead">
-          {tr('连通检测', 'Connectivity')}
+          {t('Connectivity')}
           <Button small disabled={busy} onClick={() => void check()}>
             <RefreshCw size={13} />
-            {busy ? tr('检测中…', 'Checking…') : tr('检测', 'Check')}
+            {busy ? t('Checking…') : t('Check')}
           </Button>
         </div>
         <div className="line">
-          <span className="muted">{tr('出口 IP', 'Exit IP')}</span>
+          <span className="muted">{t('Exit IP')}</span>
           <span className="grow num selectable clip" style={{ textAlign: 'right' }}>
-            {exit ? [exit.ip, exit.country].filter(Boolean).join(' · ') : tr('未检测', 'Not checked')}
+            {exit ? [exit.ip, exit.country].filter(Boolean).join(' · ') : t('Not checked')}
           </span>
         </div>
         {sites.map((s) => (
           <div key={s.name} className="line">
             <span className="muted">{s.name}</span>
             <span className="grow num" style={{ textAlign: 'right', color: s.ok ? delayColor(s.latencyMs) : 'var(--danger)' }}>
-              {s.ok ? `${s.latencyMs ?? '—'} ms` : tr('连不上', 'Failed')}
+              {s.ok ? `${s.latencyMs ?? '—'} ms` : t('Unreachable')}
             </span>
           </div>
         ))}
       </section>
       <section className="card">
         <div className="subhead">
-          {tr('代理地址', 'Proxy address')}
+          {t('Proxy address')}
           <Button
             small
-            title={tr('复制后粘贴到终端，让终端走代理', 'Paste it into a terminal to use the proxy there')}
+            title={t('Paste it into a terminal to use the proxy there')}
             onClick={() =>
               void attempt(async () => {
                 await navigator.clipboard?.writeText(await tauriApi.getProxyEnvCommand());
-              }, tr('已复制终端代理命令', 'Terminal proxy command copied'))
+              }, t('Terminal proxy command copied'))
             }
           >
-            {tr('复制终端命令', 'Copy for terminal')}
+            {t('Copy for terminal')}
           </Button>
         </div>
         {['127.0.0.1', ...lan].map((ip) => (
           <div key={ip} className="line">
-            <span className="muted">{ip === '127.0.0.1' ? tr('本机', 'This computer') : tr('局域网', 'LAN')}</span>
+            <span className="muted">{ip === '127.0.0.1' ? t('This computer') : t('LAN')}</span>
             <span className="grow num selectable" style={{ textAlign: 'right' }}>
               {ip}:{status.proxyPort}
             </span>
-            <Button kind="quiet" small icon={tr('复制', 'Copy')} onClick={() => copy(`${ip}:${status.proxyPort}`)}>
+            <Button kind="quiet" small icon={t('Copy')} onClick={() => copy(`${ip}:${status.proxyPort}`)}>
               <Copy size={13} />
             </Button>
           </div>

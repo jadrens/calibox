@@ -56,7 +56,7 @@ describe('initialization and state referential stability (regression)', () => {
     }
     renderToString(createElement(Provider, { store }, createElement(Probe)));
     renderToString(createElement(Provider, { store }, createElement(Probe)));
-    expect(captured[0].tr).toBe(captured[1].tr);
-    expect(captured[0].tr('概览', 'Overview')).toBe('概览');
+    expect(captured[0].t).toBe(captured[1].t);
+    expect(captured[0].t('Settings')).toBe('设置');
   });
 });

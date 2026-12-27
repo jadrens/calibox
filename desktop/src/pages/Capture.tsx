@@ -29,7 +29,7 @@ const toLines = (text: string) =>
     .filter(Boolean);
 
 function Detail({ id, frames, onFrames }: { id: number; frames: CapturedFrame[]; onFrames: (frames: CapturedFrame[]) => void }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [tab, setTab] = useState<'overview' | 'request' | 'response' | 'diff' | 'frames'>('overview');
   const [item, setItem] = useState<CapturedExchange | null>(null);
@@ -45,8 +45,8 @@ function Detail({ id, frames, onFrames }: { id: number; frames: CapturedFrame[];
   const message = (headers: [string, string][], body: string | null, encoding: string, cut: boolean) =>
     [
       headers.map(([k, v]) => `${k}: ${v}`).join('\n'),
-      encoding === 'base64' ? tr('（二进制内容）', '(binary content)') : body,
-      cut && tr('（内容过长，已截断）', '(truncated)'),
+      encoding === 'base64' ? t('(binary content)') : body,
+      cut && t('(truncated)'),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -56,28 +56,28 @@ function Detail({ id, frames, onFrames }: { id: number; frames: CapturedFrame[];
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'overview', label: tr('概要', 'Summary') },
-          { value: 'request', label: tr('请求', 'Request') },
-          { value: 'response', label: tr('响应', 'Response') },
-          ...(item.rewrite_diff ? [{ value: 'diff' as const, label: tr('改写', 'Rewrite') }] : []),
-          ...(frames.length ? [{ value: 'frames' as const, label: tr(`数据帧 ${frames.length}`, `Frames ${frames.length}`) }] : []),
+          { value: 'overview', label: t('Summary') },
+          { value: 'request', label: t('Request') },
+          { value: 'response', label: t('Response') },
+          ...(item.rewrite_diff ? [{ value: 'diff' as const, label: t('Rewrite') }] : []),
+          ...(frames.length ? [{ value: 'frames' as const, label: t('Frames {0}', frames.length) }] : []),
         ]}
       />
       {tab === 'overview' && (
         <>
-          <KeyValue label={tr('地址', 'URL')}>{fullUrl(item)}</KeyValue>
-          <KeyValue label={tr('状态', 'Status')}>
+          <KeyValue label={t('URL')}>{fullUrl(item)}</KeyValue>
+          <KeyValue label={t('Status')}>
             {item.method} · {item.status || '—'}
           </KeyValue>
-          <KeyValue label={tr('耗时', 'Time')}>{item.duration_ms} ms</KeyValue>
-          <KeyValue label={tr('大小', 'Size')}>
-            {tr('请求', 'request')} {formatBytes(item.request_size)} · {tr('响应', 'response')} {formatBytes(item.response_size)}
+          <KeyValue label={t('Duration')}>{item.duration_ms} ms</KeyValue>
+          <KeyValue label={t('Size')}>
+            {t('request')} {formatBytes(item.request_size)} · {t('response')} {formatBytes(item.response_size)}
           </KeyValue>
-          <KeyValue label={tr('处理', 'Handling')}>
-            {item.mitm ? tr('已解密', 'decrypted') : tr('未解密', 'not decrypted')}
-            {item.rewritten && tr('，已改写', ', rewritten')}
+          <KeyValue label={t('Handling')}>
+            {item.mitm ? t('decrypted') : t('not decrypted')}
+            {item.rewritten && t(', rewritten')}
           </KeyValue>
-          {item.error && <KeyValue label={tr('错误', 'Error')}>{item.error}</KeyValue>}
+          {item.error && <KeyValue label={t('Error')}>{item.error}</KeyValue>}
         </>
       )}
       {tab === 'request' && (
@@ -101,7 +101,7 @@ function Detail({ id, frames, onFrames }: { id: number; frames: CapturedFrame[];
 }
 
 function Requests() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [query, setQuery] = useState('');
   const [method, setMethod] = useState('');
@@ -141,24 +141,24 @@ function Requests() {
   return (
     <>
       <div className="row wrap" style={{ paddingBottom: 10 }}>
-        <SearchBox value={query} placeholder={tr('搜索地址', 'Search URLs')} onChange={setQuery} />
+        <SearchBox value={query} placeholder={t('Search URLs')} onChange={setQuery} />
         <Select
-          label={tr('请求方法', 'Method')}
+          label={t('Method')}
           value={method}
           onChange={setMethod}
-          options={['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT'].map((m) => ({ value: m, label: m || tr('全部方法', 'Any method') }))}
+          options={['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT'].map((m) => ({ value: m, label: m || t('Any method') }))}
         />
         <Chip on={decrypted} onClick={() => setDecrypted((v) => !v)}>
-          {tr('只看已解密', 'Decrypted only')}
+          {t('Decrypted only')}
         </Chip>
         <span className="grow" />
         <Button
           disabled={rows.length === 0}
           onClick={() =>
             askConfirm({
-              title: tr('清空抓包记录？', 'Clear captured requests?'),
-              body: tr('清空后不能恢复。', 'This cannot be undone.'),
-              action: tr('清空', 'Clear'),
+              title: t('Clear captured requests?'),
+              body: t('This cannot be undone.'),
+              action: t('Clear'),
               run: async () => {
                 await attempt(() => caliboxApi.clearCaptureRequests(api));
                 setSelected(null);
@@ -167,22 +167,22 @@ function Requests() {
             })
           }
         >
-          {tr('清空', 'Clear')}
+          {t('Clear')}
         </Button>
       </div>
       {rows.length === 0 ? (
-        <Empty title={tr('还没有记录', 'Nothing captured yet')} hint={tr('打开右上角的「抓包」，新的请求会出现在这里。', 'Turn on Capture at the top right to record requests.')} />
+        <Empty title={t('Nothing captured yet')} hint={t('Turn on Capture at the top right to record requests.')} />
       ) : (
         <div className={selected === null ? 'scroll' : 'split'}>
           <div>
             <table className="table num">
               <thead>
                 <tr>
-                  <th style={{ width: 96 }}>{tr('方法', 'Method')}</th>
-                  <th style={{ width: 52 }}>{tr('状态', 'Status')}</th>
-                  <th>{tr('地址', 'URL')}</th>
+                  <th style={{ width: 96 }}>{t('Method')}</th>
+                  <th style={{ width: 52 }}>{t('Status')}</th>
+                  <th>{t('URL')}</th>
                   <th className="right" style={{ width: 78 }}>
-                    {tr('耗时', 'Time')}
+                    {t('Duration')}
                   </th>
                 </tr>
               </thead>
@@ -214,24 +214,24 @@ function Requests() {
 const EMPTY_RULE = { name: '', kind: 'request-header', pattern: '', action: 'add', target: '', value: '' };
 
 function RewriteDialog({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [rule, setRule] = useState(EMPTY_RULE);
   const set = (patch: Partial<typeof EMPTY_RULE>) => setRule((prev) => ({ ...prev, ...patch }));
   const actions: Record<string, string> = {
-    add: tr('添加或设置', 'Add or set'),
-    replace: tr('替换', 'Replace'),
-    del: tr('删除', 'Remove'),
-    '302': tr('302 跳转', 'Redirect 302'),
-    '307': tr('307 跳转', 'Redirect 307'),
-    reject: tr('拦截，返回 403', 'Block with 403'),
-    'reject-200': tr('拦截，返回空内容', 'Block with empty 200'),
-    'reject-dict': tr('拦截，返回 {}', 'Block with {}'),
+    add: t('Add or set'),
+    replace: t('Replace'),
+    del: t('Delete'),
+    '302': t('Redirect 302'),
+    '307': t('Redirect 307'),
+    reject: t('Block with 403'),
+    'reject-200': t('Block with empty 200'),
+    'reject-dict': t('Block with {}'),
   };
   const submit = async () => {
     const ok = await attempt(
       () => caliboxApi.createMitmRule(api, { ...rule, name: rule.name.trim() || undefined, enabled: true, priority: 100 }),
-      tr('规则已添加', 'Rule added'),
+      t('Rule added'),
     );
     if (!ok) return;
     await onDone();
@@ -239,54 +239,54 @@ function RewriteDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
   };
   return (
     <Modal
-      title={tr('添加改写规则', 'Add a rewrite rule')}
+      title={t('Add a rewrite rule')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>{tr('取消', 'Cancel')}</Button>
+          <Button onClick={onClose}>{t('Cancel')}</Button>
           <Button kind="primary" disabled={!rule.pattern.trim()} onClick={() => void submit()}>
-            {tr('添加', 'Add')}
+            {t('Add')}
           </Button>
         </>
       }
     >
       <div className="stack">
-        <Field label={tr('匹配地址（正则）', 'URL pattern (regular expression)')}>
+        <Field label={t('URL pattern (regular expression)')}>
           <input className="input mono" placeholder="^https://example\.com/" value={rule.pattern} onChange={(e) => set({ pattern: e.target.value })} />
         </Field>
         <div className="pair">
-          <Field label={tr('改什么', 'Part')}>
+          <Field label={t('Part')}>
             <Select
               className="wide"
-              label={tr('改什么', 'What to change')}
+              label={t('What to change')}
               value={rule.kind}
               onChange={(kind) => set({ kind })}
               options={[
-                { value: 'request-header', label: tr('请求头', 'Request header') },
-                { value: 'response-header', label: tr('响应头', 'Response header') },
-                { value: 'url', label: tr('地址', 'URL') },
-                { value: 'request-body', label: tr('请求正文', 'Request body') },
-                { value: 'response-body', label: tr('响应正文', 'Response body') },
+                { value: 'request-header', label: t('Request header') },
+                { value: 'response-header', label: t('Response header') },
+                { value: 'url', label: t('URL') },
+                { value: 'request-body', label: t('Request body') },
+                { value: 'response-body', label: t('Response body') },
               ]}
             />
           </Field>
-          <Field label={tr('怎么改', 'Action')}>
+          <Field label={t('Action')}>
             <Select
               className="wide"
-              label={tr('怎么改', 'Action')}
+              label={t('Action')}
               value={rule.action}
               onChange={(action) => set({ action })}
               options={Object.entries(actions).map(([value, label]) => ({ value, label }))}
             />
           </Field>
         </div>
-        <Field label={tr('头部名称、跳转地址或要替换的内容', 'Header name, redirect URL or text to replace')}>
+        <Field label={t('Header name, redirect URL or text to replace')}>
           <input className="input" value={rule.target} onChange={(e) => set({ target: e.target.value })} />
         </Field>
-        <Field label={tr('新的值', 'New value')}>
+        <Field label={t('New value')}>
           <input className="input" value={rule.value} onChange={(e) => set({ value: e.target.value })} />
         </Field>
-        <Field label={tr('名称（可不填）', 'Name (optional)')}>
+        <Field label={t('Name (optional)')}>
           <input className="input" value={rule.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
       </div>
@@ -295,7 +295,7 @@ function RewriteDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
 }
 
 function Decrypt() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [view, setView] = useState<MitmHostsView | null>(null);
   const [hosts, setHosts] = useState('');
@@ -325,10 +325,10 @@ function Decrypt() {
     <div className="scroll">
       <section className="section">
         <div className="pair">
-          <Field label={tr('要解密的域名，每行一个', 'Hosts to decrypt, one per line')}>
+          <Field label={t('Hosts to decrypt, one per line')}>
             <textarea className="input" style={{ height: 130 }} placeholder="*.example.com" value={hosts} onChange={(e) => setHosts(e.target.value)} />
           </Field>
-          <Field label={tr('从不解密的域名', 'Hosts never decrypted')}>
+          <Field label={t('Hosts never decrypted')}>
             <textarea className="input" style={{ height: 130 }} value={excluded} onChange={(e) => setExcluded(e.target.value)} />
           </Field>
         </div>
@@ -338,29 +338,29 @@ function Decrypt() {
             onClick={() =>
               void attempt(
                 async () => show(await caliboxApi.putMitmHosts(api, { hosts: toLines(hosts), excluded_hosts: toLines(excluded) })),
-                tr('已保存', 'Saved'),
+                t('Saved'),
               )
             }
           >
-            {tr('保存', 'Save')}
+            {t('Save')}
           </Button>
           {Boolean(view?.static_hosts?.length) && (
             <span className="muted">
-              {tr(`配置文件里另有 ${view?.static_hosts.length} 个`, `${view?.static_hosts.length} more in the profile`)}
+              {t('{0} more in the profile', view?.static_hosts.length ?? 0)}
             </span>
           )}
         </div>
       </section>
       <section>
         <div className="subhead">
-          {tr('改写规则', 'Rewrite rules')}
+          {t('Rewrite rules')}
           <Button small onClick={() => setAdding(true)}>
             <Plus size={13} />
-            {tr('添加', 'Add')}
+            {t('Add')}
           </Button>
         </div>
         {rules.length === 0 ? (
-          <p className="muted">{tr('还没有改写规则。', 'No rewrite rules yet.')}</p>
+          <p className="muted">{t('No rewrite rules yet.')}</p>
         ) : (
           <table className="table">
             <tbody>
@@ -369,7 +369,7 @@ function Decrypt() {
                   <td style={{ width: 54 }}>
                     <Switch
                       checked={r.enabled}
-                      label={tr(`启用 ${r.name}`, `Enable ${r.name}`)}
+                      label={t('Enable {0}', r.name)}
                       onChange={(enabled) => void change(() => caliboxApi.updateMitmRule(api, r.id, { enabled }))}
                     />
                   </td>
@@ -385,12 +385,12 @@ function Decrypt() {
                     <Button
                       kind="quiet"
                       small
-                      icon={tr('删除', 'Delete')}
+                      icon={t('Delete')}
                       onClick={() =>
                         askConfirm({
-                          title: tr('删除这条改写规则？', 'Delete this rewrite rule?'),
+                          title: t('Delete this rewrite rule?'),
                           body: r.name,
-                          action: tr('删除', 'Delete'),
+                          action: t('Delete'),
                           run: () => change(() => caliboxApi.deleteMitmRule(api, r.id)),
                         })
                       }
@@ -410,7 +410,7 @@ function Decrypt() {
 }
 
 function Certificate() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [info, setInfo] = useState<CaInfo | null>(null);
   useEffect(() => void attempt(() => caliboxApi.getMitmCaInfo(api)).then((i) => i && setInfo(i)), [api]);
@@ -418,18 +418,18 @@ function Certificate() {
   return (
     <div className="narrow stack">
       <p className="muted">
-        {tr('把这张证书装进系统或浏览器并设为信任，才能解密 HTTPS。', 'Install and trust this certificate in your system or browser to decrypt HTTPS.')}
+        {t('Install and trust this certificate in your system or browser to decrypt HTTPS.')}
       </p>
       {info && (
         <div>
-          <KeyValue label={tr('名称', 'Name')}>{info.common_name}</KeyValue>
-          <KeyValue label={tr('指纹', 'Fingerprint')}>
+          <KeyValue label={t('Name')}>{info.common_name}</KeyValue>
+          <KeyValue label={t('Fingerprint')}>
             <span className="mono">{info.fingerprint ?? '—'}</span>
           </KeyValue>
-          <KeyValue label={tr('有效期', 'Valid')}>
+          <KeyValue label={t('Valid')}>
             {day(info.not_before)} – {day(info.not_after)}
           </KeyValue>
-          <KeyValue label={tr('来源', 'Source')}>{info.source}</KeyValue>
+          <KeyValue label={t('Source')}>{info.source}</KeyValue>
         </div>
       )}
       <div className="row">
@@ -441,24 +441,24 @@ function Certificate() {
               const dest = await save({ defaultPath: 'calibox-mitm-ca.crt' });
               if (!dest) return;
               await tauriApi.exportTextFile(dest, pem);
-              notify(tr('证书已导出', 'Certificate exported'), 'success');
+              notify(t('Certificate exported'), 'success');
             })
           }
         >
-          {tr('导出证书', 'Export certificate')}
+          {t('Export certificate')}
         </Button>
         <Button
           kind="danger"
           onClick={() =>
             askConfirm({
-              title: tr('重新生成证书？', 'Generate a new certificate?'),
-              body: tr('旧证书会失效，装过它的设备都要重新安装。', 'The old one stops working. Every device that has it needs the new one.'),
-              action: tr('重新生成', 'Generate'),
-              run: () => attempt(async () => setInfo(await caliboxApi.regenerateMitmCa(api)), tr('已生成新证书', 'New certificate ready')),
+              title: t('Generate a new certificate?'),
+              body: t('The old one stops working. Every device that has it needs the new one.'),
+              action: t('Generate'),
+              run: () => attempt(async () => setInfo(await caliboxApi.regenerateMitmCa(api)), t('New certificate ready')),
             })
           }
         >
-          {tr('重新生成', 'Generate new')}
+          {t('Generate new')}
         </Button>
       </div>
     </div>
@@ -466,7 +466,7 @@ function Certificate() {
 }
 
 export function CapturePage() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const setActive = useSetAtom(captureActiveAtom);
@@ -484,7 +484,7 @@ export function CapturePage() {
     if (running) void caliboxApi.getCaptureStatus(api).then(show, () => {});
   }, [api, running, show]);
 
-  const title = tr('抓包', 'Capture');
+  const title = t('Capture');
   if (!running) return <CoreStopped title={title} />;
   const toggle = (patch: { capture_enabled?: boolean; mitm_enabled?: boolean }) =>
     void attempt(async () => show(await caliboxApi.patchCaptureStatus(api, patch)));
@@ -496,12 +496,12 @@ export function CapturePage() {
       tools={
         <>
           <span className="row">
-            {tr('抓包', 'Capture')}
-            <Switch checked={status?.capture_enabled ?? false} label={tr('抓包', 'Capture')} onChange={(v) => toggle({ capture_enabled: v })} />
+            {t('Capture')}
+            <Switch checked={status?.capture_enabled ?? false} label={t('Capture')} onChange={(v) => toggle({ capture_enabled: v })} />
           </span>
           <span className="row" style={{ marginLeft: 12 }}>
-            {tr('解密 HTTPS', 'Decrypt HTTPS')}
-            <Switch checked={status?.mitm_enabled ?? false} label={tr('解密 HTTPS', 'Decrypt HTTPS')} onChange={(v) => toggle({ mitm_enabled: v })} />
+            {t('Decrypt HTTPS')}
+            <Switch checked={status?.mitm_enabled ?? false} label={t('Decrypt HTTPS')} onChange={(v) => toggle({ mitm_enabled: v })} />
           </span>
         </>
       }
@@ -510,9 +510,9 @@ export function CapturePage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'requests', label: tr('请求', 'Requests') },
-          { value: 'decrypt', label: tr('解密和改写', 'Decrypt and rewrite') },
-          { value: 'certificate', label: tr('证书', 'Certificate') },
+          { value: 'requests', label: t('Requests') },
+          { value: 'decrypt', label: t('Decrypt and rewrite') },
+          { value: 'certificate', label: t('Certificate') },
         ]}
       />
       {tab === 'requests' && <Requests />}

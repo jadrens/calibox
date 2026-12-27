@@ -46,7 +46,7 @@ export interface ToastItem {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  language: 'zh-CN',
+  language: 'system',
   themeMode: 'system',
   accentPreset: 'calibox',
   pureBlack: false,

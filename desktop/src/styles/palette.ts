@@ -1,9 +1,9 @@
+import { msg } from '~/i18n';
 import { argbFromHex, Hct, hexFromArgb, SchemeTonalSpot } from '@material/material-color-utilities';
 
 export interface AccentPreset {
   id: string;
-  nameEn: string;
-  nameZh: string;
+  name: string;
   seed: string;
 }
 
@@ -39,12 +39,12 @@ const ROLES = [
 export type ThemeTokens = Record<(typeof ROLES)[number], string>;
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: 'calibox', nameEn: 'Blue', nameZh: '蓝', seed: '#2563EB' },
-  { id: 'teal', nameEn: 'Teal', nameZh: '青', seed: '#0D9488' },
-  { id: 'green', nameEn: 'Green', nameZh: '绿', seed: '#16A34A' },
-  { id: 'violet', nameEn: 'Violet', nameZh: '紫', seed: '#7C3AED' },
-  { id: 'rose', nameEn: 'Rose', nameZh: '红', seed: '#E11D48' },
-  { id: 'orange', nameEn: 'Orange', nameZh: '橙', seed: '#D95D24' },
+  { id: 'calibox', name: msg('Blue'), seed: '#2563EB' },
+  { id: 'teal', name: msg('Teal'), seed: '#0D9488' },
+  { id: 'green', name: msg('Green'), seed: '#16A34A' },
+  { id: 'violet', name: msg('Violet'), seed: '#7C3AED' },
+  { id: 'rose', name: msg('Rose'), seed: '#E11D48' },
+  { id: 'orange', name: msg('Orange'), seed: '#D95D24' },
 ];
 
 const HEX_3_RE = /^[0-9a-f]{3}$/i;
@@ -116,10 +116,12 @@ export function computeThemeTokens(
   return tokens;
 }
 
-export function applyThemePalette(presetId: string, dark: boolean, options?: ThemePaletteOptions): void {
+export function applyThemePalette(presetId: string, dark: boolean, options?: ThemePaletteOptions): ThemeTokens {
   const root = document.documentElement;
+  const tokens = computeThemeTokens(presetId, dark, options);
   root.dataset.theme = dark ? 'dark' : 'light';
-  for (const [name, value] of Object.entries(computeThemeTokens(presetId, dark, options))) {
+  for (const [name, value] of Object.entries(tokens)) {
     root.style.setProperty(`--${name.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`, value);
   }
+  return tokens;
 }

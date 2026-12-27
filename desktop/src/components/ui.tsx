@@ -154,13 +154,13 @@ export function Empty({ title, hint, children }: { title: string; hint?: string;
 }
 
 export function CoreStopped({ title }: { title: string }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { busy, start } = useCore();
   return (
     <Page title={title} fill>
-      <Empty title={tr('内核没有运行', 'The core is not running')} hint={tr('启动后这里才有内容。', 'Start it to see this page.')}>
+      <Empty title={t('The core is not running')} hint={t('Start it to see this page.')}>
         <Button kind="primary" disabled={busy} onClick={() => void start()}>
-          {tr('启动', 'Start')}
+          {t('Start')}
         </Button>
       </Empty>
     </Page>
@@ -236,7 +236,7 @@ export function SettingRow({ label, hint, children }: { label: string; hint?: Re
         {label}
         {hint && <small>{hint}</small>}
       </span>
-      <span className="row" style={{ flex: 'none', maxWidth: '65%' }}>
+      <span className="row setting-value">
         {children}
       </span>
     </div>
@@ -274,7 +274,7 @@ export function Modal({
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   useLayer(onClose);
   useEffect(() => {
@@ -296,7 +296,7 @@ export function Modal({
       >
         <header>
           <h2 className="clip">{title}</h2>
-          <Button kind="quiet" small icon={tr('关闭', 'Close')} onClick={onClose}>
+          <Button kind="quiet" small icon={t('Close')} onClick={onClose}>
             <X size={16} />
           </Button>
         </header>
@@ -309,7 +309,7 @@ export function Modal({
 }
 
 export function ConfirmHost() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const [request, setRequest] = useAtom(confirmAtom);
   const close = () => setRequest(null);
   return (
@@ -321,7 +321,7 @@ export function ConfirmHost() {
           footer={
             <>
               <Button kind="quiet" onClick={close}>
-                {tr('取消', 'Cancel')}
+                {t('Cancel')}
               </Button>
               <Button
                 kind="danger"
@@ -406,7 +406,7 @@ export function Menu({ menu, onClose }: { menu: MenuState | null; onClose: () =>
 }
 
 export function ToastHost() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const toasts = useAtomValue(toastsAtom);
   const geodata = useAtomValue(geodataDownloadAtom);
   return (
@@ -423,33 +423,42 @@ export function ToastHost() {
           >
             <Download size={17} />
             <div className="toast-download">
-              <span>{tr(`正在下载规则数据库 ${geodata.name}`, `Downloading rule database ${geodata.name}`)}</span>
-              <progress max={geodata.total || undefined} value={geodata.total ? geodata.received : undefined} />
+              <span>{t('Downloading rule database {0}', geodata.name)}</span>
+              <div
+                className="progress"
+                role="progressbar"
+                aria-label={geodata.name}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={geodata.total ? Math.round((geodata.received / geodata.total) * 100) : undefined}
+              >
+                <i style={geodata.total ? { width: `${Math.min(100, (geodata.received / geodata.total) * 100)}%` } : undefined} />
+              </div>
               <small>
                 {geodata.received > 0
                   ? formatBytes(geodata.received) + (geodata.total ? ` / ${formatBytes(geodata.total)}` : '')
-                  : tr('正在连接…', 'Connecting…')}
+                  : t('Connecting…')}
               </small>
             </div>
           </motion.div>
         )}
-        {toasts.map((t) => (
+        {toasts.map((toast) => (
           <motion.div
-            key={t.id}
+            key={toast.id}
             layout
-            className={`toast ${t.tone}`}
+            className={`toast ${toast.tone}`}
             initial={{ opacity: 0, y: 40, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
           >
-            {t.tone === 'success' ? <Check size={17} /> : t.tone === 'error' ? <CircleAlert size={17} /> : <Info size={17} />}
-            <span>{t.message}</span>
-            {t.link && (
-              <button type="button" className="toast-link" onClick={() => void t.link?.open()}>
-                {t.link.label}
+            {toast.tone === 'success' ? <Check size={17} /> : toast.tone === 'error' ? <CircleAlert size={17} /> : <Info size={17} />}
+            <span>{toast.message}</span>
+            {toast.link && (
+              <button type="button" className="toast-link" onClick={() => void toast.link?.open()}>
+                {toast.link.label}
               </button>
             )}
-            <button type="button" aria-label={tr('关闭', 'Close')} onClick={() => dismissToast(t.id)}>
+            <button type="button" aria-label={t('Close')} onClick={() => dismissToast(toast.id)}>
               <X size={16} />
             </button>
           </motion.div>

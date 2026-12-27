@@ -144,6 +144,28 @@ pub async fn sync_tray_proxies(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Makes the title bar match the page. `mode` is `light`, `dark` or `system`.
+#[tauri::command]
+pub async fn set_window_theme(
+    window: tauri::WebviewWindow,
+    mode: String,
+    background: String,
+    text: String,
+) -> AppResult<()> {
+    let _ = window.set_theme(match mode.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        platform::windows::color_title_bar(hwnd.0 as isize, &background, &text);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (background, text);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn hide_to_tray(app: AppHandle) -> AppResult<()> {
     crate::hide_main_window_to_tray(&app);

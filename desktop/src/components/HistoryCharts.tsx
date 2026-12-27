@@ -10,7 +10,7 @@ const two = (n: number) => String(n).padStart(2, '0');
 
 type Tip = { x: number; y: number; title: string; point?: HistoryPoint };
 function useTip() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<Tip | null>(null);
   const show = (target: Element, title: string, point?: HistoryPoint) => {
@@ -28,13 +28,13 @@ function useTip() {
     >
       <strong>{tip.title}</strong>
       <span>
-        <i className="dot down" /> {tr('下载', 'Download')} <b>{formatBytes(tip.point?.download ?? 0)}</b>
+        <i className="dot down" /> {t('Download')} <b>{formatBytes(tip.point?.download ?? 0)}</b>
       </span>
       <span>
-        <i className="dot up" /> {tr('上传', 'Upload')} <b>{formatBytes(tip.point?.upload ?? 0)}</b>
+        <i className="dot up" /> {t('Upload')} <b>{formatBytes(tip.point?.upload ?? 0)}</b>
       </span>
       <span>
-        {tr('连接', 'Connections')} <b>{tip.point?.connections ?? 0}</b>
+        {t('Connections')} <b>{tip.point?.connections ?? 0}</b>
       </span>
     </div>
   ) : null;
@@ -42,14 +42,14 @@ function useTip() {
 }
 
 function Legend({ tile }: { tile?: boolean }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   return (
     <div className="hist-scale" aria-hidden>
-      <span>{tr('少', 'Less')}</span>
+      <span>{t('Low')}</span>
       {[0, ...LEVELS].map((level) => (
         <i key={level} className={tile ? 'heat tile' : 'heat'} data-level={level} />
       ))}
-      <span>{tr('多', 'More')}</span>
+      <span>{t('High')}</span>
     </div>
   );
 }
@@ -67,7 +67,7 @@ export function CalendarView({
   selected?: string;
   onSelect: (date: string) => void;
 }) {
-  const { isZh } = useI18n();
+  const { lang } = useI18n();
   const tip = useTip();
   const byDay = new Map(points.map((p) => [dateOf(p.start), p]));
   const max = Math.max(0, ...points.map(totalOf));
@@ -77,7 +77,7 @@ export function CalendarView({
       <div className="hist-calendar">
         {days.slice(0, 7).map((day) => (
           <span key={day} className="weekday">
-            {new Intl.DateTimeFormat(isZh ? 'zh-CN' : 'en', { weekday: 'short', timeZone: 'UTC' }).format(
+            {new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }).format(
               new Date(`${day}T00:00:00Z`),
             )}
           </span>
@@ -87,7 +87,7 @@ export function CalendarView({
           const point = byDay.get(day);
           const total = totalOf(point);
           const hover = (e: { currentTarget: Element }) =>
-            tip.show(e.currentTarget, formatDay(day, isZh, true), point);
+            tip.show(e.currentTarget, formatDay(day, lang, true), point);
           return (
             <button
               key={day}
@@ -96,7 +96,7 @@ export function CalendarView({
               data-level={heatLevel(total, max)}
               disabled={day > today}
               aria-pressed={day === selected}
-              aria-label={`${formatDay(day, isZh, true)}: ${formatBytes(total)}`}
+              aria-label={`${formatDay(day, lang, true)}: ${formatBytes(total)}`}
               onClick={() => onSelect(day)}
               onMouseEnter={hover}
               onFocus={hover}
@@ -127,7 +127,7 @@ export function HoursView({
   selected?: string;
   onSelect: (point: HistoryPoint) => void;
 }) {
-  const { isZh } = useI18n();
+  const { lang } = useI18n();
   const tip = useTip();
   const cells = new Map<string, HistoryPoint>();
   for (const p of points) cells.set(p.start.slice(0, 13), p);
@@ -147,12 +147,12 @@ export function HoursView({
         {days.map((day, i) => (
           <Fragment key={day}>
             <span className="row-label">
-              {(days.length - 1 - i) % every === 0 ? formatDay(day, isZh) : ''}
+              {(days.length - 1 - i) % every === 0 ? formatDay(day, lang) : ''}
             </span>
             {HOURS.map((h) => {
               const id = `${day}T${two(h)}`;
               const point = cells.get(id);
-              const title = `${formatDay(day, isZh, true)} ${two(h)}:00`;
+              const title = `${formatDay(day, lang, true)} ${two(h)}:00`;
               if (!point) {
                 return (
                   <span
@@ -186,7 +186,7 @@ export function HoursView({
   );
 }
 export function DayBars({ date, points }: { date: string; points: HistoryPoint[] }) {
-  const { isZh } = useI18n();
+  const { lang } = useI18n();
   const tip = useTip();
   const byHour = new Map(points.map((p) => [hourOf(p.start), p]));
   const max = niceMax(Math.max(0, ...points.map(totalOf)));
@@ -201,7 +201,7 @@ export function DayBars({ date, points }: { date: string; points: HistoryPoint[]
               key={h}
               className="slot"
               onMouseEnter={(e) =>
-                tip.show(e.currentTarget, `${formatDay(date, isZh)} ${two(h)}:00`, point)
+                tip.show(e.currentTarget, `${formatDay(date, lang)} ${two(h)}:00`, point)
               }
             >
               <div className="bar">
@@ -235,7 +235,7 @@ export function LineView({
   step: HistoryStep;
   onSelect: (point: HistoryPoint) => void;
 }) {
-  const { isZh, tr } = useI18n();
+  const { lang, t } = useI18n();
   const tip = useTip();
   const [width, setWidth] = useState(800);
   const [hover, setHover] = useState<number | null>(null);
@@ -269,7 +269,7 @@ export function LineView({
     tip.setTip({
       x: x(i) + (x(i) > width / 2 ? -90 : 90),
       y: 130,
-      title: formatSlot(points[i].start, step, isZh),
+      title: formatSlot(points[i].start, step, lang),
       point: points[i],
     });
   };
@@ -294,23 +294,23 @@ export function LineView({
     <div className="hist-chart" ref={tip.ref}>
       <div className="legend">
         <span>
-          <i className="dot down" /> {tr('下载', 'Download')}
+          <i className="dot down" /> {t('Download')}
         </span>
         <span>
-          <i className="dot up" /> {tr('上传', 'Upload')}
+          <i className="dot up" /> {t('Upload')}
         </span>
       </div>
       <div
         className="hist-line"
         role="slider"
         tabIndex={0}
-        aria-label={tr('流量历史', 'Traffic history')}
+        aria-label={t('Traffic history')}
         aria-valuemin={0}
         aria-valuemax={points.length - 1}
         aria-valuenow={hover ?? points.length - 1}
         aria-valuetext={
           hover !== null && points[hover]
-            ? `${formatSlot(points[hover].start, step, isZh)}: ↓ ${formatBytes(points[hover].download)}, ↑ ${formatBytes(points[hover].upload)}`
+            ? `${formatSlot(points[hover].start, step, lang)}: ↓ ${formatBytes(points[hover].download)}, ↑ ${formatBytes(points[hover].upload)}`
             : undefined
         }
         onMouseMove={move}
@@ -342,8 +342,8 @@ export function LineView({
               textAnchor={n === 0 ? 'start' : n === ticks.length - 1 ? 'end' : 'middle'}
             >
               {step === '1d'
-                ? formatDay(dateOf(points[i].start), isZh)
-                : formatSlot(points[i].start, step, isZh)}
+                ? formatDay(dateOf(points[i].start), lang)
+                : formatSlot(points[i].start, step, lang)}
             </text>
           ))}
           {points.length > 1 ? (

@@ -6,7 +6,7 @@ import { useI18n } from '~/i18n';
 import { apiConfigAtom, attempt } from '~/store/app';
 
 export function RuleDialog({ rule = '', note = '', onClose, onDone }: { rule?: string; note?: string; onClose: () => void; onDone?: () => void }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [text, setText] = useState(rule);
   const [slots, setSlots] = useState<string[]>([]);
@@ -36,7 +36,7 @@ export function RuleDialog({ rule = '', note = '', onClose, onDone }: { rule?: s
           note: memo.trim() || undefined,
           enabled: true,
         }),
-      tr('规则已添加', 'Rule added'),
+      t('Rule added'),
     );
     setBusy(false);
     if (!ok) return;
@@ -46,36 +46,36 @@ export function RuleDialog({ rule = '', note = '', onClose, onDone }: { rule?: s
 
   return (
     <Modal
-      title={tr('添加规则', 'Add a rule')}
+      title={t('Add a rule')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>{tr('取消', 'Cancel')}</Button>
+          <Button onClick={onClose}>{t('Cancel')}</Button>
           <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void submit()}>
-            {tr('添加', 'Add')}
+            {t('Add')}
           </Button>
         </>
       }
     >
       <div className="stack">
-        <Field label={tr('规则：类型,内容,出口', 'Rule: type,value,target')}>
+        <Field label={t('Rule: type,value,target')}>
           <input className="input mono" placeholder="DOMAIN-SUFFIX,example.com,DIRECT" value={text} onChange={(e) => setText(e.target.value)} />
         </Field>
         <div className="pair">
-          <Field label={tr('插入位置', 'Slot')}>
+          <Field label={t('Slot')}>
             <Select
               className="wide"
-              label={tr('插入位置', 'Position')}
+              label={t('Position')}
               value={slot}
               onChange={setSlot}
               options={(slots.length ? slots : ['default']).map((s) => ({ value: s, label: s }))}
             />
           </Field>
-          <Field label={tr('优先级，小的在前', 'Priority, lower first')}>
+          <Field label={t('Priority, lower first')}>
             <input className="input num" type="number" value={priority} onChange={(e) => setPriority(e.target.value)} />
           </Field>
         </div>
-        <Field label={tr('备注（可不填）', 'Note (optional)')}>
+        <Field label={t('Note (optional)')}>
           <input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
         </Field>
       </div>

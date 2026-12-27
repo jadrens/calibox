@@ -15,6 +15,7 @@ use crate::core::compiler::{
     compile_profile, compile_profile_for_os, controller_base_url, needs_profile_conversion,
 };
 use crate::error::{AppError, AppResult};
+use crate::i18n::{tr, Language};
 use crate::platform;
 use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
@@ -282,7 +283,7 @@ async fn check_config(
     binary: &Path,
     config_path: &Path,
 ) -> AppResult<()> {
-    let is_zh = state.settings.lock().await.language.starts_with("zh");
+    let language = Language::from_setting(&state.settings.lock().await.language);
     let failed = |e| AppError::Core(format!("Failed to execute calibox-core --check: {e}"));
     let mut cmd = AsyncCommand::new(binary);
     cmd.arg("-d")
@@ -308,11 +309,11 @@ async fn check_config(
         return Ok(());
     }
     let detail = check_error_detail(&stderr, &stdout);
-    Err(AppError::Core(if is_zh {
-        format!("配置检查未通过：{detail}")
-    } else {
-        format!("Configuration check failed: {detail}")
-    }))
+    Err(AppError::Core(tr(
+        language,
+        "Configuration check failed: {0}",
+        &[&detail],
+    )))
 }
 
 /// Missing privileges are not a mistake in the profile. The app asks for them when the core starts.
@@ -380,7 +381,12 @@ fn listen_addresses(config: &str) -> Vec<String> {
 }
 
 /// Explains why the core stopped, from what it wrote to the log after `log_start`.
-fn exit_reason(log_path: &Path, log_start: u64, config: &str, is_zh: bool) -> Option<String> {
+fn exit_reason(
+    log_path: &Path,
+    log_start: u64,
+    config: &str,
+    language: Language,
+) -> Option<String> {
     let log = std::fs::read(log_path).ok()?;
     let log = String::from_utf8_lossy(log.get(log_start as usize..).unwrap_or(&log)).into_owned();
     if !log.lines().any(|line| line.starts_with("Error: ")) {
@@ -388,11 +394,7 @@ fn exit_reason(log_path: &Path, log_start: u64, config: &str, is_zh: bool) -> Op
     }
     let detail = check_error_detail(&log, "");
     if !detail.contains("os error 98") && !detail.contains("os error 10048") {
-        return Some(if is_zh {
-            format!("内核启动失败：{detail}")
-        } else {
-            format!("The core failed to start: {detail}")
-        });
+        return Some(tr(language, "The core failed to start: {0}", &[&detail]));
     }
     let busy: Vec<String> = listen_addresses(config)
         .into_iter()
@@ -404,13 +406,13 @@ fn exit_reason(log_path: &Path, log_start: u64, config: &str, is_zh: bool) -> Op
     let busy = if busy.is_empty() {
         detail
     } else {
-        busy.join(if is_zh { "、" } else { ", " })
+        busy.join(", ")
     };
-    Some(if is_zh {
-        format!("端口被其他程序占用：{busy}。请先退出占用它的程序（可能是另一个 calibox），或在配置中更换端口")
-    } else {
-        format!("Another program is using: {busy}. Quit it first (it may be another calibox), or change the port in the profile")
-    })
+    Some(tr(
+        language,
+        "Another program is using: {0}. Quit it first (it may be another calibox), or change the port in the profile",
+        &[&busy],
+    ))
 }
 
 async fn wait_for_controller_ready(
@@ -643,11 +645,11 @@ async fn start_service_with_profile(
     };
     let controller = start_service_and_find_controller(&[own, profile_controller.clone()]).await?;
     push_payload_reload(&controller, yaml).await.map_err(|e| {
-        AppError::Core(if settings.language.starts_with("zh") {
-            format!("Windows 服务已启动，但没有接受这个配置：{e}")
-        } else {
-            format!("The Windows service started, but it did not accept the profile: {e}")
-        })
+        AppError::Core(tr(
+            Language::from_setting(&settings.language),
+            "The Windows service started, but it did not accept the profile: {0}",
+            &[&e.to_string()],
+        ))
     })
 }
 
@@ -815,7 +817,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
                 &log_path,
                 log_start,
                 &compiled.yaml,
-                settings.language.starts_with("zh"),
+                Language::from_setting(&settings.language),
             )
             .unwrap_or(fallback);
             let _ = std::fs::remove_file(state.paths.core_pid_file());
@@ -1035,7 +1037,7 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
 mod check_tests {
     use super::{
         check_error_detail, exit_reason, geodata_download, without_privilege_errors,
-        GeodataDownload,
+        GeodataDownload, Language,
     };
 
     #[test]
@@ -1054,7 +1056,7 @@ mod check_tests {
         let log = std::env::temp_dir().join(format!("calibox-log-{}", uuid::Uuid::new_v4()));
         std::fs::write(&log, "Error: old\nError: Address in use (os error 98)\n").unwrap();
         let config = format!("api:\n  listen: {address}\n");
-        let reason = exit_reason(&log, 11, &config, false).unwrap();
+        let reason = exit_reason(&log, 11, &config, Language::from_setting("en-US")).unwrap();
         std::fs::remove_file(&log).unwrap();
         assert!(reason.contains(&address), "{reason}");
     }

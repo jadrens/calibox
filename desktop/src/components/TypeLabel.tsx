@@ -35,12 +35,12 @@ const ICONS: [RegExp, LucideIcon][] = [
 ];
 
 export function TypeLabel({ type }: { type: string | undefined }) {
-  const { isZh } = useI18n();
+  const { t } = useI18n();
   const Icon = ICONS.find(([re]) => re.test((type ?? '').toLowerCase()))?.[1];
   return (
     <>
       {Icon && <Icon size={12} aria-hidden="true" />}
-      <span className="clip">{formatProxyType(type, isZh)}</span>
+      <span className="clip">{formatProxyType(type, t)}</span>
     </>
   );
 }

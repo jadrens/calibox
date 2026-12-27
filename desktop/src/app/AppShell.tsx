@@ -63,7 +63,7 @@ const PAGES: Record<AppTab, ComponentType> = {
 const isMode = (value: string): value is OutboundMode => ['rule', 'global', 'direct'].includes(value);
 
 function useBackendState() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const setSettings = useSetAtom(appSettingsAtom);
   const setStatus = useSetAtom(coreStatusAtom);
   const setProxy = useSetAtom(systemProxyStatusAtom);
@@ -73,8 +73,8 @@ function useBackendState() {
   const setLinks = useSetAtom(pendingDeepLinkQueueAtom);
   const setProfiles = useSetAtom(profilesAtom);
   const setGeodata = useSetAtom(geodataDownloadAtom);
-  const text = useRef(tr);
-  text.current = tr;
+  const text = useRef(t);
+  text.current = t;
 
   const loadProfiles = () => tauriApi.listProfiles().then((list) => setProfiles(list ?? []), () => setProfiles((prev) => prev ?? []));
   const loadStatus = () => tauriApi.getCoreStatus().then(setStatus, () => {});
@@ -114,7 +114,8 @@ function useBackendState() {
     track(
       tauriApi.onTrayCopyProxyEnv(({ command }) => {
         void navigator.clipboard?.writeText(command).catch(() => {});
-        notify(text.current('已复制终端代理命令', 'Terminal proxy command copied'), 'success');
+        const t = text.current;
+        notify(t('Terminal proxy command copied'), 'success');
       }),
     );
 
@@ -135,28 +136,25 @@ function useBackendState() {
 }
 
 function useDnsLeakNotice() {
-  const { tr, isZh } = useI18n();
+  const { t, lang } = useI18n();
   const windows = useAtomValue(platformInfoAtom)?.platform === 'windows';
   const running = useAtomValue(coreStatusAtom).state === 'running';
   const proxy = useAtomValue(systemProxyStatusAtom).enabled;
   const tun = useAtomValue(tunStatusAtom).enabled;
   const proxyOnly = windows && running && proxy && !tun;
-  const text = useRef({ tr, isZh });
-  text.current = { tr, isZh };
+  const text = useRef({ t, lang });
+  text.current = { t, lang };
 
   useEffect(() => {
     if (!proxyOnly) return;
     const timer = window.setTimeout(
       () => {
-        const { tr, isZh } = text.current;
+        const { t, lang } = text.current;
         notify(
-          tr(
-            '当前只开启了系统代理，部分应用的 DNS 查询可能泄漏。开启 TUN 可以防止。',
-            'Only the system proxy is on, so some apps may leak DNS queries. Turn on TUN to prevent this.',
-          ),
+          t('Only the system proxy is on, so some apps may leak DNS queries. Turn on TUN to prevent this.'),
           'info',
           9000,
-          { label: tr('为什么', 'Why'), open: () => attempt(() => tauriApi.openDnsLeakDocs(isZh)) },
+          { label: t('Why'), open: () => attempt(() => tauriApi.openDnsLeakDocs(lang.startsWith('zh'))) },
         );
       },
       1500,
@@ -217,19 +215,18 @@ function useLiveData() {
 }
 
 function useTheme() {
-  const { isZh } = useI18n();
+  const { lang } = useI18n();
   const { themeMode, accentPreset, pureBlack, customAccentHex } = useAtomValue(appSettingsAtom);
   const [, rerender] = useState(0);
   useEffect(() => {
-    document.documentElement.lang = isZh ? 'zh-CN' : 'en';
-  }, [isZh]);
+    document.documentElement.lang = lang;
+  }, [lang]);
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const sync = () => {
-      applyThemePalette(accentPreset, themeMode === 'dark' || (themeMode === 'system' && media.matches), {
-        pureBlack,
-        customAccentHex,
-      });
+      const dark = themeMode === 'dark' || (themeMode === 'system' && media.matches);
+      const { surfaceContainer, onSurface } = applyThemePalette(accentPreset, dark, { pureBlack, customAccentHex });
+      void tauriApi.setWindowTheme(themeMode, surfaceContainer, onSurface).catch(() => {});
       rerender((n) => n + 1);
     };
     sync();
@@ -268,7 +265,7 @@ function useShortcuts() {
 }
 
 function DeepLinkDialog() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const [queue, setQueue] = useAtom(pendingDeepLinkQueueAtom);
   const setTab = useSetAtom(activeTabAtom);
   const hasProfile = Boolean(useAtomValue(coreStatusAtom).activeProfileId);
@@ -282,14 +279,14 @@ function DeepLinkDialog() {
     const profile = await attempt(
       () =>
         tauriApi.createSubscriptionProfile({
-          name: name.trim() || tr('导入的订阅', 'Imported subscription'),
+          name: name.trim() || t('Imported subscription'),
           url: link?.url ?? '',
           downloadProxy: { mode: 'direct' },
           updateIntervalHours: 24,
           autoUpdate: true,
           activate: !hasProfile,
         }),
-      tr('订阅已导入', 'Subscription imported'),
+      t('Subscription imported'),
     );
     setBusy(false);
     if (!profile) return;
@@ -301,22 +298,22 @@ function DeepLinkDialog() {
   return (
     <AnimatePresence>
     {link && <Modal
-      title={tr('导入这个订阅？', 'Import this subscription?')}
+      title={t('Import this subscription?')}
       onClose={close}
       footer={
         <>
           <Button disabled={busy} onClick={close}>
-            {tr('取消', 'Cancel')}
+            {t('Cancel')}
           </Button>
           <Button kind="primary" disabled={busy} onClick={() => void confirm()}>
-            {busy ? tr('正在导入…', 'Importing…') : tr('导入', 'Import')}
+            {busy ? t('Importing…') : t('Import')}
           </Button>
         </>
       }
     >
       <div className="stack">
-        <p className="muted">{tr('请求来自其他程序，确认来源可信再导入。', 'Another program asked for this. Import it only if you trust the source.')}</p>
-        <Field label={tr('名称', 'Name')}>
+        <p className="muted">{t('Another program asked for this. Import it only if you trust the source.')}</p>
+        <Field label={t('Name')}>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div className="code">{link.url}</div>

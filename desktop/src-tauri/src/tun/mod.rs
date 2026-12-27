@@ -3,6 +3,7 @@ use tauri::{AppHandle, Emitter};
 use crate::core::compiler::default_tun_stack_for_os;
 use crate::core::manager;
 use crate::error::{AppError, AppResult};
+use crate::i18n::Language;
 use crate::platform;
 use crate::settings;
 use crate::state::{AppState, TunPrivilegeRequest, TunStatus};
@@ -67,7 +68,7 @@ pub async fn request_privilege(app: &AppHandle, state: &AppState, request: TunPr
 
 pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
     let settings_snap = state.settings.lock().await.clone();
-    let is_zh = settings_snap.language.starts_with("zh");
+    let language = Language::from_setting(&settings_snap.language);
     let listen_addr = format!(
         "{}:{}",
         settings_snap.controller_host.trim(),
@@ -82,7 +83,7 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
     })
     .await
     .map_err(|e| AppError::Platform(format!("Privilege task failed: {e}")))?
-    .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
+    .map_err(|e| AppError::Platform(e.localized_message(language)))?;
 
     let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
@@ -95,14 +96,14 @@ pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<
     }
 
     let settings_snap = state.settings.lock().await.clone();
-    let is_zh = settings_snap.language.starts_with("zh");
+    let language = Language::from_setting(&settings_snap.language);
     let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()).ok();
 
     let caps =
         tokio::task::spawn_blocking(move || platform::remove_core_privileges(binary.as_deref()))
             .await
             .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
-            .map_err(|e| AppError::Platform(e.localized_message(is_zh)))?;
+            .map_err(|e| AppError::Platform(e.localized_message(language)))?;
 
     let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);

@@ -354,7 +354,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            language: "zh-CN".to_string(),
+            language: "system".to_string(),
             theme_mode: "system".to_string(),
             accent_preset: "calibox".to_string(),
             pure_black: false,

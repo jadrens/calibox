@@ -25,6 +25,37 @@ use super::{
 };
 
 pub const PLATFORM_NAME: &str = "windows";
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        window: isize,
+        attribute: u32,
+        value: *const std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+
+/// Colors the title bar like the page below it. Before Windows 11 this does nothing.
+pub fn color_title_bar(window: isize, background: &str, text: &str) {
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_TEXT_COLOR: u32 = 36;
+    let set = |attribute: u32, color: &str| {
+        // `#rrggbb` becomes 0x00bbggrr.
+        let Ok(rgb) = u32::from_str_radix(color.trim_start_matches('#'), 16) else {
+            return;
+        };
+        let bgr = (rgb & 0xff) << 16 | (rgb & 0xff00) | (rgb >> 16) & 0xff;
+        // SAFETY: `value` points to a COLORREF of the given size, which is only read.
+        unsafe {
+            DwmSetWindowAttribute(window, attribute, (&raw const bgr).cast(), 4);
+        }
+    };
+    set(DWMWA_CAPTION_COLOR, background);
+    set(DWMWA_BORDER_COLOR, background);
+    set(DWMWA_TEXT_COLOR, text);
+}
 pub const CORE_BINARY_NAME: &str = "calibox-core.exe";
 pub const CORE_SERVICE_NAME: &str = "calibox-core";
 

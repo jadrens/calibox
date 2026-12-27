@@ -8,7 +8,7 @@ import { attempt, coreStatusAtom, platformInfoAtom, tunStatusAtom } from '~/stor
 import type { TunPrivilegeRequest } from '~/types/ipc';
 
 export function TunDialog() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const running = useAtomValue(coreStatusAtom).state === 'running';
   const windows = useAtomValue(platformInfoAtom)?.platform === 'windows';
   const setStatus = useSetAtom(coreStatusAtom);
@@ -68,38 +68,32 @@ export function TunDialog() {
   return (
     <AnimatePresence>
     {request && <Modal
-      title={tr('TUN 需要管理员授权', 'TUN needs administrator approval')}
+      title={t('TUN needs administrator approval')}
       onClose={() => !busy && setRequest(null)}
       footer={
         <>
           <Button disabled={busy} onClick={() => setRequest(null)}>
-            {tr('取消', 'Cancel')}
+            {t('Cancel')}
           </Button>
           {start && (
             <Button disabled={busy} onClick={() => void run(withoutTun)}>
-              {tr('关闭 TUN 并启动', 'Turn TUN off and start')}
+              {t('Turn TUN off and start')}
             </Button>
           )}
           <Button kind="primary" disabled={busy} onClick={() => void run(authorize)}>
             {busy
-              ? tr('请稍候…', 'Please wait…')
+              ? t('Please wait…')
               : start
-                ? tr('授权并启动', 'Authorize and start')
-                : tr('授权并开启', 'Authorize and turn on')}
+                ? t('Authorize and start')
+                : t('Authorize and turn on')}
           </Button>
         </>
       }
     >
       <p>
         {windows
-          ? tr(
-              'TUN 用虚拟网卡接管全部流量。授权后会安装一个后台服务来运行内核，只需授权一次，内核更新后要再授权。',
-              'TUN routes all traffic through a virtual adapter. Approving installs a background service that runs the core. You approve once, and again after a core update.',
-            )
-          : tr(
-              'TUN 用虚拟网卡接管全部流量。授权后内核会获得管理网络的权限，只需输入一次密码，内核更新后要再授权。',
-              'TUN routes all traffic through a virtual adapter. Approving lets the core manage the network. You enter your password once, and again after a core update.',
-            )}
+          ? t('TUN routes all traffic through a virtual adapter. Approving installs a background service that runs the core. You approve once, and again after a core update.')
+          : t('TUN routes all traffic through a virtual adapter. Approving lets the core manage the network. You enter your password once, and again after a core update.')}
       </p>
     </Modal>}
     </AnimatePresence>

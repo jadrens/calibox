@@ -5,6 +5,7 @@ import {
   FileText,
   Globe,
   House,
+  Languages,
   LogOut,
   Moon,
   Network,
@@ -21,32 +22,36 @@ import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
-import { useI18n } from '~/i18n';
+import { LANGUAGES, msg, useI18n } from '~/i18n';
 import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, type AppTab } from '~/store/app';
 import { formatDuration } from '~/utils/format';
 import { useCore } from './useCore';
 
-export const NAV: Array<{ id: AppTab; zh: string; en: string; icon: typeof Activity }> = [
-  { id: 'overview', zh: '首页', en: 'Home', icon: House },
-  { id: 'proxies', zh: '节点', en: 'Nodes', icon: Globe },
-  { id: 'profiles', zh: '配置', en: 'Profiles', icon: FileText },
-  { id: 'connections', zh: '连接', en: 'Connections', icon: Network },
-  { id: 'rules', zh: '规则', en: 'Rules', icon: Route },
-  { id: 'logs', zh: '日志', en: 'Logs', icon: ScrollText },
-  { id: 'stats', zh: '统计', en: 'Statistics', icon: BarChart3 },
-  { id: 'capture', zh: '抓包', en: 'Capture', icon: Radar },
-  { id: 'settings', zh: '设置', en: 'Settings', icon: Settings },
+export const NAV: Array<{ id: AppTab; name: string; icon: typeof Activity }> = [
+  { id: 'overview', name: msg('Home'), icon: House },
+  { id: 'proxies', name: msg('Nodes'), icon: Globe },
+  { id: 'profiles', name: msg('Profiles'), icon: FileText },
+  { id: 'connections', name: msg('Connections'), icon: Network },
+  { id: 'rules', name: msg('Rules'), icon: Route },
+  { id: 'logs', name: msg('Logs'), icon: ScrollText },
+  { id: 'stats', name: msg('Statistics'), icon: BarChart3 },
+  { id: 'capture', name: msg('Capture'), icon: Radar },
+  { id: 'settings', name: msg('Settings'), icon: Settings },
 ];
 
+/** Pages about traffic and about the app itself stand apart from what is used most. */
+const GROUP_STARTS = new Set<AppTab>(['connections', 'settings']);
+const mac = navigator.userAgent.includes('Mac');
+
 function Uptime({ startedAt }: { startedAt: string | null }) {
-  const { isZh } = useI18n();
+  const { t } = useI18n();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   if (!startedAt) return null;
-  return formatDuration(Math.max(0, (now - Date.parse(startedAt)) / 1000), isZh);
+  return formatDuration(Math.max(0, (now - Date.parse(startedAt)) / 1000), t);
 }
 
 function Tile({ on, icon, label, hint, disabled, onChange }: {
@@ -67,7 +72,7 @@ function Tile({ on, icon, label, hint, disabled, onChange }: {
 }
 
 export function Sidebar() {
-  const { tr } = useI18n();
+  const { t, lang } = useI18n();
   const core = useCore();
   const { status, running, busy, proxy, tun } = core;
   const [tab, setTab] = useAtom(activeTabAtom);
@@ -76,27 +81,40 @@ export function Sidebar() {
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   const stateText = {
-    running: tr('运行中', 'Running'),
-    starting: tr('正在启动', 'Starting'),
-    stopping: tr('正在停止', 'Stopping'),
-    error: tr('启动失败', 'Failed'),
-    stopped: tr('未运行', 'Stopped'),
+    running: t('Running'),
+    starting: t('Starting'),
+    stopping: t('Stopping'),
+    error: t('Failed'),
+    stopped: t('Stopped'),
   }[status.state];
   const dot = status.state === 'starting' || status.state === 'stopping' ? 'busy' : status.state;
   const dark = document.documentElement.dataset.theme === 'dark';
-  const action = running ? tr('停止', 'Stop') : status.state === 'error' ? tr('点这里重试', 'Click to retry') : tr('点这里启动', 'Click to start');
+  const action = running ? t('Stop') : status.state === 'error' ? t('Click to retry') : t('Click to start');
+
+  const save = (change: Partial<typeof settings>) =>
+    void attempt(async () => setSettings(await tauriApi.updateAppSettings({ ...settings, ...change })));
+  const openLanguageMenu = (e: React.MouseEvent) =>
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [{ id: 'system', name: t('Follow system') }, ...LANGUAGES].map(({ id, name }) => ({
+        label: name,
+        checked: id === (settings.language === 'system' ? 'system' : lang),
+        run: () => save({ language: id }),
+      })),
+    });
 
   const openLeaveMenu = (e: React.MouseEvent) =>
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: tr('隐藏到托盘', 'Hide to tray'), run: tauriApi.hideToTray },
-        { label: tr('轻量模式：关闭界面，释放内存', 'Light mode: close the window, free memory'), run: tauriApi.enterLightweightMode },
+        { label: t('Hide to tray'), run: tauriApi.hideToTray },
+        { label: t('Light mode: close the window, free memory'), run: tauriApi.enterLightweightMode },
         ...(running
-          ? [{ label: tr('脱机模式：退出程序，内核继续运行', 'Detached mode: quit, keep the core running'), run: () => tauriApi.quitApp(true) }]
+          ? [{ label: t('Detached mode: quit, keep the core running'), run: () => tauriApi.quitApp(true) }]
           : []),
-        { label: running ? tr('退出并停止内核', 'Quit and stop the core') : tr('退出', 'Quit'), danger: true, run: () => tauriApi.quitApp(false) },
+        { label: running ? t('Quit and stop the core') : t('Quit'), danger: true, run: () => tauriApi.quitApp(false) },
       ],
     });
 
@@ -118,7 +136,7 @@ export function Sidebar() {
           <small className="num clip">{running ? <Uptime startedAt={status.startedAt} /> : !busy && action}</small>
         </div>
         {running && (
-          <Button kind="quiet" icon={tr('重启内核', 'Restart the core')} disabled={busy} onClick={() => void core.restart()}>
+          <Button kind="quiet" icon={t('Restart the core')} disabled={busy} onClick={() => void core.restart()}>
             <RotateCcw size={16} />
           </Button>
         )}
@@ -128,8 +146,8 @@ export function Sidebar() {
         <Tile
           on={proxy.enabled}
           icon={<Globe size={18} />}
-          label={tr('系统代理', 'Proxy')}
-          hint={proxy.enabled ? (running ? tr('已开启', 'On') : tr('启动后生效', 'On after start')) : tr('已关闭', 'Off')}
+          label={t('Proxy')}
+          hint={proxy.enabled ? (running ? t('On') : t('On after start')) : t('Off')}
           disabled={busy}
           onChange={(v) => void core.setProxy(v)}
         />
@@ -139,14 +157,14 @@ export function Sidebar() {
           label="TUN"
           hint={
             !tun.supported
-              ? tr('不支持', 'Unavailable')
+              ? t('Unavailable')
               : tun.enabled && !tun.privilegeReady
-                ? tr('还没有授权', 'Not authorized')
+                ? t('Not authorized')
                 : tun.enabled
                   ? running
-                    ? tr('已开启', 'On')
-                    : tr('启动后生效', 'On after start')
-                  : tr('已关闭', 'Off')
+                    ? t('On')
+                    : t('On after start')
+                  : t('Off')
           }
           disabled={busy || !tun.supported}
           onChange={(v) => void core.setTun(v)}
@@ -154,28 +172,29 @@ export function Sidebar() {
       </div>
       <Segmented
         value={core.mode}
-        label={tr('分流模式', 'Routing mode')}
+        label={t('Routing mode')}
         onChange={(m) => void core.setMode(m)}
         options={[
-          { value: 'rule', label: tr('规则', 'Rule') },
-          { value: 'global', label: tr('全局', 'Global') },
-          { value: 'direct', label: tr('直连', 'Direct') },
+          { value: 'rule', label: t('Rule') },
+          { value: 'global', label: t('Global') },
+          { value: 'direct', label: t('Direct') },
         ]}
       />
 
-      <nav className="nav" aria-label={tr('页面', 'Pages')}>
-        {NAV.map(({ id, zh, en, icon: Icon }) => (
+      <nav className="nav" aria-label={t('Pages')}>
+        {NAV.map(({ id, name, icon: Icon }, i) => (
           <button
             key={id}
             type="button"
-            className={`app-nav-item ${tab === id ? 'active' : ''}`}
+            className={`app-nav-item ${tab === id ? 'active' : ''} ${GROUP_STARTS.has(id) ? 'group-start' : ''}`}
+            title={`${t(name)} (${mac ? '⌘' : 'Ctrl+'}${i + 1})`}
             aria-current={tab === id ? 'page' : undefined}
             onClick={() => setTab(id)}
           >
             {tab === id && <motion.i layoutId="nav" className="nav-pill" />}
             <Icon size={18} />
-            <span className="grow">{tr(zh, en)}</span>
-            {id === 'capture' && capturing && <Tag tone="warning">{tr('进行中', 'On')}</Tag>}
+            <span className="grow">{t(name)}</span>
+            {id === 'capture' && capturing && <Tag tone="warning">{t('Active')}</Tag>}
           </button>
         ))}
       </nav>
@@ -183,14 +202,15 @@ export function Sidebar() {
       <div className="side-foot">
         <Button
           kind="quiet"
-          icon={dark ? tr('换成浅色', 'Use light theme') : tr('换成深色', 'Use dark theme')}
-          onClick={() =>
-            void attempt(async () => setSettings(await tauriApi.updateAppSettings({ ...settings, themeMode: dark ? 'light' : 'dark' })))
-          }
+          icon={dark ? t('Use light theme') : t('Use dark theme')}
+          onClick={() => save({ themeMode: dark ? 'light' : 'dark' })}
         >
           {dark ? <Sun size={17} /> : <Moon size={17} />}
         </Button>
-        <Button kind="quiet" icon={tr('关闭或退出', 'Close or quit')} onClick={openLeaveMenu}>
+        <Button kind="quiet" icon={t('Language')} onClick={openLanguageMenu}>
+          <Languages size={17} />
+        </Button>
+        <Button kind="quiet" icon={t('Close or quit')} onClick={openLeaveMenu}>
           <LogOut size={17} />
         </Button>
         <span className="muted num clip" style={{ marginLeft: 'auto', fontSize: 11.5 }}>

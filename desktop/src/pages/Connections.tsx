@@ -17,7 +17,7 @@ type SortKey = 'time' | 'speed' | 'traffic';
 const hostOf = ({ metadata: m }: ConnectionItem) => m.sniffHost || m.host || m.destinationIP;
 
 export function ConnectionsPage() {
-  const { tr, isZh } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const [rows, setRows] = useState<Row[]>([]);
@@ -71,7 +71,7 @@ export function ConnectionsPage() {
     return list.sort((a, b) => value[sort](b) - value[sort](a)).slice(0, 200);
   }, [rows, search, sort]);
 
-  const title = tr('连接', 'Connections');
+  const title = t('Connections');
   if (!running) return <CoreStopped title={title} />;
 
   const close = (id: string) => {
@@ -90,9 +90,9 @@ export function ConnectionsPage() {
     });
   };
   const ruleText = (c: Row) => [c.rule, c.rulePayload].filter(Boolean).join(' · ') || '—';
-  const age = (c: Row) => formatDuration(Math.max(0, (now - Date.parse(c.start)) / 1000) || 0, isZh);
+  const age = (c: Row) => formatDuration(Math.max(0, (now - Date.parse(c.start)) / 1000) || 0, t);
   const heading = (key: SortKey, label: string) => (
-    <button type="button" className={sort === key ? 'on' : ''} title={tr('按这一列排序', 'Sort by this column')} onClick={() => setSort(key)}>
+    <button type="button" className={sort === key ? 'on' : ''} title={t('Sort by this column')} onClick={() => setSort(key)}>
       {label}
       {sort === key && ' ↓'}
     </button>
@@ -105,10 +105,10 @@ export function ConnectionsPage() {
       tools={
         <>
           <span className="muted num wide-only">
-            {tr(`${rows.length} 个`, `${rows.length} open`)} · ↓ {formatBytes(totals.down)} · ↑ {formatBytes(totals.up)}
+            {t('{0} open', rows.length)} · ↓ {formatBytes(totals.down)} · ↑ {formatBytes(totals.up)}
           </span>
-          <SearchBox value={search} placeholder={tr('域名、程序、节点', 'Host, app or node')} onChange={setSearch} />
-          <Button icon={paused ? tr('继续刷新', 'Resume') : tr('暂停刷新', 'Pause')} onClick={() => setPaused((v) => !v)}>
+          <SearchBox value={search} placeholder={t('Host, app or node')} onChange={setSearch} />
+          <Button icon={paused ? t('Resume') : t('Pause')} onClick={() => setPaused((v) => !v)}>
             {paused ? <Play size={14} /> : <Pause size={14} />}
           </Button>
           <Button
@@ -116,36 +116,36 @@ export function ConnectionsPage() {
             disabled={rows.length === 0}
             onClick={() =>
               askConfirm({
-                title: tr('断开全部连接？', 'Close all connections?'),
-                body: tr(`共 ${rows.length} 个，正在进行的下载会中断。`, `${rows.length} open. Downloads in progress will stop.`),
-                action: tr('全部断开', 'Close all'),
+                title: t('Close all connections?'),
+                body: t('{0} open. Downloads in progress will stop.', rows.length),
+                action: t('Close all'),
                 run: () => attempt(() => caliboxApi.closeAllConnections(api)),
               })
             }
           >
-            {tr('全部断开', 'Close all')}
+            {t('Close all')}
           </Button>
         </>
       }
     >
       {shown.length === 0 ? (
-        <Empty title={search ? tr('没有符合条件的连接', 'No matching connection') : tr('现在没有连接', 'No open connections')} />
+        <Empty title={search ? t('No matching connection') : t('No open connections')} />
       ) : (
         <div className="scroll">
           <table className="table num">
             <thead>
               <tr>
-                <th style={{ width: '32%' }}>{tr('目标', 'Target')}</th>
-                <th>{tr('节点', 'Node')}</th>
-                <th className="wide-only">{tr('规则', 'Rule')}</th>
+                <th style={{ width: '32%' }}>{t('Target')}</th>
+                <th>{t('Node')}</th>
+                <th className="wide-only">{t('Rule')}</th>
                 <th className="right" style={{ width: 104 }}>
-                  {heading('speed', tr('速度', 'Speed'))}
+                  {heading('speed', t('Speed'))}
                 </th>
                 <th className="right" style={{ width: 96 }}>
-                  {heading('traffic', tr('流量', 'Traffic'))}
+                  {heading('traffic', t('Traffic'))}
                 </th>
                 <th className="right" style={{ width: 92 }}>
-                  {heading('time', tr('时长', 'Age'))}
+                  {heading('time', t('Age'))}
                 </th>
                 <th style={{ width: 44 }} />
               </tr>
@@ -176,7 +176,7 @@ export function ConnectionsPage() {
                   </td>
                   <td className="right muted">{age(c)}</td>
                   <td className="right" onClick={(e) => e.stopPropagation()}>
-                    <Button kind="quiet" small icon={tr('断开', 'Close')} onClick={() => close(c.id)}>
+                    <Button kind="quiet" small icon={t('Close connection')} onClick={() => close(c.id)}>
                       <X size={14} />
                     </Button>
                   </td>
@@ -201,30 +201,30 @@ export function ConnectionsPage() {
                   setSelected(null);
                 }}
               >
-                {tr('断开', 'Close connection')}
+                {t('Close connection')}
               </Button>
-              <Button onClick={() => makeRule(selected)}>{tr('为它添加规则', 'Add a rule for it')}</Button>
+              <Button onClick={() => makeRule(selected)}>{t('Add a rule for it')}</Button>
             </>
           }
         >
-          <KeyValue label={tr('程序', 'App')}>{selected.metadata.processPath || selected.metadata.process || '—'}</KeyValue>
-          <KeyValue label={tr('来源', 'Source')}>
+          <KeyValue label={t('App')}>{selected.metadata.processPath || selected.metadata.process || '—'}</KeyValue>
+          <KeyValue label={t('Source')}>
             {selected.metadata.sourceIP}:{selected.metadata.sourcePort}
           </KeyValue>
-          <KeyValue label={tr('目标地址', 'Destination')}>
+          <KeyValue label={t('Destination')}>
             {selected.metadata.destinationIP || selected.metadata.host}:{selected.metadata.destinationPort}
           </KeyValue>
-          <KeyValue label={tr('请求的域名', 'Requested host')}>{selected.metadata.host || '—'}</KeyValue>
-          <KeyValue label={tr('嗅探到的域名', 'Sniffed host')}>{selected.metadata.sniffHost || '—'}</KeyValue>
-          <KeyValue label={tr('入口', 'Inbound')}>
+          <KeyValue label={t('Requested host')}>{selected.metadata.host || '—'}</KeyValue>
+          <KeyValue label={t('Sniffed host')}>{selected.metadata.sniffHost || '—'}</KeyValue>
+          <KeyValue label={t('Inbound')}>
             {selected.metadata.network.toUpperCase()} · {selected.metadata.type}
           </KeyValue>
-          <KeyValue label={tr('命中规则', 'Rule')}>{ruleText(selected)}</KeyValue>
-          <KeyValue label={tr('经过', 'Route')}>{[...selected.chains].reverse().join(' → ')}</KeyValue>
-          <KeyValue label={tr('流量', 'Traffic')}>
+          <KeyValue label={t('Rule')}>{ruleText(selected)}</KeyValue>
+          <KeyValue label={t('Route')}>{[...selected.chains].reverse().join(' → ')}</KeyValue>
+          <KeyValue label={t('Traffic')}>
             ↓ {formatBytes(selected.download)} · ↑ {formatBytes(selected.upload)}
           </KeyValue>
-          <KeyValue label={tr('时长', 'Age')}>{age(selected)}</KeyValue>
+          <KeyValue label={t('Age')}>{age(selected)}</KeyValue>
         </Modal>
         )}
         {draft && <RuleDialog key="rule" {...draft} onClose={() => setDraft(null)} />}

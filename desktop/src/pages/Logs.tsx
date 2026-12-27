@@ -8,7 +8,7 @@ import { useI18n } from '~/i18n';
 import { attempt, logEntriesAtom, logLevelAtom, logPausedAtom } from '~/store/app';
 
 export function LogsPage() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { running } = useCore();
   const [entries, setEntries] = useAtom(logEntriesAtom);
   const [level, setLevel] = useAtom(logLevelAtom);
@@ -30,54 +30,54 @@ export function LogsPage() {
   const live = entries.filter((e) => !q || `${e.type}\n${e.payload}`.toLowerCase().includes(q));
   const file = lines.filter((l) => !q || l.toLowerCase().includes(q));
   const names: Record<string, string> = {
-    debug: tr('调试', 'DEBUG'),
-    info: tr('信息', 'INFO'),
-    warning: tr('警告', 'WARN'),
-    warn: tr('警告', 'WARN'),
-    error: tr('错误', 'ERROR'),
+    debug: t('DEBUG'),
+    info: t('INFO'),
+    warning: t('WARN'),
+    warn: t('WARN'),
+    error: t('ERROR'),
   };
   const colors: Record<string, string> = { error: 'var(--danger)', warning: 'var(--warning)', warn: 'var(--warning)' };
 
   return (
     <Page
       fill
-      title={tr('日志', 'Logs')}
+      title={t('Logs')}
       tools={
         <>
           <Segmented
             value={source}
-            label={tr('来源', 'Source')}
+            label={t('Source')}
             onChange={setSource}
             options={[
-              { value: 'live', label: tr('实时', 'Live') },
-              { value: 'file', label: tr('文件', 'File') },
+              { value: 'live', label: t('Live') },
+              { value: 'file', label: t('File') },
             ]}
           />
-          <SearchBox value={search} placeholder={tr('搜索日志', 'Search logs')} onChange={setSearch} />
+          <SearchBox value={search} placeholder={t('Search logs')} onChange={setSearch} />
           {source === 'live' ? (
             <>
               <Select
-                label={tr('级别', 'Level')}
+                label={t('Level')}
                 value={level}
                 onChange={setLevel}
                 options={[
-                  { value: 'debug', label: tr('全部', 'All') },
-                  { value: 'info', label: tr('信息以上', 'Info and up') },
-                  { value: 'warning', label: tr('警告以上', 'Warnings and up') },
-                  { value: 'error', label: tr('只看错误', 'Errors only') },
+                  { value: 'debug', label: t('All') },
+                  { value: 'info', label: t('Info and up') },
+                  { value: 'warning', label: t('Warnings and up') },
+                  { value: 'error', label: t('Errors only') },
                 ]}
               />
-              <Button icon={paused ? tr('继续', 'Resume') : tr('暂停', 'Pause')} onClick={() => setPaused((v) => !v)}>
+              <Button icon={paused ? t('Resume') : t('Pause')} onClick={() => setPaused((v) => !v)}>
                 {paused ? <Play size={14} /> : <Pause size={14} />}
               </Button>
               <Button disabled={entries.length === 0} onClick={() => setEntries([])}>
-                {tr('清空', 'Clear')}
+                {t('Clear')}
               </Button>
             </>
           ) : (
             <>
-              <Button onClick={() => void load()}>{tr('重新读取', 'Reload')}</Button>
-              <Button icon={tr('打开日志文件夹', 'Open log folder')} onClick={() => void attempt(() => tauriApi.openAppDir('logs'))}>
+              <Button onClick={() => void load()}>{t('Reload')}</Button>
+              <Button icon={t('Open log folder')} onClick={() => void attempt(() => tauriApi.openAppDir('logs'))}>
                 <FolderOpen size={14} />
               </Button>
             </>
@@ -88,8 +88,8 @@ export function LogsPage() {
       {source === 'live' ? (
         live.length === 0 ? (
           <Empty
-            title={running ? tr('还没有日志', 'No log entries yet') : tr('内核没有运行', 'The core is not running')}
-            hint={running ? undefined : tr('以前的日志在「文件」里。', 'Earlier logs are under File.')}
+            title={running ? t('No log entries yet') : t('The core is not running')}
+            hint={running ? undefined : t('Earlier logs are under File.')}
           />
         ) : (
           <div className="scroll">
@@ -103,7 +103,7 @@ export function LogsPage() {
           </div>
         )
       ) : file.length === 0 ? (
-        <Empty title={tr('日志文件是空的', 'The log file is empty')} />
+        <Empty title={t('The log file is empty')} />
       ) : (
         <div className="scroll">
           {file.map((l, i) => (

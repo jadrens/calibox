@@ -1,5 +1,7 @@
 :root {
   color-scheme: light;
+  --latin: Roboto, system-ui, 'Segoe UI';
+  --font: var(--latin), 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
   --success: #146c2e;
   --warning: #8a5000;
   --danger: #ba1a1a;
@@ -27,6 +29,15 @@
   --shadow: 0 2px 8px rgb(0 0 0 / 40%), 0 16px 40px rgb(0 0 0 / 50%);
 }
 
+/* Chinese and Japanese draw many of the same characters differently. */
+:root:lang(zh-TW) {
+  --font: var(--latin), 'Noto Sans CJK TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', sans-serif;
+}
+
+:root:lang(ja) {
+  --font: var(--latin), 'Noto Sans CJK JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', sans-serif;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -41,7 +52,7 @@ body,
 body {
   background: var(--surface-container);
   color: var(--on-surface);
-  font: 14px/1.5 Roboto, system-ui, 'Segoe UI', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  font: 14px/1.5 var(--font);
   user-select: none;
   overflow: hidden;
 }
@@ -408,26 +419,32 @@ p {
   background: color-mix(in srgb, var(--on-surface) 4%, transparent);
 }
 
+/* A hairline in the gap between two groups of pages. */
+.app-nav-item.group-start {
+  margin-top: 15px;
+}
+
+.app-nav-item.group-start::before {
+  content: '';
+  position: absolute;
+  top: -8px;
+  left: 12px;
+  right: 12px;
+  height: 1px;
+  background: var(--outline-variant);
+  opacity: 0.6;
+}
+
 .app-nav-item.active {
   color: var(--primary);
+  font-weight: 600;
 }
 
 .nav-pill {
   position: absolute;
   inset: 0;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--primary) 11%, transparent);
-}
-
-.nav-pill::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--primary);
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
 }
 
 .side-foot {
@@ -753,6 +770,10 @@ textarea.input {
   text-align: center;
   white-space: nowrap;
   transition: color 0.2s var(--ease);
+}
+
+.side .seg button {
+  padding: 0 6px;
 }
 
 .seg button > span:not(.ripple) {
@@ -1307,10 +1328,33 @@ textarea.input {
   gap: 6px;
 }
 
-.toast-download progress {
-  width: 100%;
+.progress {
   height: 4px;
-  accent-color: var(--inverse-primary);
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--inverse-primary);
+  transition: width 0.4s var(--ease);
+}
+
+.progress:not([aria-valuenow]) i {
+  animation: slide 1.3s var(--ease) infinite;
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
 }
 
 .toast-download small {
@@ -1959,6 +2003,14 @@ textarea.input {
   overflow: auto;
 }
 
+/* Longer languages need a second line for several buttons. */
+.setting-value {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 65%;
+}
+
 .swatch {
   width: 28px;
   height: 28px;
@@ -2003,7 +2055,15 @@ textarea.input {
   }
 
   .app-nav-item {
-    height: 33px;
+    height: 32px;
+  }
+
+  .app-nav-item.group-start {
+    margin-top: 9px;
+  }
+
+  .app-nav-item.group-start::before {
+    top: -5px;
   }
 
   .tile {

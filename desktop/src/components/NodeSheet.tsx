@@ -10,7 +10,7 @@ import { hideFailedAtom, nodeSortAtom } from '~/store/nodes';
 import type { DialerInfo } from '~/types/calibox';
 import { formatProxyType } from '~/utils/format';
 import { listNodes } from '~/utils/nodeList';
-import { REGIONS, regionOf } from '~/utils/regions';
+import { REGIONS, regionName, regionOf } from '~/utils/regions';
 import { parseGroupName } from '~/utils/relayNames';
 import { DialerDialog } from './Dialers';
 import { NodeGrid } from './NodeGrid';
@@ -18,7 +18,7 @@ import { NodeName } from './NodeName';
 import { Button, Chip, Empty, SearchBox, Spinner, useLayer } from './ui';
 
 export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes; onClose: () => void }) {
-  const { tr, isZh } = useI18n();
+  const { t, lang } = useI18n();
   const { proxies, testing } = nodes;
   const { foldRelayNodes: fold } = useAtomValue(appSettingsAtom);
   const sort = useAtomValue(nodeSortAtom);
@@ -31,7 +31,7 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
   const group = proxies?.[name];
   const regions = useMemo(() => {
     const found = new Set((group?.all ?? []).map(regionOf));
-    return REGIONS.filter((r) => found.has(r.id));
+    return REGIONS.filter((r) => found.has(r));
   }, [group?.all]);
   const list = useMemo(
     () => (group && proxies ? listNodes(group.all ?? [], proxies, { query: query.trim(), region, sort, hideFailed, fold }) : []),
@@ -66,32 +66,32 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
               <NodeName name={parseGroupName(name).displayName} group size={18} />
             </h2>
             <small className="muted clip">
-              {formatProxyType(group.type, isZh)} · {tr(`${group.all?.length ?? 0} 个节点`, `${group.all?.length ?? 0} nodes`)}
+              {formatProxyType(group.type, t)} · {t('{0} nodes', group.all?.length ?? 0)}
             </small>
           </div>
           <Button kind="primary" disabled={busy} onClick={() => void nodes.testGroup(name)}>
             {busy ? <Spinner /> : <Zap size={16} />}
-            {tr('测速', 'Test')}
+            {t('Test')}
           </Button>
-          <Button kind="quiet" icon={tr('关闭', 'Close')} onClick={onClose}>
+          <Button kind="quiet" icon={t('Close')} onClick={onClose}>
             <X size={20} />
           </Button>
         </header>
         <div className="sheet-tools">
-          <SearchBox value={query} placeholder={tr('搜索节点', 'Search nodes')} onChange={setQuery} />
+          <SearchBox value={query} placeholder={t('Search nodes')} onChange={setQuery} />
         </div>
         {regions.length > 1 && (
           <div className="chips">
             {regions.map((r) => (
-              <Chip key={r.id} on={region === r.id} onClick={() => setRegion(region === r.id ? '' : r.id)}>
-                {tr(r.zh, r.en)}
+              <Chip key={r} on={region === r} onClick={() => setRegion(region === r ? '' : r)}>
+                {regionName(r, lang)}
               </Chip>
             ))}
           </div>
         )}
         <div className="sheet-list">
           {list.length === 0 ? (
-            <Empty title={tr('没有符合条件的节点', 'No matching node')} />
+            <Empty title={t('No matching node')} />
           ) : (
             <NodeGrid group={group} list={list} nodes={nodes} onDialer={setEditing} />
           )}

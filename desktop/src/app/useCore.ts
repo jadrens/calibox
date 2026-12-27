@@ -21,7 +21,7 @@ import type { CoreStatus } from '~/types/ipc';
 const busyAtom = atom(false);
 
 export function useCore() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const [busy, setBusy] = useAtom(busyAtom);
   const [status, setStatus] = useAtom(coreStatusAtom);
   const [proxy, setProxy] = useAtom(systemProxyStatusAtom);
@@ -72,7 +72,7 @@ export function useCore() {
         setStatus(await tauriApi.updateCore());
         setUpdate(await tauriApi.getCoreUpdate());
         setTun(await tauriApi.getTunStatus());
-        notify(tr('内核已更新', 'Core updated'), 'success');
+        notify(t('Core updated'), 'success');
       }),
     startWithoutTun: () =>
       launch(async () => {
@@ -99,7 +99,7 @@ export function useCore() {
         setTun(next);
         if (!next.privilegeReady) throw new Error(next.hint);
         if (running) setStatus(await tauriApi.restartCore());
-        notify(tr('授权完成', 'Authorized'), 'success');
+        notify(t('Authorized'), 'success');
       }),
   };
 }

@@ -13,7 +13,7 @@ function niceMax(value: number): number {
 }
 
 export function TrafficChart() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const samples = useAtomValue(trafficHistoryAtom);
   const [hover, setHover] = useState<number | null>(null);
   const max = niceMax(Math.max(10240, ...samples.map((s) => Math.max(s.up, s.down))));
@@ -42,7 +42,7 @@ export function TrafficChart() {
     <div
       className="chart"
       role="img"
-      aria-label={tr('最近 90 秒的网速', 'Speed over the last 90 seconds')}
+      aria-label={t('Speed over the last 90 seconds')}
       onMouseMove={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
         setHover(Math.round(((e.clientX - box.left) / box.width) * last));
@@ -76,7 +76,7 @@ export function TrafficChart() {
             className="chart-tip num"
             style={hover > last / 2 ? { right: `calc(${100 - (hover / last) * 100}% + 10px)` } : { left: `calc(${(hover / last) * 100}% + 10px)` }}
           >
-            <span className="muted">{tr(`${last - hover} 秒前`, `${last - hover} s ago`)}</span>
+            <span className="muted">{t('{0} s ago', last - hover)}</span>
             <br />↓ {formatSpeed(at.down)}
             <br />↑ {formatSpeed(at.up)}
           </div>

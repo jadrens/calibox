@@ -45,7 +45,7 @@ function useHistory(query: HistoryQuery | null) {
 }
 
 export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; startedAt?: string; search: string }) {
-  const { tr, isZh } = useI18n();
+  const { t, lang } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { update } = useSettings();
   const kinds = useKindOptions();
@@ -86,19 +86,16 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   };
 
   if (data === null) {
-    return <Empty title={tr('这个内核不支持流量历史', 'This core has no traffic history')} hint={tr('请更新内核或使用自带的内核。', 'Update the core or use the bundled one.')} />;
+    return <Empty title={t('This core has no traffic history')} hint={t('Update the core or use the bundled one.')} />;
   }
   if (data && !data.enabled && !data.first) {
     return (
       <Empty
-        title={tr('还没有记录流量历史', 'Traffic history is off')}
-        hint={tr(
-          '开启后会按 5 分钟、小时和天记录流量，保存在这台电脑上。其中包括访问过的域名和时间。以前的流量无法补录。',
-          'When on, traffic is recorded by 5 minutes, hour and day and saved on this computer. This includes which domains were visited and when. Past traffic cannot be added.',
-        )}
+        title={t('Traffic history is off')}
+        hint={t('When on, traffic is recorded by 5 minutes, hour and day and saved on this computer. This includes which domains were visited and when. Past traffic cannot be added.')}
       >
         <Button kind="primary" onClick={() => void record(true)}>
-          {tr('开始记录', 'Start recording')}
+          {t('Start recording')}
         </Button>
       </Empty>
     );
@@ -107,7 +104,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   const pick = (p: HistoryPoint) => {
     if (selection?.start === p.start) return setSelection(null);
     const date = dateOf(p.start);
-    const label = formatSlot(p.start, step, isZh);
+    const label = formatSlot(p.start, step, lang);
     if (step === '1d') return setSelection({ from: date, to: date, label, start: p.start, date });
     const iso = p.start.length > 16 ? p.start : `${p.start}:00${data?.from.slice(19) ?? 'Z'}`;
     const from = Date.parse(iso) / 1000;
@@ -115,10 +112,10 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   };
 
   const points = data?.points ?? [];
-  const none = <p className="muted">{tr('这段时间没有流量记录。', 'No traffic was recorded in this range.')}</p>;
+  const none = <p className="muted">{t('No traffic was recorded in this range.')}</p>;
   let body: ReactNode;
-  if (!valid) body = <p className="muted">{tr('时间范围太长，请选粗一点的粒度。', 'That range is too long for this resolution.')}</p>;
-  else if (!data) body = <p className="muted">{main.error ?? tr('读取中', 'Loading')}</p>;
+  if (!valid) body = <p className="muted">{t('That range is too long for this resolution.')}</p>;
+  else if (!data) body = <p className="muted">{main.error ?? t('Loading')}</p>;
   else if (view === 'calendar') {
     body = (
       <>
@@ -131,12 +128,12 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
         />
         {day && (
           <div className="hist-day">
-            <h3>{formatDay(day, isZh, true)}</h3>
+            <h3>{formatDay(day, lang, true)}</h3>
             {hours.data?.points.length ? (
               <DayBars date={day} points={hours.data.points} />
             ) : (
               hours.data &&
-              (points.some((p) => dateOf(p.start) === day) ? <p className="muted">{tr('这一天的小时明细已经过期。', 'The hours of this day are no longer stored.')}</p> : none)
+              (points.some((p) => dateOf(p.start) === day) ? <p className="muted">{t('The hours of this day are no longer stored.')}</p> : none)
             )}
           </div>
         )}
@@ -153,18 +150,18 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
         <table className="table num">
           <thead>
             <tr>
-              <th>{tr('时间', 'Time')}</th>
-              <th style={{ width: '32%' }}>{tr('总量', 'Total')}</th>
-              <th className="right">{tr('下载', 'Down')}</th>
-              <th className="right">{tr('上传', 'Up')}</th>
-              <th className="right">{tr('连接', 'Conns')}</th>
+              <th>{t('Time')}</th>
+              <th style={{ width: '32%' }}>{t('Total')}</th>
+              <th className="right">{t('Down')}</th>
+              <th className="right">{t('Up')}</th>
+              <th className="right">{t('Conns')}</th>
             </tr>
           </thead>
           <tbody>
             {rows.slice(0, TABLE_ROWS).map((p) => (
               <tr key={p.start} className={`clickable ${selection?.start === p.start ? 'selected' : ''}`} onClick={() => pick(p)}>
                 <td>
-                  <button type="button">{formatSlot(p.start, data.step, isZh)}</button>
+                  <button type="button">{formatSlot(p.start, data.step, lang)}</button>
                 </td>
                 <td>
                   <small>{formatBytes(totalOf(p))}</small>
@@ -180,7 +177,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
           </tbody>
         </table>
         {rows.length > TABLE_ROWS && (
-          <p className="muted">{tr(`只显示最近 ${TABLE_ROWS} 行，共 ${rows.length} 行。`, `Showing the latest ${TABLE_ROWS} of ${rows.length} rows.`)}</p>
+          <p className="muted">{t('Showing the latest {0} of {1} rows.', TABLE_ROWS, rows.length)}</p>
         )}
       </div>
     );
@@ -190,8 +187,8 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   const all = ranking.data?.keys ?? [];
   const keys = all.filter((k) => !q || k.key.toLowerCase().includes(q)).slice(0, 200);
   const top = Math.max(1, ...all.map(totalOf));
-  const stepName = { '5m': tr('5 分钟', '5 minutes'), '1h': tr('1 小时', '1 hour'), '1d': tr('1 天', '1 day') };
-  const monthLabel = new Intl.DateTimeFormat(isZh ? 'zh-CN' : 'en', { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+  const stepName = { '5m': t('5 minutes'), '1h': t('1 hour'), '1d': t('1 day') };
+  const monthLabel = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
   const viewLabel = (icon: ReactNode, text: string) => (
     <span className="hist-view">
       {icon}
@@ -204,24 +201,24 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
       <section className="card">
         <div className="hist-tools">
           <Segmented<View>
-            label={tr('显示方式', 'View')}
+            label={t('View')}
             value={view}
             onChange={setView}
             options={[
-              { value: 'calendar', label: viewLabel(<CalendarDays size={15} />, tr('日历', 'Calendar')) },
-              { value: 'hours', label: viewLabel(<Grid3x3 size={15} />, tr('小时', 'Hours')) },
-              { value: 'line', label: viewLabel(<ChartLine size={15} />, tr('折线', 'Line')) },
-              { value: 'table', label: viewLabel(<Table2 size={15} />, tr('表格', 'Table')) },
+              { value: 'calendar', label: viewLabel(<CalendarDays size={15} />, t('Calendar')) },
+              { value: 'hours', label: viewLabel(<Grid3x3 size={15} />, t('Hours')) },
+              { value: 'line', label: viewLabel(<ChartLine size={15} />, t('Line')) },
+              { value: 'table', label: viewLabel(<Table2 size={15} />, t('Table')) },
             ]}
           />
           <div className="grow" />
           {view === 'calendar' ? (
             <>
-              <Button kind="quiet" icon={tr('上个月', 'Previous month')} onClick={() => setMonth((m) => addMonths(m, -1))}>
+              <Button kind="quiet" icon={t('Previous month')} onClick={() => setMonth((m) => addMonths(m, -1))}>
                 <ChevronLeft size={18} />
               </Button>
               <b className="hist-month">{monthLabel}</b>
-              <Button kind="quiet" icon={tr('下个月', 'Next month')} disabled={month >= today.slice(0, 7)} onClick={() => setMonth((m) => addMonths(m, 1))}>
+              <Button kind="quiet" icon={t('Next month')} disabled={month >= today.slice(0, 7)} onClick={() => setMonth((m) => addMonths(m, 1))}>
                 <ChevronRight size={18} />
               </Button>
             </>
@@ -232,7 +229,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                   <input
                     type="date"
                     className="input"
-                    aria-label={tr('从', 'From')}
+                    aria-label={t('From')}
                     value={custom.from}
                     max={custom.to}
                     onChange={(e) => e.target.value && setCustom({ ...custom, from: e.target.value })}
@@ -240,7 +237,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                   <input
                     type="date"
                     className="input"
-                    aria-label={tr('到', 'To')}
+                    aria-label={t('To')}
                     value={custom.to}
                     min={custom.from}
                     max={today}
@@ -249,25 +246,25 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                 </>
               )}
               <Select<Preset>
-                label={tr('时间范围', 'Range')}
+                label={t('Range')}
                 value={preset}
                 onChange={setPreset}
                 options={[
-                  ...(view === 'hours' ? [] : [{ value: '1' as const, label: tr('今天', 'Today') }]),
-                  { value: '7', label: tr('7 天', '7 days') },
-                  { value: '30', label: tr('30 天', '30 days') },
-                  { value: '90', label: tr('90 天', '90 days') },
-                  { value: '365', label: tr('1 年', '1 year') },
-                  { value: 'custom', label: tr('自定义', 'Custom') },
+                  ...(view === 'hours' ? [] : [{ value: '1' as const, label: t('Today') }]),
+                  { value: '7', label: t('7 days') },
+                  { value: '30', label: t('30 days') },
+                  { value: '90', label: t('90 days') },
+                  { value: '365', label: t('1 year') },
+                  { value: 'custom', label: t('Custom') },
                 ]}
               />
               {view !== 'hours' && (
                 <Select<HistoryStep | 'auto'>
-                  label={tr('粒度', 'Resolution')}
+                  label={t('Resolution')}
                   value={stepChoice}
                   onChange={setStepChoice}
                   options={[
-                    { value: 'auto', label: `${tr('自动', 'Auto')} (${stepName[autoStep(days)]})` },
+                    { value: 'auto', label: `${t('Auto')} (${stepName[autoStep(days)]})` },
                     { value: '5m', label: stepName['5m'] },
                     { value: '1h', label: stepName['1h'] },
                     { value: '1d', label: stepName['1d'] },
@@ -280,7 +277,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
         <div className="hist-sum num">
           <span className="muted">{data && `${formatBytes(totalOf(data))} · ↓ ${formatBytes(data.download)} · ↑ ${formatBytes(data.upload)}`}</span>
           {entry && (
-            <button type="button" className="chip" aria-pressed title={tr('显示全部流量', 'Show all traffic')} onClick={() => setEntry(null)}>
+            <button type="button" className="chip" aria-pressed title={t('Show all traffic')} onClick={() => setEntry(null)}>
               <span className="clip">{entry.key}</span>
               <X size={14} />
             </button>
@@ -291,30 +288,30 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
 
       <section className="card">
         <div className="hist-sum">
-          <h2>{selection ? selection.label : tr('整段时间', 'Whole range')}</h2>
+          <h2>{selection ? selection.label : t('Whole range')}</h2>
           {selection && (
             <Button small onClick={() => setSelection(null)}>
-              {tr('取消选择', 'Clear selection')}
+              {t('Clear selection')}
             </Button>
           )}
         </div>
         <Tabs value={kind} onChange={setKind} options={kinds} />
         {keys.length === 0 ? (
-          <p className="muted">{ranking.error ?? (ranking.data ? tr('没有记录。', 'Nothing recorded.') : tr('读取中', 'Loading'))}</p>
+          <p className="muted">{ranking.error ?? (ranking.data ? t('Nothing recorded.') : t('Loading'))}</p>
         ) : (
           <table className="table num">
             <thead>
               <tr>
-                <th>{tr('名称', 'Name')}</th>
-                <th style={{ width: '24%' }}>{tr('占比', 'Share')}</th>
+                <th>{t('Name')}</th>
+                <th style={{ width: '24%' }}>{t('Share')}</th>
                 <th className="right" style={{ width: 92 }}>
-                  {tr('下载', 'Down')}
+                  {t('Down')}
                 </th>
                 <th className="right" style={{ width: 92 }}>
-                  {tr('上传', 'Up')}
+                  {t('Up')}
                 </th>
                 <th className="right" style={{ width: 84 }}>
-                  {tr('连接', 'Conns')}
+                  {t('Conns')}
                 </th>
               </tr>
             </thead>
@@ -325,7 +322,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                 return (
                   <tr key={k.key} className={`clickable ${on ? 'selected' : ''}`} onClick={toggle}>
                     <td title={k.key}>
-                      <button type="button" title={tr('只看它的历史', 'Show only its history')}>
+                      <button type="button" title={t('Show only its history')}>
                         {k.key}
                       </button>
                     </td>
@@ -348,13 +345,13 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
       {data && (
         <section className="card">
           <SettingRow
-            label={tr('记录流量历史', 'Record traffic history')}
+            label={t('Record traffic history')}
             hint={
               data.enabled
                 ? data.persist
-                  ? tr('保存在这台电脑上。', 'Saved on this computer.')
-                  : tr('只在内存里，内核停止后丢失。', 'In memory only, lost when the core stops.')
-                : tr('已关闭，上面是以前的数据。', 'Off. The data above is older.')
+                  ? t('Saved on this computer.')
+                  : t('In memory only, lost when the core stops.')
+                : t('Off. The data above is older.')
             }
           >
             <Button
@@ -362,20 +359,20 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
               small
               onClick={() =>
                 askConfirm({
-                  title: tr('删除流量历史？', 'Delete the traffic history?'),
-                  body: tr('所有时间的历史都会删除，累计统计会保留。', 'The history of all dates is deleted. The totals stay.'),
-                  action: tr('删除', 'Delete'),
+                  title: t('Delete the traffic history?'),
+                  body: t('The history of all dates is deleted. The totals stay.'),
+                  action: t('Delete'),
                   run: async () => {
-                    await attempt(() => caliboxApi.clearStatsHistory(api), tr('已删除', 'Deleted'));
+                    await attempt(() => caliboxApi.clearStatsHistory(api), t('Deleted'));
                     setSelection(null);
                     await Promise.all([main.load(), ranking.load()]);
                   },
                 })
               }
             >
-              {tr('删除历史', 'Delete history')}
+              {t('Delete history')}
             </Button>
-            <Switch checked={data.enabled} label={tr('记录流量历史', 'Record traffic history')} onChange={(on) => void record(on)} />
+            <Switch checked={data.enabled} label={t('Record traffic history')} onChange={(on) => void record(on)} />
           </SettingRow>
         </section>
       )}

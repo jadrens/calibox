@@ -10,18 +10,18 @@ import { formatBytes, quotaBarColor } from '~/utils/format';
 import { StatsHistory } from './StatsHistory';
 
 export function useKindOptions(): { value: StatsKind; label: string }[] {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   return [
-    { value: 'outbounds', label: tr('节点', 'Nodes') },
-    { value: 'apps', label: tr('程序', 'Apps') },
-    { value: 'domains', label: tr('域名', 'Domains') },
-    { value: 'inbounds', label: tr('入口', 'Inbounds') },
-    { value: 'users', label: tr('用户', 'Users') },
+    { value: 'outbounds', label: t('Nodes') },
+    { value: 'apps', label: t('Apps') },
+    { value: 'domains', label: t('Domains') },
+    { value: 'inbounds', label: t('Inbounds') },
+    { value: 'users', label: t('Users') },
   ];
 }
 
 export function StatsPage() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const [stats, setStats] = useState<StatsResponse | null>(null);
@@ -62,7 +62,7 @@ export function StatsPage() {
   }, [stats, users, kind, search]);
   const top = Math.max(1, ...rows.map((r) => r.upload + r.download));
 
-  const title = tr('统计', 'Statistics');
+  const title = t('Statistics');
   if (!running) return <CoreStopped title={title} />;
 
   return (
@@ -76,14 +76,14 @@ export function StatsPage() {
               ↓ {formatBytes(stats.downloadTotal)} · ↑ {formatBytes(stats.uploadTotal)}
             </span>
           )}
-          <SearchBox value={search} placeholder={tr('搜索', 'Search')} onChange={setSearch} />
+          <SearchBox value={search} placeholder={t('Search')} onChange={setSearch} />
           {mode === 'totals' && (
             <Button
               onClick={() =>
                 askConfirm({
-                  title: tr('清零统计？', 'Reset statistics?'),
-                  body: tr('已关闭连接的累计流量会清空，用户配额不受影响。', 'Totals of closed connections are cleared. User quotas stay.'),
-                  action: tr('清零', 'Reset'),
+                  title: t('Reset statistics?'),
+                  body: t('Totals of closed connections are cleared. User quotas stay.'),
+                  action: t('Reset'),
                   run: async () => {
                     await attempt(() => caliboxApi.resetStats(api));
                     await load();
@@ -91,7 +91,7 @@ export function StatsPage() {
                 })
               }
             >
-              {tr('清零', 'Reset')}
+              {t('Reset')}
             </Button>
           )}
         </>
@@ -99,27 +99,27 @@ export function StatsPage() {
     >
       <div className="stats-modes">
         <Segmented
-          label={tr('统计方式', 'Statistics view')}
+          label={t('Statistics view')}
           value={mode}
           onChange={setMode}
           options={[
-            { value: 'totals', label: tr('累计', 'Totals') },
-            { value: 'history', label: tr('历史', 'History') },
+            { value: 'totals', label: t('Totals') },
+            { value: 'history', label: t('History') },
           ]}
         />
         <div className="grow" />
         {stats?.config.persist ? (
           <Segmented<StatsScope>
-            label={tr('数据范围', 'Data')}
+            label={t('Data range')}
             value={scope}
             onChange={setScope}
             options={[
-              { value: 'all', label: tr('已保存', 'Saved') },
-              { value: 'runtime', label: tr('本次运行', 'This run') },
+              { value: 'all', label: t('Saved') },
+              { value: 'runtime', label: t('This run') },
             ]}
           />
         ) : (
-          stats && <span className="muted">{tr('只统计本次运行', 'This run only')}</span>
+          stats && <span className="muted">{t('This run only')}</span>
         )}
       </div>
       {mode === 'history' ? (
@@ -129,24 +129,24 @@ export function StatsPage() {
           <Tabs value={kind} onChange={setKind} options={kinds} />
           {rows.length === 0 ? (
             <Empty
-              title={tr('还没有数据', 'No data yet')}
-              hint={kind === 'apps' && !stats?.config.apps ? tr('配置里没有开启按程序统计。', 'Per-app statistics are off in the profile.') : undefined}
+              title={t('No data yet')}
+              hint={kind === 'apps' && !stats?.config.apps ? t('Per-app statistics are off in the profile.') : undefined}
             />
           ) : (
             <div className="scroll">
               <table className="table num">
                 <thead>
                   <tr>
-                    <th>{tr('名称', 'Name')}</th>
-                    <th style={{ width: '24%' }}>{kind === 'users' ? tr('配额', 'Quota') : tr('占比', 'Share')}</th>
+                    <th>{t('Name')}</th>
+                    <th style={{ width: '24%' }}>{kind === 'users' ? t('Quota') : t('Share')}</th>
                     <th className="right" style={{ width: 92 }}>
-                      {tr('下载', 'Down')}
+                      {t('Down')}
                     </th>
                     <th className="right" style={{ width: 92 }}>
-                      {tr('上传', 'Up')}
+                      {t('Up')}
                     </th>
                     <th className="right" style={{ width: 118 }}>
-                      {tr('连接 / 累计', 'Open / total')}
+                      {t('Open / total')}
                     </th>
                   </tr>
                 </thead>
@@ -162,7 +162,7 @@ export function StatsPage() {
                         <td>
                           {kind === 'users' && (
                             <small>
-                              {formatBytes(used)} / {user?.limit ? formatBytes(user.limit) : tr('不限', 'unlimited')}
+                              {formatBytes(used)} / {user?.limit ? formatBytes(user.limit) : t('unlimited')}
                             </small>
                           )}
                           {(kind !== 'users' || user?.limit) && (

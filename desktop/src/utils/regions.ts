@@ -1,9 +1,3 @@
-export interface Region {
-  id: string;
-  zh: string;
-  en: string;
-}
-
 type Row = [id: string, zh: string, en: string, chinese: string, words: string, codes: string];
 
 const ROWS: Row[] = [
@@ -51,7 +45,11 @@ const ROWS: Row[] = [
   ['ar', '阿根廷', 'Argentina', '阿根廷', 'argentina', 'arg'],
 ];
 
-export const REGIONS: Region[] = ROWS.map(([id, zh, en]) => ({ id, zh, en }));
+export const REGIONS = ROWS.map(([id]) => id);
+
+export function regionName(id: string, lang: string): string {
+  return new Intl.DisplayNames(lang, { type: 'region', style: 'short' }).of(id.toUpperCase()) ?? id;
+}
 
 const COMPACT = /^(?:hk|tw|jp|kr|sg|us|ca|uk|gb|de|fr|nl|au|ru|tr|vn)$/;
 const COMMON_WORDS = 'demo|desk|deep|dell|user|used|auto|free|from|cafe|call|card|case|cash|tree|true|trip|rule|ruby|gbps';
@@ -82,9 +80,11 @@ export function regionOf(name: string): string | null {
   return found;
 }
 
+/** What a search for the region can match. */
 export function regionLabel(name: string): string {
-  const region = REGIONS.find((r) => r.id === regionOf(name));
-  return region ? `${region.zh} ${region.en}` : '';
+  const id = regionOf(name);
+  const row = ROWS.find((r) => r[0] === id);
+  return row ? `${row[1]} ${row[2]}` : '';
 }
 
 export function withoutFlag(name: string): string {

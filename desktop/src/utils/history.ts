@@ -85,8 +85,8 @@ export function autoStep(days: number): HistoryStep {
   return days <= 31 ? '1h' : '1d';
 }
 
-export function formatDay(date: string, isZh: boolean, weekday = false): string {
-  return new Intl.DateTimeFormat(isZh ? 'zh-CN' : 'en', {
+export function formatDay(date: string, lang: string, weekday = false): string {
+  return new Intl.DateTimeFormat(lang, {
     month: 'short',
     day: 'numeric',
     weekday: weekday ? 'short' : undefined,
@@ -94,7 +94,7 @@ export function formatDay(date: string, isZh: boolean, weekday = false): string 
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-export function formatSlot(start: string, step: HistoryStep, isZh: boolean): string {
-  const day = formatDay(dateOf(start), isZh, step === '1d');
+export function formatSlot(start: string, step: HistoryStep, lang: string): string {
+  const day = formatDay(dateOf(start), lang, step === '1d');
   return step === '1d' ? day : `${day} ${start.slice(11, 16)}`;
 }

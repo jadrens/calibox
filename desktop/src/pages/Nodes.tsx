@@ -39,11 +39,11 @@ function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
 }
 
 function SwitchBehavior({ value }: { value: string | undefined }) {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const tips: Record<string, [tone: 'success' | 'accent' | 'warning', tip: string]> = {
-    'trans-conn': ['success', tr('切换时 TCP 立即重连，UDP 平滑迁移', 'On switch, TCP reconnects at once and UDP moves over smoothly')],
-    'keep-conn': ['accent', tr('旧连接留在原节点直到结束，新连接走新节点', 'Existing connections stay on the old node until they close')],
-    'reset-conn': ['warning', tr('切换时断开旧连接', 'Existing connections are closed on switch')],
+    'trans-conn': ['success', t('On switch, TCP reconnects at once and UDP moves over smoothly')],
+    'keep-conn': ['accent', t('Existing connections stay on the old node until they close')],
+    'reset-conn': ['warning', t('Existing connections are closed on switch')],
   };
   const known = value ? tips[value] : undefined;
   if (!known) return null;
@@ -67,7 +67,7 @@ function GroupCard({
   onToggle: () => void;
   onDialer: (info: DialerInfo) => void;
 }) {
-  const { tr, isZh } = useI18n();
+  const { t } = useI18n();
   const card = useRef<HTMLElement>(null);
   const proxies = nodes.proxies ?? {};
   const group = proxies[name];
@@ -106,27 +106,27 @@ function GroupCard({
               <button
                 type="button"
                 className="tag warning pinned"
-                title={tr('已手动固定，点击恢复自动', 'Pinned by hand. Click to return to automatic')}
+                title={t('Pinned by hand. Click to return to automatic')}
                 onClick={() => void nodes.unpin(name)}
               >
                 <PinOff size={12} />
-                {tr('已固定', 'Pinned')}
+                {t('Pinned')}
               </button>
             )}
             <span className="grow" />
             <span className={`group-tools ${busy ? 'busy' : ''}`}>
               {group.now && (
-                <Button kind="quiet" small icon={tr('定位当前节点', 'Go to the current node')} onClick={locate}>
+                <Button kind="quiet" small icon={t('Go to the current node')} onClick={locate}>
                   <Crosshair size={15} />
                 </Button>
               )}
-              <Button kind="quiet" small icon={tr('测速', 'Test')} disabled={busy} onClick={() => void nodes.testGroup(name)}>
+              <Button kind="quiet" small icon={t('Test')} disabled={busy} onClick={() => void nodes.testGroup(name)}>
                 {busy ? <Spinner /> : <Zap size={15} />}
               </Button>
             </span>
             {delay !== null && (
               <span className="num group-delay" style={{ color: delayColor(delay) }}>
-                {formatDelayText(delay, isZh)}
+                {formatDelayText(delay, t)}
               </span>
             )}
             <ChevronDown size={18} className="group-arrow" />
@@ -134,7 +134,7 @@ function GroupCard({
           <div className="group-now">
             <i style={{ background: delay === null ? 'var(--outline)' : delayColor(delay) }} />
             <span className="clip" title={chain.join(' › ')}>
-              {chain.join(' › ') || tr('自动分配', 'Automatic')}
+              {chain.join(' › ') || t('Automatic')}
             </span>
           </div>
         </div>
@@ -142,7 +142,7 @@ function GroupCard({
       <Reveal open={open}>
         <div className="group-body">
           {list.length === 0 ? (
-            <p className="muted">{tr('没有可显示的节点。', 'No node to show.')}</p>
+            <p className="muted">{t('No node to show.')}</p>
           ) : (
             <NodeGrid group={group} list={list} nodes={nodes} onDialer={onDialer} />
           )}
@@ -153,7 +153,7 @@ function GroupCard({
 }
 
 export function NodesPage() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const { running } = useCore();
   const nodes = useNodes();
   const { proxies, dialers, groups } = nodes;
@@ -186,7 +186,7 @@ export function NodesPage() {
   }, [groups, proxies, opened, flipped, query, sort, hideFailed, fold]);
   const entries = useMemo(() => groupEntries(names.filter((n) => shown.has(n))), [names, shown]);
 
-  const title = tr('节点', 'Nodes');
+  const title = t('Nodes');
   if (!running) return <CoreStopped title={title} />;
 
   const drawerKey = (name: string) => `[${name}]`;
@@ -215,37 +215,37 @@ export function NodesPage() {
       title={
         <>
           <h1>{title}</h1>
-          <Tag tone="accent">{tr(`${names.length} 个组`, `${names.length} groups`)}</Tag>
+          <Tag tone="accent">{t('{0} groups', names.length)}</Tag>
         </>
       }
       tools={
         <>
-          <SearchBox value={search} placeholder={tr('搜索组或节点', 'Search groups or nodes')} onChange={setSearch} />
+          <SearchBox value={search} placeholder={t('Search groups or nodes')} onChange={setSearch} />
           {hops.length > 0 && (
-            <Button title={tr('前置代理', 'Front hops')} onClick={() => setDialog('hops')}>
+            <Button title={t('Front hops')} onClick={() => setDialog('hops')}>
               <Link size={15} />
-              <span className="wide-only">{tr('前置代理', 'Front hops')}</span>
+              <span className="wide-only">{t('Front hops')}</span>
               {hopCount > 0 && <span className="num">{hopCount}</span>}
             </Button>
           )}
-          <Button icon={tr('全部测速', 'Test all groups')} disabled={testing} onClick={() => void nodes.testAll(names)}>
+          <Button icon={t('Test all groups')} disabled={testing} onClick={() => void nodes.testAll(names)}>
             {testing ? <Spinner /> : <Zap size={17} />}
           </Button>
           <Button
-            icon={anyOpen ? tr('全部收起', 'Collapse all') : tr('全部展开', 'Expand all')}
+            icon={anyOpen ? t('Collapse all') : t('Expand all')}
             disabled={Boolean(query)}
             onClick={() => setOpened(anyOpen ? [] : allKeys)}
           >
             {anyOpen ? <ChevronsDownUp size={17} /> : <ChevronsUpDown size={17} />}
           </Button>
-          <Button icon={tr('显示设置', 'Display settings')} onClick={() => setDialog('display')}>
+          <Button icon={t('Display settings')} onClick={() => setDialog('display')}>
             <SlidersHorizontal size={17} />
           </Button>
         </>
       }
     >
       {proxies && entries.length === 0 && (
-        <Empty title={query ? tr('没有符合条件的组或节点', 'No matching group or node') : tr('这个配置没有策略组', 'This profile has no groups')} />
+        <Empty title={query ? t('No matching group or node') : t('This profile has no groups')} />
       )}
       <div ref={top} className="columns-box">
         <div className="columns">
@@ -273,7 +273,7 @@ export function NodesPage() {
                               </span>
                               {entry.name}
                             </b>
-                            <Tag>{tr(`${entry.members.length} 个组`, `${entry.members.length} groups`)}</Tag>
+                            <Tag>{t('{0} groups', entry.members.length)}</Tag>
                             <span className="grow" />
                             <ChevronDown size={18} className="group-arrow" />
                           </div>
@@ -296,7 +296,7 @@ export function NodesPage() {
       <AnimatePresence>
         {dialog === 'hops' && <DialersDialog dialers={dialers} onClose={() => setDialog(null)} onEdit={setEditing} />}
         {dialog === 'display' && (
-          <Modal title={tr('显示设置', 'Display settings')} onClose={() => setDialog(null)}>
+          <Modal title={t('Display settings')} onClose={() => setDialog(null)}>
             <NodeDisplay />
           </Modal>
         )}

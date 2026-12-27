@@ -1,6 +1,7 @@
 mod commands;
 mod core;
 mod error;
+mod i18n;
 mod platform;
 mod profile;
 mod settings;
@@ -370,6 +371,7 @@ pub fn run() {
             commands::system::sync_outbound_mode,
             commands::system::sync_tray_proxies,
             commands::system::sync_autostart_entry,
+            commands::system::set_window_theme,
             commands::system::hide_to_tray,
             commands::system::enter_lightweight_mode,
             commands::system::quit_app,

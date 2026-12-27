@@ -13,13 +13,17 @@ import {
   quotaBarColor,
   resolveDelay,
 } from '~/utils/format';
+import { translator } from '~/i18n';
+
+const zh = translator('zh-CN');
+const en = translator('en-US');
 
 describe('format utilities', () => {
   it('formats TUN stack labels consistently across Chinese and English', () => {
-    expect(formatTunStackLabel('smoltcp', true)).toBe('用户态协议栈');
-    expect(formatTunStackLabel('smoltcp', false)).toBe('Userspace stack');
-    expect(formatTunStackLabel('mixed', false)).toBe('Mixed stack');
-    expect(formatTunStackLabel('system', false)).toBe('System stack');
+    expect(formatTunStackLabel('smoltcp', zh)).toBe('用户态协议栈');
+    expect(formatTunStackLabel('smoltcp', en)).toBe('Userspace stack');
+    expect(formatTunStackLabel('mixed', en)).toBe('Mixed stack');
+    expect(formatTunStackLabel('system', en)).toBe('System stack');
   });
   it('applies 200ms/500ms latency color thresholds and timeout labels', () => {
     expect(delayColor(null)).toBe('var(--on-surface-variant)');
@@ -30,20 +34,20 @@ describe('format utilities', () => {
     expect(delayColor(500)).toBe('var(--warning)');
     expect(delayColor(501)).toBe('var(--danger)');
 
-    expect(formatDelayText(0, true)).toBe('超时');
-    expect(formatDelayText(0, false)).toBe('Timeout');
-    expect(formatDelayText(128, true)).toBe('128 ms');
+    expect(formatDelayText(0, zh)).toBe('超时');
+    expect(formatDelayText(0, en)).toBe('Timeout');
+    expect(formatDelayText(128, zh)).toBe('128 ms');
   });
 
   it('formats relative update times and YYYY-MM-DD expiry dates', () => {
     const now = new Date('2026-12-26T12:00:00Z').getTime();
     const twoHoursAgo = new Date(now - 7200 * 1000).toISOString();
-    expect(formatRelativeUpdate(twoHoursAgo, true, now)).toBe('2 小时前更新');
-    expect(formatRelativeUpdate(twoHoursAgo, false, now)).toBe('Updated 2 hours ago');
+    expect(formatRelativeUpdate(twoHoursAgo, zh, now)).toBe('2 小时前更新');
+    expect(formatRelativeUpdate(twoHoursAgo, en, now)).toBe('Updated 2 h ago');
 
     const expEpoch = Math.floor(new Date('2027-02-11T12:00:00Z').getTime() / 1000);
-    expect(formatExpireDate(expEpoch, true, now)).toBe('2027-02-11 到期');
-    expect(formatExpireDate(expEpoch, false, now)).toBe('Expires 2027-02-11');
+    expect(formatExpireDate(expEpoch, zh, now)).toBe('2027-02-11 到期');
+    expect(formatExpireDate(expEpoch, en, now)).toBe('Expires 2027-02-11');
   });
 
   it('colors subscription and user quotas at >80% and >95%', () => {
@@ -54,10 +58,10 @@ describe('format utilities', () => {
   });
 
   it('translates proxy types and profile sources', () => {
-    expect(formatProxyType('Selector', true)).toBe('手动选择');
-    expect(formatProxyType('URLTest', true)).toBe('自动选择');
-    expect(formatProfileSource('subscription', true)).toBe('订阅');
-    expect(formatProfileSource('local', true)).toBe('本地');
+    expect(formatProxyType('Selector', zh)).toBe('手动选择');
+    expect(formatProxyType('URLTest', zh)).toBe('自动选择');
+    expect(formatProfileSource('subscription', zh)).toBe('订阅');
+    expect(formatProfileSource('local', zh)).toBe('本地');
   });
 
   it('orders policy groups by GLOBAL.all and shows GLOBAL only in global mode', () => {
@@ -91,7 +95,7 @@ describe('format utilities', () => {
       action: 'kernel-default',
       message: "inbound 'vless' tcp-congestion degraded to kernel default",
     };
-    const winFmt = formatHumanWarning(warn, 'windows', true);
+    const winFmt = formatHumanWarning(warn, 'windows', zh);
     expect(winFmt.canAuthorize).toBe(false);
     expect(winFmt.description.includes('linux_tcp_cc')).toBe(false);
     expect(winFmt.description.includes('kernel-default')).toBe(false);

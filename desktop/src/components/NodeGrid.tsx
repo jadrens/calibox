@@ -23,7 +23,7 @@ export function NodeGrid({
   nodes: Nodes;
   onDialer: (info: DialerInfo) => void;
 }) {
-  const { tr, isZh } = useI18n();
+  const { t } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const proxies = nodes.proxies ?? {};
   const selectable = isSelectable(group.type);
@@ -41,9 +41,9 @@ export function NodeGrid({
           run: () => v.name !== group.now && nodes.select(group.name, v.name),
           label: (
             <span className="row">
-              <span className="grow clip">{v.tag ?? tr('不中转', 'No relay')}</span>
+              <span className="grow clip">{v.tag ?? t('No relay')}</span>
               <span className="num" style={{ color: delayColor(delay) }}>
-                {formatDelayText(delay, isZh)}
+                {formatDelayText(delay, t)}
               </span>
             </span>
           ),
@@ -73,7 +73,7 @@ export function NodeGrid({
               role="radio"
               className="card-hit"
               aria-checked={Boolean(chosen)}
-              aria-label={folded ? tr(`${f.base}，${f.variants.length} 个中转`, `${f.base}, ${f.variants.length} variants`) : node}
+              aria-label={folded ? t('{0}, {1} variants', f.base, f.variants.length) : node}
               title={node}
               disabled={!selectable && !folded}
               onClick={(e) => {
@@ -107,14 +107,14 @@ export function NodeGrid({
                   type="button"
                   className={`node-via clip ${isChained(dialer) ? 'on' : ''}`}
                   disabled={dialer.locked}
-                  title={tr(`前置代理：${dialer.now}`, `Front hop: ${dialer.now}`)}
+                  title={t('Front hop: {0}', dialer.now)}
                   onClick={() => onDialer(dialer)}
                 >
                   {isChained(dialer) ? `→ ${dialer.now}` : '⇢'}
                 </button>
               )}
-              <button type="button" className="node-delay" title={tr('测速', 'Test')} style={{ color: delayColor(delay) }} onClick={test}>
-                {busy ? <Spinner /> : formatDelayText(delay, isZh)}
+              <button type="button" className="node-delay" title={t('Test')} style={{ color: delayColor(delay) }} onClick={test}>
+                {busy ? <Spinner /> : formatDelayText(delay, t)}
               </button>
             </div>
           </div>

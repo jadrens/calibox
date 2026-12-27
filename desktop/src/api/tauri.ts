@@ -24,6 +24,7 @@ import {
   type ProfileProgressEvent,
   type ResourceFileInfo,
   type SystemProxyStatus,
+  type ThemeMode,
   type TunPrivilegeRequest,
   type TunStatus,
   type UpdateProfileInput,
@@ -101,6 +102,9 @@ export const tauriApi = {
     invoke<AppSettings>('webdav_restore_backup', { config: config ?? null }),
   syncOutboundMode: (mode: string) => invoke<void>('sync_outbound_mode', { mode }),
   syncTrayProxies: () => invoke<void>('sync_tray_proxies'),
+  /** Makes the title bar match the page. */
+  setWindowTheme: (mode: ThemeMode, background: string, text: string) =>
+    invoke<void>('set_window_theme', { mode, background, text }),
   hideToTray: () => invoke<void>('hide_to_tray'),
   enterLightweightMode: () => invoke<void>('enter_lightweight_mode'),
   quitApp: (keepCore: boolean) => invoke<void>('quit_app', { keepCore }),

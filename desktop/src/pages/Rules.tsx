@@ -14,7 +14,7 @@ const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'HTTPS', 'SRV'];
 const DNS_NAMES: Record<number, string> = { 1: 'A', 2: 'NS', 5: 'CNAME', 6: 'SOA', 15: 'MX', 16: 'TXT', 28: 'AAAA', 33: 'SRV', 65: 'HTTPS' };
 
 function DnsTest() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const [name, setName] = useState('');
   const [type, setType] = useState('A');
@@ -31,39 +31,39 @@ function DnsTest() {
           className="input grow"
           data-search-input="true"
           placeholder="example.com"
-          aria-label={tr('域名', 'Domain')}
+          aria-label={t('Domain')}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <Select label={tr('记录类型', 'Record type')} value={type} onChange={setType} options={DNS_TYPES.map((t) => ({ value: t, label: t }))} />
+        <Select label={t('Record type')} value={type} onChange={setType} options={DNS_TYPES.map((t) => ({ value: t, label: t }))} />
         <Button kind="primary" type="submit" disabled={!name.trim()}>
-          {tr('查询', 'Look up')}
+          {t('Look up')}
         </Button>
       </form>
       <div className="row">
-        <Button small onClick={() => void attempt(() => caliboxApi.flushDns(api), tr('DNS 缓存已清空', 'DNS cache cleared'))}>
-          {tr('清空 DNS 缓存', 'Clear DNS cache')}
+        <Button small onClick={() => void attempt(() => caliboxApi.flushDns(api), t('DNS cache cleared'))}>
+          {t('Clear DNS cache')}
         </Button>
-        <Button small onClick={() => void attempt(() => caliboxApi.flushFakeIp(api), tr('Fake-IP 已清空', 'Fake-IP cleared'))}>
-          {tr('清空 Fake-IP', 'Clear Fake-IP')}
+        <Button small onClick={() => void attempt(() => caliboxApi.flushFakeIp(api), t('Fake-IP cleared'))}>
+          {t('Clear Fake-IP')}
         </Button>
       </div>
       {answer && (
         <>
           <p className="muted">
             {answer.Status === 0
-              ? tr(`查询成功，${records.length} 条记录`, `Success, ${records.length} record(s)`)
-              : tr(`查询失败，响应码 ${answer.Status}`, `Failed, response code ${answer.Status}`)}
-            {answer.AD && tr('，DNSSEC 已验证', ', DNSSEC verified')}
+              ? t('Success, {0} record(s)', records.length)
+              : t('Failed, response code {0}', answer.Status)}
+            {answer.AD && t(', DNSSEC verified')}
           </p>
           {records.length > 0 && (
             <table className="table selectable">
               <thead>
                 <tr>
-                  <th>{tr('名称', 'Name')}</th>
-                  <th style={{ width: 80 }}>{tr('类型', 'Type')}</th>
+                  <th>{t('Name')}</th>
+                  <th style={{ width: 80 }}>{t('Type')}</th>
                   <th style={{ width: 80 }}>TTL</th>
-                  <th>{tr('结果', 'Data')}</th>
+                  <th>{t('Result')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -85,7 +85,7 @@ function DnsTest() {
 }
 
 export function RulesPage() {
-  const { tr } = useI18n();
+  const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const [tab, setTab] = useState<'active' | 'mine' | 'dns'>('active');
@@ -110,7 +110,7 @@ export function RulesPage() {
     return q ? rules.filter((r) => `${r.type}\n${r.payload}\n${r.proxy}`.toLowerCase().includes(q)) : rules;
   }, [rules, search]);
 
-  const title = tr('规则', 'Rules');
+  const title = t('Rules');
   if (!running) return <CoreStopped title={title} />;
 
   const change = async (action: () => Promise<unknown>) => {
@@ -126,12 +126,12 @@ export function RulesPage() {
       title={title}
       tools={
         tab === 'active' ? (
-          <SearchBox value={search} placeholder={tr('搜索规则', 'Search rules')} onChange={setSearch} />
+          <SearchBox value={search} placeholder={t('Search rules')} onChange={setSearch} />
         ) : (
           tab === 'mine' && (
             <Button kind="primary" onClick={() => setAdding(true)}>
               <Plus size={15} />
-              {tr('添加规则', 'Add rule')}
+              {t('Add rule')}
             </Button>
           )
         )
@@ -141,23 +141,23 @@ export function RulesPage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'active', label: tr(`全部规则 ${rules.length}`, `All rules ${rules.length}`) },
-          { value: 'mine', label: tr(`我加的 ${list.length}`, `Added by me ${list.length}`) },
-          { value: 'dns', label: tr('DNS 查询', 'DNS lookup') },
+          { value: 'active', label: t('All rules {0}', rules.length) },
+          { value: 'mine', label: t('Added by me {0}', list.length) },
+          { value: 'dns', label: t('DNS lookup') },
         ]}
       />
       {tab === 'dns' && <DnsTest />}
       {tab === 'active' &&
         (shown.length === 0 ? (
-          <Empty title={tr('没有符合条件的规则', 'No matching rule')} />
+          <Empty title={t('No matching rule')} />
         ) : (
           <div className="scroll">
             <table className="table">
               <thead>
                 <tr>
-                  <th style={{ width: 170 }}>{tr('类型', 'Type')}</th>
-                  <th>{tr('内容', 'Value')}</th>
-                  <th style={{ width: '28%' }}>{tr('出口', 'Target')}</th>
+                  <th style={{ width: 170 }}>{t('Type')}</th>
+                  <th>{t('Value')}</th>
+                  <th style={{ width: '28%' }}>{t('Outbound')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -172,7 +172,7 @@ export function RulesPage() {
             </table>
             {shown.length > 500 && (
               <p className="muted" style={{ padding: '12px 0' }}>
-                {tr(`只显示前 500 条，共 ${shown.length} 条，请用搜索查找。`, `Showing 500 of ${shown.length}. Search to find the rest.`)}
+                {t('Showing 500 of {0}. Search to find the rest.', shown.length)}
               </p>
             )}
           </div>
@@ -180,19 +180,19 @@ export function RulesPage() {
       {tab === 'mine' &&
         (list.length === 0 ? (
           <Empty
-            title={tr('还没有自己加的规则', 'No rules of your own')}
-            hint={tr('加了立即生效，不用改配置文件。', 'Rules you add apply at once, without editing the profile.')}
+            title={t('No rules of your own')}
+            hint={t('Rules you add apply at once, without editing the profile.')}
           />
         ) : (
           <div className="scroll">
             <table className="table">
               <thead>
                 <tr>
-                  <th style={{ width: 54 }}>{tr('启用', 'On')}</th>
-                  <th>{tr('规则', 'Rule')}</th>
-                  <th style={{ width: 110 }}>{tr('位置', 'Slot')}</th>
-                  <th style={{ width: 70 }}>{tr('优先级', 'Priority')}</th>
-                  <th style={{ width: '20%' }}>{tr('备注', 'Note')}</th>
+                  <th style={{ width: 54 }}>{t('Enabled')}</th>
+                  <th>{t('Rule')}</th>
+                  <th style={{ width: 110 }}>{t('Slot')}</th>
+                  <th style={{ width: 70 }}>{t('Priority')}</th>
+                  <th style={{ width: '20%' }}>{t('Note')}</th>
                   <th style={{ width: 44 }} />
                 </tr>
               </thead>
@@ -202,7 +202,7 @@ export function RulesPage() {
                     <td>
                       <Switch
                         checked={r.enabled}
-                        label={tr(`启用 ${r.rule}`, `Enable ${r.rule}`)}
+                        label={t('Enable {0}', r.rule)}
                         onChange={(enabled) => void change(() => caliboxApi.updateRouteRule(api, r.id, { enabled }))}
                       />
                     </td>
@@ -221,12 +221,12 @@ export function RulesPage() {
                       <Button
                         kind="quiet"
                         small
-                        icon={tr('删除', 'Delete')}
+                        icon={t('Delete')}
                         onClick={() =>
                           askConfirm({
-                            title: tr('删除这条规则？', 'Delete this rule?'),
+                            title: t('Delete this rule?'),
                             body: r.rule,
-                            action: tr('删除', 'Delete'),
+                            action: t('Delete'),
                             run: () => change(() => caliboxApi.deleteRouteRule(api, r.id)),
                           })
                         }
