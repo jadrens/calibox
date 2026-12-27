@@ -11,6 +11,7 @@ import {
   formatTunStackLabel,
   orderProxyGroups,
   quotaBarColor,
+  bestDelay,
   resolveDelay,
 } from '~/utils/format';
 import { translator } from '~/i18n';
@@ -111,5 +112,13 @@ describe('format utilities', () => {
     const proxies = { a: item('b'), b: item('c'), c: item(undefined, 42), loop: item('loop') };
     expect(resolveDelay(proxies, 'a')).toBe(42);
     expect(resolveDelay(proxies, 'loop')).toBeNull();
+  });
+
+  it('shows the fastest result of several nodes', () => {
+    const item = (delay?: number): ProxyItem => ({ name: '', type: '', history: delay === undefined ? [] : [{ time: '', delay }] });
+    const proxies = { slow: item(300), fast: item(80), failed: item(0), untested: item() };
+    expect(bestDelay(proxies, ['slow', 'untested', 'failed', 'fast'])).toBe(80);
+    expect(bestDelay(proxies, ['failed', 'untested'])).toBe(0);
+    expect(bestDelay(proxies, ['untested'])).toBeNull();
   });
 });

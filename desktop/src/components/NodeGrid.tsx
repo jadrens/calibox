@@ -3,7 +3,7 @@ import { type MouseEvent, useState } from 'react';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
-import { delayColor, formatDelayText, resolveDelay } from '~/utils/format';
+import { bestDelay, delayColor, formatDelayText, resolveDelay } from '~/utils/format';
 import type { FoldedNodeGroup } from '~/utils/relayNames';
 import { isChained } from './Dialers';
 import { NodeName } from './NodeName';
@@ -59,15 +59,22 @@ export function NodeGrid({
         const chosen = f.variants.find((v) => v.name === group.now);
         const node = chosen?.name ?? f.primary;
         const item = proxies[node];
-        const delay = folded && !chosen ? null : resolveDelay(proxies, node);
         const dialer = nodes.dialers[node];
         const targets = folded && !chosen ? f.variants.map((v) => v.name) : [node];
+        const delay = bestDelay(proxies, targets);
         const busy = targets.some((n) => nodes.testing.includes(n));
         const test = () => {
           if (!busy) for (const n of targets) void nodes.testNode(n);
         };
         return (
-          <div key={f.key} className={`node ${chosen ? 'on' : ''} ${delay === 0 ? 'failed' : ''}`}>
+          <div
+            key={f.key}
+            className={`node ${chosen ? 'on' : ''} ${delay === 0 ? 'failed' : ''}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              test();
+            }}
+          >
             <button
               type="button"
               role="radio"
@@ -79,10 +86,6 @@ export function NodeGrid({
               onClick={(e) => {
                 if (folded) openVariants(e, f);
                 else if (!chosen) void nodes.select(group.name, node);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                test();
               }}
             />
             <div className="node-line">

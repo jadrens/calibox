@@ -7,7 +7,7 @@ import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { NodeSheet } from '~/components/NodeSheet';
-import { Button, Page, Select } from '~/components/ui';
+import { Button, Page, Select, Spinner } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
@@ -244,14 +244,24 @@ function QuickGroups() {
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       {nodes.groups.map((g) => {
         const delay = resolveDelay(proxies, g.name);
+        const busy = nodes.testing.includes(g.name);
         return (
-          <button key={g.name} type="button" className="quick" onClick={() => setOpen(g.name)}>
+          <button
+            key={g.name}
+            type="button"
+            className="quick"
+            onClick={() => setOpen(g.name)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (!busy) void nodes.testGroup(g.name);
+            }}
+          >
             <span className="clip">
               <NodeName name={parseGroupName(g.name).displayName} group />
             </span>
             <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</span>
             <span className="num" style={{ color: delayColor(delay) }}>
-              {formatDelayText(delay, t)}
+              {busy ? <Spinner /> : formatDelayText(delay, t)}
             </span>
             <ChevronRight size={16} className="muted" />
           </button>

@@ -91,7 +91,13 @@ function GroupCard({
 
   return (
     <article ref={card} className={`group ${open ? 'open' : ''}`}>
-      <div className="group-head">
+      <div
+        className="group-head"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (!busy) void nodes.testGroup(name);
+        }}
+      >
         <div className="group-bar">
           <button type="button" className="card-hit" aria-expanded={open} aria-label={label} onClick={toggle} />
           <div className="row">

@@ -65,6 +65,13 @@ export function resolveDelay(proxies: Record<string, ProxyItem>, name: string): 
   return latestDelay(item);
 }
 
+/** The fastest result of several nodes, 0 if every tested one failed and null if none was tested. */
+export function bestDelay(proxies: Record<string, ProxyItem>, names: string[]): number | null {
+  const found = names.map((n) => resolveDelay(proxies, n)).filter((d) => d !== null);
+  const passed = found.filter((d) => d > 0);
+  return passed.length > 0 ? Math.min(...passed) : found.length > 0 ? 0 : null;
+}
+
 export function formatDelayText(delay: number | undefined | null, t: Translate): string {
   if (delay === undefined || delay === null) return '—';
   if (delay <= 0) return t('Timeout');
