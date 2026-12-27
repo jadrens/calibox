@@ -40,6 +40,7 @@ object RegressionTests {
         queryFilter()
         paging()
         controllerParsing()
+        ExtendedRegressionTests.runAll()
         println("Regression tests passed")
     }
 

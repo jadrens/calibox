@@ -66,6 +66,7 @@ fn parse_subscription_userinfo(header: &str) -> Option<SubscriptionInfo> {
                 "expire" => {
                     if let Ok(n) = val.parse::<i64>() {
                         expire = Some(n);
+                        found = true;
                     }
                 }
                 _ => {}
@@ -85,31 +86,55 @@ fn parse_subscription_userinfo(header: &str) -> Option<SubscriptionInfo> {
     }
 }
 
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn parse_content_disposition_filename(header: &str) -> Option<String> {
+    let mut ext_name: Option<String> = None;
+    let mut plain_name: Option<String> = None;
+
     for part in header.split(';') {
         let trimmed = part.trim();
-        if let Some(rest) = trimmed.strip_prefix("filename*=") {
+        let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let rest = raw_val.trim();
+        if key == "filename*" {
             let val = rest
+                .trim_matches('"')
                 .split_once("''")
                 .map(|(_, enc)| enc)
-                .unwrap_or(rest)
-                .trim_matches('"');
-            if let Ok(decoded) = url::form_urlencoded::parse(format!("v={val}").as_bytes())
-                .find_map(|(_, v)| Some(v.into_owned()))
-                .ok_or(())
-            {
-                if !decoded.is_empty() {
-                    return Some(decoded);
+                .unwrap_or(rest.trim_matches('"'));
+            if let Some(decoded) = percent_decode_utf8(val) {
+                let clean = decoded.trim();
+                if !clean.is_empty() {
+                    ext_name = Some(clean.to_string());
                 }
             }
-        } else if let Some(rest) = trimmed.strip_prefix("filename=") {
-            let val = rest.trim().trim_matches('"').to_string();
+        } else if key == "filename" && plain_name.is_none() {
+            let val = rest.trim_matches('"').trim().to_string();
             if !val.is_empty() {
-                return Some(val);
+                plain_name = Some(val);
             }
         }
     }
-    None
+    ext_name.or(plain_name)
 }
 
 pub async fn download_subscription(
@@ -212,4 +237,63 @@ pub async fn download_subscription(
         subscription_info,
         update_interval_hours,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_subscription_userinfo_variants_and_expire_only() {
+        let full = parse_subscription_userinfo(
+            "upload=1024; download=2048; total=10737418240; expire=1798761600",
+        )
+        .expect("full userinfo");
+        assert_eq!(full.upload, 1024);
+        assert_eq!(full.download, 2048);
+        assert_eq!(full.total, 10_737_418_240);
+        assert_eq!(full.expire, Some(1_798_761_600));
+
+        let case_mixed =
+            parse_subscription_userinfo("  UPLOAD = 10 ; Download=20 ; TOTAL=100 ; extra=ignored ")
+                .expect("case-insensitive userinfo");
+        assert_eq!(case_mixed.upload, 10);
+        assert_eq!(case_mixed.download, 20);
+        assert_eq!(case_mixed.total, 100);
+        assert_eq!(case_mixed.expire, None);
+
+        let expire_only =
+            parse_subscription_userinfo("expire=1893456000").expect("expire-only userinfo");
+        assert_eq!(expire_only.upload, 0);
+        assert_eq!(expire_only.expire, Some(1_893_456_000));
+
+        assert!(parse_subscription_userinfo("").is_none());
+        assert!(parse_subscription_userinfo("upload=notanumber; foo=bar").is_none());
+    }
+
+    #[test]
+    fn parses_rfc5987_and_fallback_content_disposition_filenames() {
+        // RFC 6266: filename*= takes precedence even when filename= comes first,
+        // and literal '+' / '&' in RFC 5987 values must not be mangled or truncated.
+        let rfc6266 = r#"attachment; filename="fallback.yaml"; filename*=UTF-8''%E8%AE%A2%E9%98%85+A%26B%201.yaml"#;
+        assert_eq!(
+            parse_content_disposition_filename(rfc6266).as_deref(),
+            Some("订阅+A&B 1.yaml")
+        );
+
+        let upper_param = "attachment; FILENAME*=utf-8''My%2BNode.yaml";
+        assert_eq!(
+            parse_content_disposition_filename(upper_param).as_deref(),
+            Some("My+Node.yaml")
+        );
+
+        let plain_quoted = r#"attachment; filename="calibox-sub.yaml""#;
+        assert_eq!(
+            parse_content_disposition_filename(plain_quoted).as_deref(),
+            Some("calibox-sub.yaml")
+        );
+
+        assert!(parse_content_disposition_filename("inline").is_none());
+        assert!(parse_content_disposition_filename(r#"attachment; filename="""#).is_none());
+    }
 }

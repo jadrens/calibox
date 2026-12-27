@@ -10,7 +10,8 @@ pub fn generate_controller_secret() -> String {
 }
 
 pub fn write_private_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if !parent.as_os_str().is_empty() {
         std::fs::create_dir_all(parent)?;
         #[cfg(unix)]
         {
@@ -18,31 +19,39 @@ pub fn write_private_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()>
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
-    let tmp = path.with_extension("tmp");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("calibox");
+    let tmp = parent.join(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
+    let write_res = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    #[cfg(not(unix))]
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    write_res
 }
 
 pub fn load_settings(paths: &AppPaths) -> AppSettings {
@@ -148,6 +157,46 @@ mod tests {
             AppSettings::default().controller_port
         );
         assert!(!loaded.controller_secret.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn concurrent_private_file_writes_are_atomic_and_leave_no_temp_files() {
+        use std::sync::{Arc, Barrier};
+
+        let (base, paths) = temp_paths();
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        let target = Arc::new(paths.settings_file());
+        let barrier = Arc::new(Barrier::new(2));
+
+        let mut handles = Vec::new();
+        for ch in [b'A', b'B'] {
+            let target = Arc::clone(&target);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let payload = vec![ch; 65_536];
+                for _ in 0..40 {
+                    barrier.wait();
+                    write_private_file_sync(&target, &payload).expect("concurrent atomic write");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("writer thread panicked");
+        }
+
+        let final_bytes = std::fs::read(&*target).unwrap();
+        assert_eq!(final_bytes.len(), 65_536);
+        assert!(
+            final_bytes.iter().all(|&b| b == b'A') || final_bytes.iter().all(|&b| b == b'B'),
+            "partial or torn file contents observed"
+        );
+        let remaining: Vec<_> = std::fs::read_dir(&paths.config_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(remaining.len(), 1, "temporary staging files leaked");
 
         let _ = std::fs::remove_dir_all(&base);
     }

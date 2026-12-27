@@ -1,4 +1,5 @@
 export const TAURI_EVENTS = {
+  CORE_DOWNLOAD: 'core-download',
   CORE_STATUS_CHANGED: 'core-status-changed',
   PROFILE_PROGRESS: 'profile-progress',
   PROFILES_UPDATED: 'profiles-updated',

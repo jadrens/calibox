@@ -2510,3 +2510,74 @@ pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
         Err("clip.exe failed".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_nul_and_wide_ptr_roundtrip_utf16() {
+        let null_str = unsafe { wide_ptr_to_string(std::ptr::null()) };
+        assert!(null_str.is_empty());
+
+        for sample in ["C:\\Program Files\\Calibox", "配置测试 🚀", ""] {
+            let encoded = wide_nul(sample);
+            assert_eq!(*encoded.last().unwrap(), 0u16);
+            let decoded = unsafe { wide_ptr_to_string(encoded.as_ptr()) };
+            assert_eq!(decoded, sample);
+        }
+    }
+
+    #[test]
+    fn quote_win_arg_follows_commandlinetoargvw_escaping_rules() {
+        assert_eq!(quote_win_arg(""), "\"\"");
+        assert_eq!(
+            quote_win_arg("--windows-setup-service"),
+            "--windows-setup-service"
+        );
+        assert_eq!(
+            quote_win_arg(r"C:\Program Files\Calibox\calibox-core.exe"),
+            r#""C:\Program Files\Calibox\calibox-core.exe""#
+        );
+        // Trailing backslashes before closing quote must be doubled
+        assert_eq!(
+            quote_win_arg(r"C:\Program Files\Calibox\"),
+            r#""C:\Program Files\Calibox\\""#
+        );
+        // Embedded quote preceded by backslash
+        assert_eq!(quote_win_arg(r#"a\"b"#), r#""a\\\"b""#);
+    }
+
+    #[test]
+    fn parse_ipconfig_extracts_private_lan_ipv4_and_filters_special_ranges() {
+        let sample = r#"
+Windows IP Configuration
+
+Ethernet adapter Ethernet:
+   IPv4 Address. . . . . . . . . . . : 192.168.50.12(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+
+Unknown adapter calibox0:
+   IPv4 Address. . . . . . . . . . . : 172.19.0.1(Preferred)
+
+Unknown adapter Loopback:
+   IPv4 Address. . . . . . . . . . . : 127.0.0.1
+   Autoconfiguration IPv4 Address. . : 169.254.10.20
+   IP Address. . . . . . . . . . . . : 10.10.0.8
+   IPv4 Address. . . . . . . . . . . : 198.18.0.1
+   IPv4 Address. . . . . . . . . . . : 8.8.8.8
+"#;
+        let mut ips = BTreeSet::new();
+        parse_ipconfig_windows(sample, &mut ips);
+        let list: Vec<String> = ips.into_iter().map(|ip| ip.to_string()).collect();
+        assert_eq!(list, vec!["10.10.0.8", "192.168.50.12"]);
+    }
+
+    #[test]
+    fn formats_powershell_proxy_env_command() {
+        let cmd = format_proxy_env_command(7890);
+        assert!(cmd.contains("$env:HTTP_PROXY=\"http://127.0.0.1:7890\""));
+        assert!(cmd.contains("$env:HTTPS_PROXY=\"http://127.0.0.1:7890\""));
+        assert!(cmd.contains("$env:ALL_PROXY=\"socks5://127.0.0.1:7890\""));
+    }
+}

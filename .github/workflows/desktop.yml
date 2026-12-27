@@ -83,22 +83,16 @@ jobs:
           key: check-${{ runner.os }}
 
       - name: Frontend install, typecheck, lint, test, and build
-        if: runner.os == 'Linux'
+        shell: bash
         run: |
           bun install --frozen-lockfile
           bun run typecheck
           bun run lint
           bun test
+          PY="$(command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1 && echo python3 || echo python)"
+          "$PY" -m unittest discover -s scripts -p 'test_*.py'
           bun run build
 
-      - name: Backend unit tests (Linux)
-        if: runner.os == 'Linux'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-
-      - name: Backend check (Windows MSVC)
-        if: runner.os == 'Windows'
+      - name: Backend unit tests
         shell: bash
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-          cargo check --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked

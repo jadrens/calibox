@@ -397,3 +397,128 @@ async fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{AppPaths, AppSettings, ControllerConfig, ControllerSource};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use uuid::Uuid;
+
+    fn dummy_state() -> AppState {
+        let root = std::env::temp_dir().join(format!("calibox-tray-test-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        AppState::new(paths, AppSettings::default())
+    }
+
+    #[tokio::test]
+    async fn fetch_selector_groups_returns_defaults_when_stopped() {
+        let state = dummy_state();
+        let (mode, groups) = fetch_selector_groups(&state).await;
+        assert_eq!(mode, "rule");
+        assert!(groups.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tray_controller_queries_and_mutations_respect_auth_and_caps() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let recorded = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let recorded_srv = recorded.clone();
+
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                let has_auth = req
+                    .lines()
+                    .any(|l| l.eq_ignore_ascii_case("authorization: Bearer tray-secret"));
+                recorded_srv
+                    .lock()
+                    .await
+                    .push(format!("{first_line}|auth={has_auth}"));
+
+                let body = if first_line.starts_with("GET /configs ") {
+                    r#"{"mode":"Global"}"#.to_string()
+                } else if first_line.starts_with("GET /proxies ") {
+                    let many_nodes: Vec<String> = (0..30).map(|i| format!("\"N{i:02}\"")).collect();
+                    let mut entries = Vec::new();
+                    for g in 0..10 {
+                        entries.push(format!(
+                            "\"G{g:02}\":{{\"type\":\"Selector\",\"now\":\"N00\",\"all\":[{}]}}",
+                            many_nodes.join(",")
+                        ));
+                    }
+                    entries.push(
+                        r#""HiddenGroup":{"type":"Selector","hidden":true,"now":"N00","all":["N00"]}"#
+                            .to_string(),
+                    );
+                    entries.push(
+                        r#""AutoGroup":{"type":"URLTest","now":"N00","all":["N00"]}"#.to_string(),
+                    );
+                    format!("{{\"proxies\":{{{}}}}}", entries.join(","))
+                } else {
+                    "{}".to_string()
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let json_resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                if first_line.starts_with("GET ") {
+                    let _ = sock.write_all(json_resp.as_bytes()).await;
+                } else {
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let state = dummy_state();
+        {
+            let mut st = state.core_status.lock().await;
+            st.state = CoreRunState::Running;
+            st.controller = ControllerConfig {
+                host: "127.0.0.1".to_string(),
+                port,
+                secret: "tray-secret".to_string(),
+                use_tls: false,
+                source: ControllerSource::Profile,
+            };
+        }
+
+        let (mode, groups) = fetch_selector_groups(&state).await;
+        assert_eq!(mode, "global");
+        assert_eq!(groups.len(), 8);
+        assert_eq!(groups[0].0, "G00");
+        assert_eq!(groups[0].1, "N00");
+        assert_eq!(groups[0].2.len(), 24);
+        assert_eq!(groups[7].0, "G07");
+
+        patch_outbound_mode(&state, "direct").await;
+        switch_group_proxy(&state, "Proxy Group", "HK 01").await;
+
+        let _ = server.await;
+        let seen = recorded.lock().await.clone();
+        assert_eq!(seen.len(), 4);
+        assert!(seen.iter().all(|entry| entry.ends_with("|auth=true")));
+        assert!(seen.iter().any(|e| e.starts_with("PATCH /configs ")));
+        assert!(seen
+            .iter()
+            .any(|e| e.starts_with("PUT /proxies/Proxy%20Group ")));
+    }
+}

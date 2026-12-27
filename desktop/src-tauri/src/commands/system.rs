@@ -730,3 +730,234 @@ pub async fn webdav_restore_backup(
     };
     Ok(apply_restored_state(&app, &state, restored, count).await)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{AppPaths, DownloadProxyConfig, ProfileSourceKind};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use uuid::Uuid;
+
+    fn temp_paths() -> (std::path::PathBuf, AppPaths) {
+        let root = std::env::temp_dir().join(format!("calibox-sys-cmd-test-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        (root, paths)
+    }
+
+    #[test]
+    fn validates_custom_yaml_mapping_requirement() {
+        assert!(validate_custom_yaml(&None).is_ok());
+        assert!(validate_custom_yaml(&Some("   \n ".to_string())).is_ok());
+        assert!(validate_custom_yaml(&Some("dns:\n  enable-ipv6: false\n".to_string())).is_ok());
+        assert!(validate_custom_yaml(&Some("- item1\n- item2\n".to_string())).is_err());
+        assert!(validate_custom_yaml(&Some("scalar-value".to_string())).is_err());
+        assert!(validate_custom_yaml(&Some("bad: [unterminated".to_string())).is_err());
+    }
+
+    #[test]
+    fn resolves_webdav_urls_and_rejects_traversal_or_bad_schemes() {
+        let mut cfg = WebDavConfig {
+            url: "https://dav.example.com/backups/".to_string(),
+            username: "u".to_string(),
+            password: "p".to_string(),
+            file_name: String::new(),
+        };
+        let (dir, file) = resolve_webdav_urls(&cfg).unwrap();
+        assert_eq!(dir, "https://dav.example.com/backups/");
+        assert_eq!(file, "https://dav.example.com/backups/calibox-backup.json");
+
+        // Does not duplicate suffix when user pasted full file URL
+        cfg.url = "https://dav.example.com/backups/custom.json".to_string();
+        cfg.file_name = "custom.json".to_string();
+        let (dir2, file2) = resolve_webdav_urls(&cfg).unwrap();
+        assert_eq!(dir2, "https://dav.example.com/backups/");
+        assert_eq!(file2, "https://dav.example.com/backups/custom.json");
+
+        // Rejects non-HTTP(S) schemes and path traversal in file_name
+        cfg.url = "ftp://dav.example.com/backups".to_string();
+        assert!(resolve_webdav_urls(&cfg).is_err());
+
+        cfg.url = "https://dav.example.com/backups".to_string();
+        for bad_name in ["../secret.json", "sub/backup.json", "sub\\backup.json"] {
+            cfg.file_name = bad_name.to_string();
+            assert!(resolve_webdav_urls(&cfg).is_err(), "{bad_name}");
+        }
+    }
+
+    #[test]
+    fn merge_preserved_webdav_only_keeps_password_for_same_endpoint_and_user() {
+        let existing = WebDavConfig {
+            url: "https://dav.example.com/calibox".to_string(),
+            username: "alice".to_string(),
+            password: "top-secret-password".to_string(),
+            file_name: "calibox-backup.json".to_string(),
+        };
+
+        // Matching URL + user with stripped password -> password restored
+        let mut same = AppSettings::default();
+        same.webdav.url = "https://dav.example.com/calibox".to_string();
+        same.webdav.username = "alice".to_string();
+        merge_preserved_webdav(&mut same, &existing);
+        assert_eq!(same.webdav.password, "top-secret-password");
+
+        // Different URL or username -> must NOT leak existing password
+        let mut attacker = AppSettings::default();
+        attacker.webdav.url = "https://evil.example.net/calibox".to_string();
+        attacker.webdav.username = "alice".to_string();
+        merge_preserved_webdav(&mut attacker, &existing);
+        assert!(attacker.webdav.password.is_empty());
+
+        // Blank URL in backup -> preserves existing WebDAV configuration
+        let mut blank = AppSettings::default();
+        merge_preserved_webdav(&mut blank, &existing);
+        assert_eq!(blank.webdav, existing);
+    }
+
+    #[tokio::test]
+    async fn backup_bundle_strips_webdav_password_and_validates_on_restore() {
+        let (src_root, src_paths) = temp_paths();
+        let (dst_root, dst_paths) = temp_paths();
+
+        let p1 = profile_store::insert_new_profile(
+            &src_paths,
+            Some("alpha".to_string()),
+            "Alpha".to_string(),
+            ProfileSourceKind::Local,
+            None,
+            HashMap::new(),
+            DownloadProxyConfig::default(),
+            "outbounds:\n  - name: DIRECT\n    type: direct\n",
+            true,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        let p2 = profile_store::insert_new_profile(
+            &src_paths,
+            Some("beta".to_string()),
+            "Beta".to_string(),
+            ProfileSourceKind::Subscription,
+            Some("https://sub.example.com/b.yaml".to_string()),
+            HashMap::new(),
+            DownloadProxyConfig::default(),
+            "outbounds:\n  - name: DIRECT\n    type: direct\n",
+            false,
+            None,
+            Some(12),
+            true,
+        )
+        .await
+        .unwrap();
+
+        let mut exported_settings = AppSettings::default();
+        exported_settings.language = "en-US".to_string();
+        exported_settings.webdav = WebDavConfig {
+            url: "https://dav.example.com/box".to_string(),
+            username: "bob".to_string(),
+            password: "must-not-be-exported".to_string(),
+            file_name: "calibox-backup.json".to_string(),
+        };
+
+        let mut bundle = build_backup_bundle(&src_paths, exported_settings.clone())
+            .await
+            .unwrap();
+        assert!(bundle.settings.webdav.password.is_empty());
+        assert_eq!(bundle.profiles.len(), 2);
+        assert!(bundle.yamls.contains_key(&p1.id));
+        assert!(bundle.yamls.contains_key(&p2.id));
+
+        // Force both profiles active in tampered bundle -> restore normalizes to single active
+        bundle.profiles[0].active = true;
+        bundle.profiles[1].active = true;
+
+        let (restored, count) =
+            restore_backup_bundle(&dst_paths, bundle.clone(), Some(&exported_settings.webdav))
+                .await
+                .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(restored.language, "en-US");
+        assert_eq!(restored.webdav.password, "must-not-be-exported");
+
+        let restored_profiles = profile_store::list_profiles(&dst_paths).await.unwrap();
+        assert_eq!(restored_profiles.iter().filter(|p| p.active).count(), 1);
+
+        // Reject duplicate profile IDs
+        let mut dup_bundle = bundle.clone();
+        dup_bundle.profiles[1].id = dup_bundle.profiles[0].id.clone();
+        assert!(restore_backup_bundle(&dst_paths, dup_bundle, None)
+            .await
+            .is_err());
+
+        // Reject missing YAML entry
+        let mut missing_yaml = bundle.clone();
+        missing_yaml.yamls.remove("beta");
+        assert!(restore_backup_bundle(&dst_paths, missing_yaml, None)
+            .await
+            .is_err());
+
+        // Reject path-traversal profile ID
+        let mut traversal = bundle;
+        traversal.profiles[0].id = "../escape".to_string();
+        traversal
+            .yamls
+            .insert("../escape".to_string(), "outbounds: []\n".to_string());
+        assert!(restore_backup_bundle(&dst_paths, traversal, None)
+            .await
+            .is_err());
+
+        let _ = std::fs::remove_dir_all(&src_root);
+        let _ = std::fs::remove_dir_all(&dst_root);
+    }
+
+    #[tokio::test]
+    async fn probe_single_target_classifies_http_statuses() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for status_line in [
+                "HTTP/1.1 204 No Content",
+                "HTTP/1.1 302 Found\r\nLocation: /next",
+                "HTTP/1.1 503 Service Unavailable",
+            ] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let resp =
+                    format!("{status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+            .unwrap();
+        let url = format!("http://{addr}/generate_204");
+
+        let r204 = probe_single_target(&client, "T204", &url).await;
+        assert!(r204.ok);
+        assert_eq!(r204.status, Some(204));
+        assert!(r204.error.is_none());
+
+        let r302 = probe_single_target(&client, "T302", &url).await;
+        assert!(r302.ok);
+        assert_eq!(r302.status, Some(302));
+
+        let r503 = probe_single_target(&client, "T503", &url).await;
+        assert!(!r503.ok);
+        assert_eq!(r503.status, Some(503));
+        assert!(r503.error.as_deref().unwrap_or("").contains("503"));
+
+        let _ = server.await;
+    }
+}

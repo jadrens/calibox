@@ -39,7 +39,7 @@ jobs:
     needs: passed
     if: needs.passed.outputs.skip != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: android
@@ -62,23 +62,80 @@ jobs:
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;36.0.0' 'ndk;30.0.16248370'
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build
-      - name: Install Kotlin compiler for host tests
+          sudo apt-get install -y --no-install-recommends ninja-build libyaml-cpp-dev
+      - name: Install Kotlin compiler
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSLO https://github.com/JetBrains/kotlin/releases/download/v2.2.10/kotlin-compiler-2.2.10.zip
           echo '302d1d8e671e5c3207e6ed62ff11fb555462a628e22a1158254dcaaf7e7394bc  kotlin-compiler-2.2.10.zip' | sha256sum --check
           unzip -q kotlin-compiler-2.2.10.zip
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+      - name: Fetch prebuilt calibox-core or prepare source fallback
+        id: fetch_core
+        working-directory: ${{ runner.temp }}
+        run: |
+          if python3 "$GITHUB_WORKSPACE/tools/fetch-core.py" linux-x86_64 "$RUNNER_TEMP/host-core" && \
+             python3 "$GITHUB_WORKSPACE/tools/fetch-core.py" android-arm64 "$RUNNER_TEMP/core"; then
+            chmod +x "$RUNNER_TEMP/host-core/calibox-core"
+            echo "$RUNNER_TEMP/host-core" >> "$GITHUB_PATH"
+            echo "core_bin=$RUNNER_TEMP/core/calibox-core" >> "$GITHUB_OUTPUT"
+            echo "need_source_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Prebuilt calibox-core release unavailable; falling back to building calibox-core from source."
+            rm -rf "$RUNNER_TEMP/host-core" "$RUNNER_TEMP/core"
+            git clone --depth 1 https://github.com/jadrens/calibox-core.git "$RUNNER_TEMP/calibox-core-src"
+            lock_hash="$(sha256sum "$RUNNER_TEMP/calibox-core-src/Cargo.lock" | awk '{print $1}')"
+            echo "lock_hash=$lock_hash" >> "$GITHUB_OUTPUT"
+            echo "core_bin=$RUNNER_TEMP/core/work-dir/calibox-core" >> "$GITHUB_OUTPUT"
+            echo "need_source_build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.fetch_core.outputs.need_source_build == 'true'
+        name: Install Rust toolchain for calibox-core fallback
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-linux-android
+          rustup default 1.96.0
+      - if: steps.fetch_core.outputs.need_source_build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ${{ runner.temp }}/calibox-core-target
+          key: android-core-fallback-1.96.0-${{ steps.fetch_core.outputs.lock_hash }}
+          restore-keys: |
+            android-core-fallback-1.96.0-
+      - if: steps.fetch_core.outputs.need_source_build == 'true'
+        name: Build host calibox-core for tests
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/calibox-core-target
+          CARGO_TERM_COLOR: never
+        run: |
+          cargo build --manifest-path "$RUNNER_TEMP/calibox-core-src/Cargo.toml" --bin calibox-core --locked -j 4
+          mkdir -p "$RUNNER_TEMP/host-core"
+          install -m 755 "$CARGO_TARGET_DIR/debug/calibox-core" "$RUNNER_TEMP/host-core/calibox-core"
+          echo "$RUNNER_TEMP/host-core" >> "$GITHUB_PATH"
       - name: Host regression tests
         run: bash tests/run.sh
+      - if: steps.fetch_core.outputs.need_source_build == 'true'
+        name: Build Android arm64 calibox-core
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
+          CARGO_TARGET_DIR: ${{ runner.temp }}/calibox-core-target
+          CARGO_BUILD_JOBS: '4'
+          CARGO_TERM_COLOR: never
+        run: |
+          export CXX_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+          python3 tools/build_core.py \
+            --source "$RUNNER_TEMP/calibox-core-src" \
+            --arch arm64 \
+            --build-dir "$RUNNER_TEMP/core-build" \
+            --output "$RUNNER_TEMP/core/work-dir/calibox-core"
       - name: Build from clean checkout
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
-          CALIBOX_CORE: ${{ runner.temp }}/core/calibox-core
-        run: |
-          python3 ../tools/fetch-core.py android-arm64 "$RUNNER_TEMP/core"
-          ./build.sh
+          CALIBOX_CORE: ${{ steps.fetch_core.outputs.core_bin }}
+        run: ./build.sh
       - name: Lint and verify packaged payload
         run: |
           ./android/gradlew -p android :app:lintDebug --no-daemon

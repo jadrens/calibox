@@ -59,3 +59,52 @@ pub async fn start_pac_server(script: String) -> AppResult<(String, oneshot::Sen
 
     Ok((pac_url, tx))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_pac_script_embeds_proxy_port_and_private_lan_bypasses() {
+        let script = default_pac_script(17890);
+        assert!(script.contains("FindProxyForURL(url, host)"));
+        assert!(script.contains("PROXY 127.0.0.1:17890; SOCKS5 127.0.0.1:17890; DIRECT"));
+        for net in [
+            "10.0.0.0",
+            "172.16.0.0",
+            "192.168.0.0",
+            "127.0.0.0",
+            "*.local",
+        ] {
+            assert!(script.contains(net), "missing bypass rule {net}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pac_server_serves_autoconfig_mime_and_stops_on_shutdown_signal() {
+        let custom = default_pac_script(7899);
+        let (pac_url, shutdown_tx) = start_pac_server(custom.clone()).await.expect("bind pac");
+        assert!(pac_url.starts_with("http://127.0.0.1:") && pac_url.ends_with("/proxy.pac"));
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let resp = client.get(&pac_url).send().await.expect("fetch pac");
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(
+            resp.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("application/x-ns-proxy-autoconfig; charset=utf-8")
+        );
+        assert_eq!(
+            resp.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(resp.text().await.unwrap(), custom);
+
+        let _ = shutdown_tx.send(());
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(client.get(&pac_url).send().await.is_err());
+    }
+}

@@ -427,5 +427,23 @@ mod tests {
         assert!(parse_deep_link_url("clash://install-config?url=file:///etc/passwd").is_none());
         assert!(parse_deep_link_url("calibox://install-config?url=javascript:alert(1)").is_none());
         assert!(parse_deep_link_url("https://example.com/?url=https://a.test/s").is_none());
+
+        let flclash = parse_deep_link_url(
+            "  FLCLASH://install-config?url=http%3A%2F%2F127.0.0.1%3A8080%2Fsub%3Ftoken%3D1  ",
+        )
+        .expect("flclash compatibility deep link");
+        assert_eq!(flclash.raw_url, "flclash://import");
+        assert_eq!(flclash.url, "http://127.0.0.1:8080/sub?token=1");
+        assert_eq!(flclash.name, None);
+
+        let clash = parse_deep_link_url(
+            "clash://install-config?url=https%3A%2F%2Fsub.example.org%2Fa&name=%20HK%20Pool%20",
+        )
+        .expect("clash compatibility deep link");
+        assert_eq!(clash.raw_url, "clash://import");
+        assert_eq!(clash.name.as_deref(), Some("HK Pool"));
+
+        assert!(parse_deep_link_url("calibox://install-config?name=OnlyName").is_none());
+        assert!(parse_deep_link_url("calibox://install-config?url=https://").is_none());
     }
 }

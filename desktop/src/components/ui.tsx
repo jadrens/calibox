@@ -9,9 +9,11 @@ import { confirmAtom, dismissToast, geodataDownloadAtom, toastsAtom } from '~/st
 import { formatBytes } from '~/utils/format';
 
 const layers: Array<() => void> = [];
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') layers[layers.length - 1]?.();
-});
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') layers[layers.length - 1]?.();
+  });
+}
 
 export function useLayer(onClose: () => void) {
   const close = useRef(onClose);

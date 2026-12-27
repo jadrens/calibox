@@ -143,3 +143,53 @@ pub async fn set_tun_enabled(
     crate::tray::rebuild_or_sync_tray(app).await;
     Ok(status)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{AppPaths, AppSettings};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn build_tun_status_merges_settings_overrides_and_capabilities() {
+        let base = std::env::temp_dir().join(format!("calibox-tun-test-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: base.join("cfg"),
+            data_dir: base.join("data"),
+            profiles_dir: base.join("data/profiles"),
+            work_dir: base.join("data/work"),
+        };
+        let mut settings = AppSettings::default();
+        let state = AppState::new(paths, settings.clone());
+        state.core_status.lock().await.tun_enabled = true;
+
+        let caps = platform::PlatformCapabilities {
+            platform: "linux",
+            tun_supported: true,
+            privilege_ready: true,
+            service_installed: false,
+            capabilities_summary: vec!["cap_net_admin".to_string()],
+            hint: "ready".to_string(),
+        };
+
+        // None in settings falls back to core_status.tun_enabled
+        let fallback_status = build_tun_status(&state, &settings, caps.clone()).await;
+        assert!(fallback_status.enabled);
+        assert!(fallback_status.privilege_ready);
+        assert_eq!(fallback_status.device, "calibox0");
+        assert_eq!(fallback_status.capabilities, vec!["cap_net_admin"]);
+
+        // Explicit settings override wins over core_status
+        settings.tun_enabled = Some(false);
+        settings.config_overrides.tun_stack = Some("system".to_string());
+        settings.config_overrides.tun_device = Some("tun9".to_string());
+        let overridden = build_tun_status(&state, &settings, caps).await;
+        assert!(!overridden.enabled);
+        assert_eq!(overridden.device, "tun9");
+        if cfg!(target_os = "windows") {
+            assert_eq!(overridden.stack, "smoltcp");
+        } else {
+            assert_eq!(overridden.stack, "system");
+        }
+    }
+}

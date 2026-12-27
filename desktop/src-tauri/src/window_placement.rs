@@ -551,4 +551,48 @@ mod tests {
         assert_eq!(p4.inner_width, 1100);
         assert_eq!(p4.inner_height, 760);
     }
+
+    #[test]
+    fn clamp_physical_rect_handles_sentinel_inbounds_overlap_and_nearest_monitor() {
+        let left = MonitorWorkArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+            scale_factor: 1.0,
+        };
+        let right = MonitorWorkArea {
+            x: 1920,
+            y: 0,
+            width: 1920,
+            height: 1040,
+            scale_factor: f64::NAN, // exercises sanitize_scale fallback to 1.0
+        };
+        let monitors = [left, right];
+
+        // Minimized sentinel returns None
+        assert!(
+            clamp_physical_rect_to_monitors(-32000, -32000, 1180, 780, 0, 30, &monitors, left)
+                .is_none()
+        );
+
+        // Already valid inside left monitor returns None (no-op)
+        assert!(
+            clamp_physical_rect_to_monitors(100, 80, 1180, 780, 0, 30, &monitors, left).is_none()
+        );
+
+        // Straddling border mostly on right monitor -> clamps onto right monitor
+        let straddle =
+            clamp_physical_rect_to_monitors(1700, -40, 1000, 700, 0, 30, &monitors, left)
+                .expect("should clamp onto right monitor");
+        assert_eq!(straddle.outer_x, 1920);
+        assert_eq!(straddle.outer_y, 0);
+
+        // Completely detached far to the right -> nearest monitor by squared distance is `right`
+        let detached =
+            clamp_physical_rect_to_monitors(5000, 200, 1000, 700, 0, 30, &monitors, left)
+                .expect("should pull back to nearest monitor");
+        assert_eq!(detached.outer_x, 1920 + 1920 - 1000);
+        assert_eq!(detached.outer_y, 200);
+    }
 }

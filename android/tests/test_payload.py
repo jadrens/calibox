@@ -144,10 +144,45 @@ class PayloadTests(unittest.TestCase):
 
             write(files)
             verify.verify(path)
-            for forbidden in ('assets/payload/clash_profile.yaml', 'assets/payload/select.db'):
+            for forbidden in (
+                'assets/payload/clash_profile.yaml',
+                'assets/payload/select.db',
+                'assets/payload/stat.db',
+                'assets/payload/fakeip.db',
+                'assets/payload/panel.json',
+                'assets/payload/profile-override.yaml',
+                'assets/payload/history.db-wal',
+                'assets/payload/cache.db-shm',
+                'assets/payload/clash_profile.yaml.runtime.yaml',
+            ):
                 write({**files, forbidden: b'private'})
                 with self.assertRaisesRegex(ValueError, 'Private runtime'):
                     verify.verify(path)
+            # Multi-ABI or unknown-ABI APKs are rejected
+            write({**files, 'lib/x86_64/libcalibox.so': ELF})
+            with self.assertRaisesRegex(ValueError, 'one known ABI'):
+                verify.verify(path)
+            # Missing third-party NOTICE.txt is rejected
+            write({k: v for k, v in files.items() if k != 'assets/licenses/NOTICE.txt'})
+            with self.assertRaisesRegex(ValueError, 'Third-party notices missing'):
+                verify.verify(path)
+            # Valid x86_64 single-ABI APK passes verification
+            elf_x64 = b'\x7fELF\x02' + bytes(13) + (62).to_bytes(2, 'little') + bytes(100) + b'protect,profile-defaults,geox'
+            x64_files = {
+                k.replace('arm64-v8a', 'x86_64'): (elf_x64 if v == ELF else v)
+                for k, v in files.items()
+            }
+            x64_entries = []
+            for name in ('caliboxd', 'calibox-core', 'profile-helper', 'start.sh', 'stop.sh', 'config.json'):
+                archive = 'lib/x86_64/libcalibox.so' if name in ('calibox-core', 'profile-helper') else 'assets/payload/' + name
+                data = x64_files[archive]
+                entry = {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+                if name in ('calibox-core', 'profile-helper'):
+                    entry['lib'] = 'libcalibox.so'
+                x64_entries.append(entry)
+            x64_files['assets/payload/manifest.json'] = json.dumps({'files': x64_entries}).encode()
+            write(x64_files)
+            verify.verify(path)
             stale_stop = b'DIR=/data/adb/calibox\nSERVICE=com.calimoe.calibox:service\n'
             stale_entries = [
                 {**e, 'size': len(stale_stop), 'sha256': hashlib.sha256(stale_stop).hexdigest()}

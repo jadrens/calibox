@@ -640,3 +640,109 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn app_paths_ensure_dirs_and_file_helpers() {
+        let root = std::env::temp_dir().join(format!("calibox-paths-test-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data").join("profiles"),
+            work_dir: root.join("data").join("work"),
+        };
+        paths.ensure_dirs().unwrap();
+        for dir in [
+            &paths.config_dir,
+            &paths.data_dir,
+            &paths.profiles_dir,
+            &paths.work_dir,
+        ] {
+            assert!(dir.is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700);
+            }
+        }
+        assert_eq!(
+            paths.settings_file(),
+            paths.config_dir.join("settings.json")
+        );
+        assert_eq!(
+            paths.profiles_index_file(),
+            paths.profiles_dir.join("profiles.json")
+        );
+        assert_eq!(
+            paths.profile_yaml_file("abc"),
+            paths.profiles_dir.join("abc.yaml")
+        );
+        assert_eq!(
+            paths.runtime_config_file(),
+            paths.work_dir.join("runtime.yaml")
+        );
+        assert_eq!(
+            paths.core_log_file(),
+            paths.work_dir.join("calibox-core.log")
+        );
+        assert_eq!(
+            paths.core_session_file(),
+            paths.work_dir.join("calibox-core.session.json")
+        );
+        assert_eq!(
+            paths.core_pid_file(),
+            paths.work_dir.join("calibox-core.pid")
+        );
+        assert_eq!(
+            paths.sysproxy_backup_file(),
+            paths.work_dir.join(".desktop-sysproxy-backup.json")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn app_state_prefers_manual_controller_and_preserves_close_action() {
+        let root = std::env::temp_dir().join(format!("calibox-state-test-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+
+        let mut settings = AppSettings::default();
+        settings.controller_host = "127.0.0.1".to_string();
+        settings.controller_port = 9191;
+        settings.controller_secret = "auto-secret".to_string();
+        settings.close_action = CloseAction::Detach;
+
+        let auto_state = AppState::new(paths.clone(), settings.clone());
+        let auto_status = auto_state.core_status.lock().await.clone();
+        assert_eq!(auto_status.controller.port, 9191);
+        assert_eq!(auto_status.controller.secret, "auto-secret");
+        assert_eq!(auto_status.controller.source, ControllerSource::Profile);
+        assert_eq!(
+            *auto_state.close_action.lock().unwrap(),
+            CloseAction::Detach
+        );
+
+        settings.manual_controller = Some(ControllerConfig {
+            host: "10.0.0.2".to_string(),
+            port: 9999,
+            secret: "manual-secret".to_string(),
+            use_tls: true,
+            source: ControllerSource::Manual,
+        });
+        let manual_state = AppState::new(paths, settings);
+        let manual_status = manual_state.core_status.lock().await.clone();
+        assert_eq!(manual_status.controller.host, "10.0.0.2");
+        assert_eq!(manual_status.controller.port, 9999);
+        assert!(manual_status.controller.use_tls);
+        assert_eq!(manual_status.controller.source, ControllerSource::Manual);
+    }
+}

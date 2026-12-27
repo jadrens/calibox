@@ -480,3 +480,68 @@ pub async fn drain_pending_deep_links(
     let mut guard = state.pending_deep_links.lock().await;
     Ok(std::mem::take(&mut *guard))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::DownloadProxyConfig;
+    use chrono::TimeZone;
+    use std::collections::HashMap;
+
+    fn sample_meta(updated_at: &str) -> ProfileMeta {
+        ProfileMeta {
+            id: "prof-1".to_string(),
+            name: "Sub".to_string(),
+            source: ProfileSourceKind::Subscription,
+            url: Some("https://example.com/sub.yaml".to_string()),
+            headers: HashMap::new(),
+            download_proxy: DownloadProxyConfig::default(),
+            updated_at: updated_at.to_string(),
+            active: true,
+            byte_size: 128,
+            subscription_info: None,
+            update_interval_hours: None,
+            auto_update: true,
+        }
+    }
+
+    #[test]
+    fn auto_update_due_checks_source_url_flags_and_boundaries() {
+        let now = Utc.with_ymd_and_hms(2026, 6, 2, 12, 0, 0).unwrap();
+
+        // Default 24h boundary
+        let exact_24h = sample_meta("2026-06-01T12:00:00Z");
+        assert!(is_profile_due_for_auto_update(&exact_24h, now));
+
+        let just_under_24h = sample_meta("2026-06-01T12:00:01Z");
+        assert!(!is_profile_due_for_auto_update(&just_under_24h, now));
+
+        // Local profile is never due
+        let mut local = exact_24h.clone();
+        local.source = ProfileSourceKind::Local;
+        assert!(!is_profile_due_for_auto_update(&local, now));
+
+        // auto_update disabled
+        let mut disabled = exact_24h.clone();
+        disabled.auto_update = false;
+        assert!(!is_profile_due_for_auto_update(&disabled, now));
+
+        // Blank or missing URL
+        let mut blank_url = exact_24h.clone();
+        blank_url.url = Some("   ".to_string());
+        assert!(!is_profile_due_for_auto_update(&blank_url, now));
+
+        // Custom interval of 0 clamps to 1 hour
+        let mut zero_interval = sample_meta("2026-06-02T11:00:00Z");
+        zero_interval.update_interval_hours = Some(0);
+        assert!(is_profile_due_for_auto_update(&zero_interval, now));
+        zero_interval.updated_at = "2026-06-02T11:05:00Z".to_string();
+        assert!(!is_profile_due_for_auto_update(&zero_interval, now));
+
+        // Malformed or future timestamp
+        let bad_ts = sample_meta("not-a-timestamp");
+        assert!(!is_profile_due_for_auto_update(&bad_ts, now));
+        let future_ts = sample_meta("2026-06-03T00:00:00Z");
+        assert!(!is_profile_due_for_auto_update(&future_ts, now));
+    }
+}

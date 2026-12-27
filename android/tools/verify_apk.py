@@ -16,15 +16,20 @@ def verify(path):
             raise ValueError('Expected libraries for one known ABI, got: ' + ', '.join(sorted(abis)))
         abi = abis.pop()
         for name in names:
-            if PurePosixPath(name).name in (
+            fname = PurePosixPath(name).name
+            if fname in (
                 'clash_profile.yaml',
                 'cache.db',
                 'select.db',
                 'config.db',
                 'history.db',
+                'stat.db',
+                'fakeip.db',
+                'panel.json',
                 'update.sh',
                 'profile-options.json',
-            ) or name.endswith('.runtime.yaml'):
+                'profile-override.yaml',
+            ) or name.endswith(('.runtime.yaml', '.db-wal', '.db-shm')):
                 raise ValueError('Private runtime file bundled: ' + name)
         manifest = json.loads(apk.read('assets/payload/manifest.json'))
         entries = {entry['name']: entry for entry in manifest['files']}

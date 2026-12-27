@@ -239,7 +239,122 @@ mod tests {
     fn rejects_path_traversal_ids() {
         assert!(validate_profile_id("../etc/passwd").is_err());
         assert!(validate_profile_id("a/b").is_err());
+        assert!(validate_profile_id(r"a\b").is_err());
+        assert!(validate_profile_id("   ").is_err());
+        assert!(validate_profile_id(&"x".repeat(129)).is_err());
         assert!(validate_profile_id("").is_err());
         assert!(validate_profile_id("valid-uuid-123").is_ok());
+    }
+
+    #[tokio::test]
+    async fn profile_store_crud_activation_duplication_and_deletion_fallback() {
+        let base = std::env::temp_dir().join(format!("calibox-profile-store-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: base.join("config"),
+            data_dir: base.join("data"),
+            profiles_dir: base.join("data/profiles"),
+            work_dir: base.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+
+        assert!(list_profiles(&paths).await.unwrap().is_empty());
+        assert!(read_active_profile_yaml(&paths).await.is_err());
+
+        // First inserted profile auto-activates even when activate=false; blank name -> "Profile"
+        let first = insert_new_profile(
+            &paths,
+            Some("p-first".to_string()),
+            "   ".to_string(),
+            ProfileSourceKind::Local,
+            None,
+            HashMap::new(),
+            DownloadProxyConfig::default(),
+            "outbounds: []\nroute:\n  - MATCH,DIRECT\n",
+            false,
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.name, "Profile");
+        assert!(first.active);
+        assert!(read_active_profile_yaml(&paths)
+            .await
+            .unwrap()
+            .contains("MATCH,DIRECT"));
+
+        // Second profile with activate=true deactivates first
+        let mut headers = HashMap::new();
+        headers.insert("User-Agent".to_string(), "calibox-test".to_string());
+        let second = insert_new_profile(
+            &paths,
+            Some("p-second".to_string()),
+            "Main Sub".to_string(),
+            ProfileSourceKind::Subscription,
+            Some("https://example.com/sub.yaml".to_string()),
+            headers,
+            DownloadProxyConfig::default(),
+            "outbounds:\n  - name: DIRECT\n    type: direct\n",
+            true,
+            Some(SubscriptionInfo {
+                upload: 10,
+                download: 20,
+                total: 100,
+                expire: Some(1_900_000_000),
+            }),
+            Some(12),
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(second.active);
+        let all = list_profiles(&paths).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(!all[0].active && all[1].active);
+
+        // Update metadata
+        let updated = update_profile_meta(
+            &paths,
+            UpdateProfileInput {
+                id: "p-second".to_string(),
+                name: Some("  Main Sub Edited  ".to_string()),
+                url: Some(" https://example.com/v2.yaml ".to_string()),
+                headers: None,
+                download_proxy: None,
+                update_interval_hours: Some(Some(6)),
+                auto_update: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.name, "Main Sub Edited");
+        assert_eq!(updated.url.as_deref(), Some("https://example.com/v2.yaml"));
+        assert_eq!(updated.update_interval_hours, Some(6));
+        assert!(!updated.auto_update);
+
+        // Duplicate profile keeps YAML and metadata, defaults to "(Copy)" and inactive
+        let copy = duplicate_profile(&paths, "p-second", None).await.unwrap();
+        assert_eq!(copy.name, "Main Sub Edited (Copy)");
+        assert!(!copy.active);
+        assert_eq!(
+            read_profile_yaml(&paths, &copy.id).await.unwrap(),
+            read_profile_yaml(&paths, "p-second").await.unwrap()
+        );
+
+        // Deleting active profile promotes the first remaining profile to active & deletes YAML
+        delete_profile(&paths, "p-second").await.unwrap();
+        assert!(!paths.profile_yaml_file("p-second").exists());
+        let after_del = list_profiles(&paths).await.unwrap();
+        assert_eq!(after_del.len(), 2);
+        assert_eq!(after_del.iter().filter(|p| p.active).count(), 1);
+        assert_eq!(after_del[0].id, "p-first");
+        assert!(after_del[0].active);
+
+        // Explicit activation switches active flag
+        activate_profile(&paths, &copy.id).await.unwrap();
+        assert!(activate_profile(&paths, "non-existent").await.is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

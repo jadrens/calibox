@@ -1120,4 +1120,78 @@ mod check_tests {
             "dns: ns: bad address"
         );
     }
+
+    #[test]
+    fn listen_addresses_collects_api_inbounds_and_dns_fallback() {
+        let addrs = super::listen_addresses(
+            "api:\n  listen: 127.0.0.1:9090\ninbounds:\n  - listen: 127.0.0.1:7890\n",
+        );
+        assert_eq!(
+            addrs,
+            vec![
+                "127.0.0.1:9090".to_string(),
+                "127.0.0.1:7890".to_string(),
+                "127.0.0.1:1053".to_string()
+            ]
+        );
+
+        let custom_dns = super::listen_addresses("dns:\n  listen: 127.0.0.1:5353\n");
+        assert_eq!(custom_dns, vec!["127.0.0.1:5353".to_string()]);
+    }
+
+    #[test]
+    fn rotates_oversized_core_log_and_preserves_small_log() {
+        let dir = std::env::temp_dir().join(format!("calibox-log-rot-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("calibox-core.log");
+
+        std::fs::write(&log_path, b"small log\n").unwrap();
+        super::rotate_log_if_needed(&log_path);
+        assert!(log_path.is_file());
+        assert!(!dir.join("calibox-core.log.old").exists());
+
+        let f = std::fs::File::create(&log_path).unwrap();
+        f.set_len(super::MAX_LOG_SIZE_BYTES + 1).unwrap();
+        drop(f);
+        super::rotate_log_if_needed(&log_path);
+        assert!(!log_path.exists());
+        assert!(dir.join("calibox-core.log.old").is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn read_core_log_tail_slices_last_lines_and_redacts_secret() {
+        let root = std::env::temp_dir().join(format!("calibox-log-tail-{}", uuid::Uuid::new_v4()));
+        let paths = crate::state::AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        let state = crate::state::AppState::new(paths, crate::state::AppSettings::default());
+        state.core_status.lock().await.controller.secret = "s3cr3t-token".to_string();
+
+        // Missing file -> empty lines
+        let empty = super::read_core_log_tail(&state, 10).await.unwrap();
+        assert!(empty.lines.is_empty());
+
+        std::fs::write(
+            state.paths.core_log_file(),
+            "line-1\nline-2 token=s3cr3t-token\nline-3 ok\nline-4 s3cr3t-token end\n",
+        )
+        .unwrap();
+        let tail = super::read_core_log_tail(&state, 3).await.unwrap();
+        assert_eq!(
+            tail.lines,
+            vec![
+                "line-2 token=<redacted>".to_string(),
+                "line-3 ok".to_string(),
+                "line-4 <redacted> end".to_string(),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

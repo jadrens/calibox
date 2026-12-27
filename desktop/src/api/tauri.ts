@@ -45,7 +45,7 @@ export const tauriApi = {
   /** The newest core on this computer and the one of the app. */
   coreVersions: () => invoke<[string, string]>('core_versions'),
   onCoreDownload: (cb: (percent: number) => void): Promise<UnlistenFn> =>
-    listen<number>('core-download', (event) => cb(event.payload)),
+    listen<number>(TAURI_EVENTS.CORE_DOWNLOAD, (event) => cb(event.payload)),
   reloadCoreConfig: () => invoke<void>('reload_core_config'),
   validateProfileYaml: (yamlContent: string) =>
     invoke<void>('validate_profile_yaml', { yamlContent }),

@@ -753,4 +753,147 @@ route:
         ));
         assert!(!needs_profile_conversion(SAMPLE_NATIVE));
     }
+
+    #[test]
+    fn windows_tun_prunes_extra_ipv4_cidrs_and_strips_linux_only_keys() {
+        let raw = r#"
+proxy:
+  tun:
+    enable: true
+    stack: system
+    addresses:
+      - 172.19.0.1/30
+      - 10.255.0.1/30
+      - fdfe:dcba:9876::1/126
+    enable-auto-redirect: true
+    enable-auto-route-lan: true
+    exclude-interface:
+      - docker0
+    exclude-uid:
+      - 1000
+    exclude-uid-range:
+      - 2000:2999
+    routing-mark: 666
+    file-descriptor: 3
+outbounds:
+  - name: DIRECT
+    type: direct
+"#;
+        let mut settings = AppSettings::default();
+        settings.tun_enabled = Some(true);
+        let compiled =
+            compile_profile_for_os(raw, &settings, Path::new("C:\\work"), true, false).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+        let tun = doc["proxy"]["tun"].as_mapping().unwrap();
+
+        assert_eq!(tun[&key("stack")].as_str(), Some("smoltcp"));
+        for forbidden in [
+            "enable",
+            "enable-auto-redirect",
+            "enable-auto-route-lan",
+            "exclude-interface",
+            "exclude-uid",
+            "exclude-uid-range",
+            "routing-mark",
+            "file-descriptor",
+        ] {
+            assert!(!tun.contains_key(&key(forbidden)), "must strip {forbidden}");
+        }
+        let addrs: Vec<&str> = tun[&key("addresses")]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(addrs, vec!["172.19.0.1/30", "fdfe:dcba:9876::1/126"]);
+    }
+
+    #[test]
+    fn bypass_private_route_deduplicates_and_applies_advanced_overrides() {
+        let raw = r#"
+outbounds:
+  - name: DIRECT
+    type: direct
+route:
+  - DST-IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - MATCH,DIRECT
+"#;
+        let mut settings = AppSettings::default();
+        settings.geoip_url = Some("https://geo.example.com/geoip.dat".to_string());
+        settings.geosite_url = Some("https://geo.example.com/geosite.dat".to_string());
+        settings.config_overrides.bypass_private_route = true;
+        settings.config_overrides.prepend_rules =
+            vec!["DST-IP-CIDR,127.0.0.0/8,DIRECT,no-resolve".to_string()];
+        settings.config_overrides.dns_mode = Some("fake-ip".to_string());
+        settings.config_overrides.dns_ipv6 = Some(false);
+        settings.config_overrides.sniffer_enabled = Some(true);
+        settings.config_overrides.find_process_mode = Some("strict".to_string());
+        settings.config_overrides.persist_runtime_config = Some(true);
+        settings.config_overrides.on_unprivileged = Some("degrade".to_string());
+        settings.config_overrides.custom_yaml =
+            Some("dns:\n  fake-ip-range: 198.18.0.1/16\n".to_string());
+
+        let compiled =
+            compile_profile_for_os(raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+
+        let route: Vec<&str> = doc["route"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        // 127.0.0.0/8 (prepended once) + 172.16.0.0/12 + 192.168.0.0/16 + existing 10.0.0.0/8 + MATCH
+        assert_eq!(route.len(), 5);
+        assert_eq!(route.iter().filter(|r| r.contains("10.0.0.0/8")).count(), 1);
+        assert_eq!(
+            route.iter().filter(|r| r.contains("127.0.0.0/8")).count(),
+            1
+        );
+        assert_eq!(doc["dns"]["mode"].as_str(), Some("fake-ip"));
+        assert_eq!(doc["dns"]["enable-ipv6"].as_bool(), Some(false));
+        assert_eq!(doc["dns"]["fake-ip-range"].as_str(), Some("198.18.0.1/16"));
+        assert_eq!(doc["sniffer"]["enable"].as_bool(), Some(true));
+        assert_eq!(
+            doc["perf"]["route"]["find-process"].as_str(),
+            Some("strict")
+        );
+        assert_eq!(
+            doc["config"]["persist"]["runtime-config"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(doc["config"]["on-unprivileged"].as_str(), Some("degrade"));
+        assert_eq!(
+            doc["config"]["updates"]["geoip"]["url"].as_str(),
+            Some("https://geo.example.com/geoip.dat")
+        );
+        assert_eq!(
+            doc["config"]["updates"]["geosite"]["url"].as_str(),
+            Some("https://geo.example.com/geosite.dat")
+        );
+
+        // Non-mapping custom_yaml is rejected
+        settings.config_overrides.custom_yaml = Some("- invalid-seq".to_string());
+        assert!(compile_profile_for_os(raw, &settings, Path::new("/tmp/w"), false, false).is_err());
+    }
+
+    #[test]
+    fn ipv6_host_port_and_controller_base_url_formatting() {
+        assert_eq!(
+            parse_host_port("[::1]:9090"),
+            Some(("::1".to_string(), 9090))
+        );
+        assert_eq!(parse_host_port("[::]:9095"), Some(("::".to_string(), 9095)));
+        assert_eq!(normalize_connect_host("[::]"), "127.0.0.1");
+        assert_eq!(normalize_connect_host("[::1]"), "::1");
+
+        let v6_tls = ControllerConfig {
+            host: "::1".to_string(),
+            port: 9443,
+            secret: String::new(),
+            use_tls: true,
+            source: ControllerSource::Manual,
+        };
+        assert_eq!(controller_base_url(&v6_tls), "https://[::1]:9443");
+    }
 }
