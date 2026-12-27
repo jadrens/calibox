@@ -216,9 +216,11 @@ describe('caliboxApi helpers & REST/WebSocket client', () => {
 
       const exchanges: CaptureSummary[] = [];
       const frames: Array<[number, CapturedFrame]> = [];
+      const laggedCounts: number[] = [];
       const unsubCap = caliboxApi.subscribeCapture(cfg, {
         onExchange: (ex) => exchanges.push(ex),
         onFrame: (id, fr) => frames.push([id, fr]),
+        onLagged: (skipped) => laggedCounts.push(skipped),
       });
       const capSock = MockWebSocket.instances[3];
       capSock.emit('message', {
@@ -237,9 +239,48 @@ describe('caliboxApi helpers & REST/WebSocket client', () => {
           data: { id: 2, exchange_id: 8, direction: 'in' },
         }),
       });
+      capSock.emit('message', {
+        data: JSON.stringify({ type: 'lagged', skipped: 19 }),
+      });
       expect(exchanges.length).toBe(1);
       expect(frames.map(([id]) => id)).toEqual([7, 8]);
+      expect(laggedCounts).toEqual([19]);
       unsubCap();
+    } finally {
+      globalThis.WebSocket = origWs;
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
+  });
+
+  it('applies exponential reconnect backoff up to 30s and resets delay after open', () => {
+    const origWs = globalThis.WebSocket;
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+
+    const scheduled: Array<{ fn: () => void; ms: number }> = [];
+    MockWebSocket.instances = [];
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      scheduled.push({ fn, ms: ms ?? 0 });
+      return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = (() => {}) as unknown as typeof clearTimeout;
+
+    try {
+      const unsub = subscribeJsonWs({ baseURL: 'http://127.0.0.1:9090' }, '/traffic', () => {});
+      for (let i = 0; i < 6; i++) {
+        const cur = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+        cur.close();
+        scheduled[scheduled.length - 1].fn();
+      }
+      expect(scheduled.map((s) => s.ms)).toEqual([2000, 4000, 8000, 16_000, 30_000, 30_000]);
+
+      const active = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      active.emit('open');
+      active.close();
+      expect(scheduled[scheduled.length - 1].ms).toBe(2000);
+      unsub();
     } finally {
       globalThis.WebSocket = origWs;
       globalThis.setTimeout = origSetTimeout;

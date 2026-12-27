@@ -1,11 +1,11 @@
-import { useAtom } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
 import { FolderOpen, Pause, Play } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
 import { Button, Empty, Page, SearchBox, Segmented, Select } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { attempt, logEntriesAtom, logLevelAtom, logPausedAtom } from '~/store/app';
+import { attempt, logEntriesAtom, logLevelAtom, logLiveActiveAtom, logPausedAtom } from '~/store/app';
 
 export function LogsPage() {
   const { t } = useI18n();
@@ -13,9 +13,15 @@ export function LogsPage() {
   const [entries, setEntries] = useAtom(logEntriesAtom);
   const [level, setLevel] = useAtom(logLevelAtom);
   const [paused, setPaused] = useAtom(logPausedAtom);
+  const setLiveActive = useSetAtom(logLiveActiveAtom);
   const [source, setSource] = useState<'live' | 'file'>(running ? 'live' : 'file');
   const [lines, setLines] = useState<string[]>([]);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    setLiveActive(source === 'live');
+  }, [source, setLiveActive]);
+  useEffect(() => () => setLiveActive(true), [setLiveActive]);
 
   const load = useCallback(async () => {
     const res = await attempt(() => tauriApi.readCoreLogTail(500));
@@ -27,8 +33,14 @@ export function LogsPage() {
   useRefresh(load);
 
   const q = search.trim().toLowerCase();
-  const live = entries.filter((e) => !q || `${e.type}\n${e.payload}`.toLowerCase().includes(q));
-  const file = lines.filter((l) => !q || l.toLowerCase().includes(q));
+  const live = useMemo(
+    () => (q ? entries.filter((e) => e.type.toLowerCase().includes(q) || e.payload.toLowerCase().includes(q)) : entries),
+    [entries, q],
+  );
+  const file = useMemo(
+    () => (q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines),
+    [lines, q],
+  );
   const names: Record<string, string> = {
     debug: t('DEBUG'),
     info: t('INFO'),

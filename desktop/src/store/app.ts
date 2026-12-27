@@ -117,6 +117,10 @@ export const DEFAULT_CORE_STATUS: CoreStatus = {
 
 export const activeTabAtom = atom<AppTab>('overview');
 export const appSettingsAtom = atom<AppSettings>(DEFAULT_SETTINGS);
+export const showRegionFlagsAtom = atom((get) => get(appSettingsAtom).showRegionFlags);
+export const foldRelayNodesAtom = atom((get) => get(appSettingsAtom).foldRelayNodes);
+export const checkCoreUpdatesAtom = atom((get) => get(appSettingsAtom).checkCoreUpdates);
+export const darkThemeAtom = atom(false);
 export type SettingsSection = 'general' | 'network' | 'core' | 'backup' | 'appearance';
 export const settingsSectionAtom = atom<SettingsSection>('general');
 export const coreUpdateAtom = atom<CoreUpdate | null>(null);
@@ -186,6 +190,7 @@ export const profilesAtom = atom<ProfileMeta[] | null>(null);
 export const logEntriesAtom = atom<LogEntry[]>([]);
 export const logLevelAtom = atom('info');
 export const logPausedAtom = atom(false);
+export const logLiveActiveAtom = atom(true);
 export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);

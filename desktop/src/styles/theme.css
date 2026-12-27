@@ -1987,6 +1987,8 @@ textarea.input {
   line-height: 1.6;
   overflow-wrap: anywhere;
   user-select: text;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
 }
 
 .scroll:has(> .log) {
@@ -2053,6 +2055,8 @@ textarea.input {
 
 .frame {
   margin-bottom: 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .frame > small {

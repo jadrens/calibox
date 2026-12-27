@@ -1,8 +1,8 @@
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { useCoreRelease } from '~/app/useCoreRelease';
+import { downloadAtom, releaseAtom } from '~/app/useCoreRelease';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
@@ -32,7 +32,8 @@ export function useCore() {
   const platform = useAtomValue(platformInfoAtom)?.platform;
   const setTab = useSetAtom(activeTabAtom);
   const setUpdate = useSetAtom(coreUpdateAtom);
-  const { setRelease, setDownload } = useCoreRelease();
+  const setRelease = useSetAtom(releaseAtom);
+  const setDownload = useSetAtom(downloadAtom);
   const running = status.state === 'running';
 
   const guarded = async (action: () => Promise<void>) => {
@@ -127,4 +128,18 @@ export function useRefresh(load: () => unknown) {
     window.addEventListener('calibox:refresh', run);
     return () => window.removeEventListener('calibox:refresh', run);
   }, []);
+}
+
+export function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sync = () => setVisible(document.visibilityState !== 'hidden');
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+  return visible;
 }

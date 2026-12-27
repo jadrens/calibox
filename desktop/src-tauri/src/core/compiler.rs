@@ -14,6 +14,20 @@ pub struct CompiledProfile {
     pub tun_stack: String,
     #[allow(dead_code)]
     pub tun_device: String,
+    pub rules_count: usize,
+    pub outbounds_count: usize,
+    pub groups_count: usize,
+}
+
+pub fn controller_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .pool_idle_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
 }
 
 fn key(s: &str) -> Value {
@@ -174,10 +188,7 @@ fn deep_merge(dst: &mut Value, src: Value) {
     }
 }
 
-pub fn count_compiled_entities(yaml: &str) -> (usize, usize, usize) {
-    let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(yaml) else {
-        return (0, 0, 0);
-    };
+fn count_mapping_entities(map: &Mapping) -> (usize, usize, usize) {
     let rules = map
         .get(&key("route"))
         .and_then(Value::as_sequence)
@@ -196,6 +207,29 @@ pub fn count_compiled_entities(yaml: &str) -> (usize, usize, usize) {
     (rules, outbounds, groups)
 }
 
+#[cfg(test)]
+pub fn count_compiled_entities(yaml: &str) -> (usize, usize, usize) {
+    let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(yaml) else {
+        return (0, 0, 0);
+    };
+    count_mapping_entities(&map)
+}
+
+pub fn profile_wants_tun(raw_yaml: &str, settings: &AppSettings) -> AppResult<bool> {
+    if let Some(enabled) = settings.tun_enabled {
+        return Ok(enabled);
+    }
+    let doc: Value = serde_yaml_ng::from_str(raw_yaml)?;
+    let root = doc
+        .as_mapping()
+        .ok_or_else(|| AppError::InvalidInput("Profile YAML root must be a mapping".to_string()))?;
+    Ok(root
+        .get(key("proxy"))
+        .and_then(Value::as_mapping)
+        .and_then(|p| p.get(key("tun")))
+        .is_some_and(Value::is_mapping))
+}
+
 pub fn compile_profile(
     raw_yaml: &str,
     settings: &AppSettings,
@@ -210,6 +244,42 @@ pub fn compile_profile(
     )
 }
 
+pub fn compile_validation_yaml(
+    raw_yaml: &str,
+    settings: &AppSettings,
+    work_dir: &Path,
+) -> AppResult<String> {
+    let (mut doc, _) = compile_profile_doc(
+        raw_yaml,
+        settings,
+        work_dir,
+        cfg!(target_os = "windows"),
+        false,
+    )?;
+    doc["config"]["on-unprivileged"] = Value::from("degrade");
+    Ok(serde_yaml_ng::to_string(&doc)?)
+}
+
+pub fn compile_profile_and_check_yaml_for_os(
+    raw_yaml: &str,
+    settings: &AppSettings,
+    work_dir: &Path,
+    is_windows: bool,
+    for_service: bool,
+    emit_check_yaml: bool,
+) -> AppResult<(CompiledProfile, Option<String>)> {
+    let (mut doc, mut compiled) =
+        compile_profile_doc(raw_yaml, settings, work_dir, is_windows, for_service)?;
+    compiled.yaml = serde_yaml_ng::to_string(&doc)?;
+    let check_yaml = if emit_check_yaml {
+        doc["config"]["on-unprivileged"] = Value::from("degrade");
+        Some(serde_yaml_ng::to_string(&doc)?)
+    } else {
+        None
+    };
+    Ok((compiled, check_yaml))
+}
+
 pub fn compile_profile_for_os(
     raw_yaml: &str,
     settings: &AppSettings,
@@ -217,6 +287,19 @@ pub fn compile_profile_for_os(
     is_windows: bool,
     for_service: bool,
 ) -> AppResult<CompiledProfile> {
+    let (doc, mut compiled) =
+        compile_profile_doc(raw_yaml, settings, work_dir, is_windows, for_service)?;
+    compiled.yaml = serde_yaml_ng::to_string(&doc)?;
+    Ok(compiled)
+}
+
+fn compile_profile_doc(
+    raw_yaml: &str,
+    settings: &AppSettings,
+    work_dir: &Path,
+    is_windows: bool,
+    for_service: bool,
+) -> AppResult<(Value, CompiledProfile)> {
     let mut doc: Value = serde_yaml_ng::from_str(raw_yaml)?;
     let root = doc
         .as_mapping_mut()
@@ -581,15 +664,24 @@ pub fn compile_profile_for_os(
         }
     }
 
-    let yaml = serde_yaml_ng::to_string(&doc)?;
-    Ok(CompiledProfile {
-        yaml,
-        controller,
-        proxy_port,
-        tun_enabled,
-        tun_stack,
-        tun_device,
-    })
+    let (rules_count, outbounds_count, groups_count) = doc
+        .as_mapping()
+        .map(count_mapping_entities)
+        .unwrap_or((0, 0, 0));
+    Ok((
+        doc,
+        CompiledProfile {
+            yaml: String::new(),
+            controller,
+            proxy_port,
+            tun_enabled,
+            tun_stack,
+            tun_device,
+            rules_count,
+            outbounds_count,
+            groups_count,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -895,5 +987,40 @@ route:
             source: ControllerSource::Manual,
         };
         assert_eq!(controller_base_url(&v6_tls), "https://[::1]:9443");
+    }
+
+    #[test]
+    fn single_pass_compile_counts_match_and_profile_wants_tun_short_circuits() {
+        let mut settings = AppSettings::default();
+        settings.config_overrides.prepend_rules = vec!["DOMAIN,a.test,DIRECT".to_string()];
+        let (compiled, check_yaml) = compile_profile_and_check_yaml_for_os(
+            SAMPLE_NATIVE,
+            &settings,
+            Path::new("/tmp/w"),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                compiled.rules_count,
+                compiled.outbounds_count,
+                compiled.groups_count
+            ),
+            count_compiled_entities(&compiled.yaml)
+        );
+        let check_doc: Value = serde_yaml_ng::from_str(&check_yaml.unwrap()).unwrap();
+        assert_eq!(
+            check_doc["config"]["on-unprivileged"].as_str(),
+            Some("degrade")
+        );
+
+        assert!(!profile_wants_tun(SAMPLE_NATIVE, &settings).unwrap());
+        assert!(profile_wants_tun("proxy:\n  tun:\n    stack: mixed\n", &settings).unwrap());
+        settings.tun_enabled = Some(true);
+        assert!(profile_wants_tun(":::not_parsed_when_explicit:::", &settings).unwrap());
+        settings.tun_enabled = Some(false);
+        assert!(!profile_wants_tun(":::not_parsed_when_explicit:::", &settings).unwrap());
     }
 }

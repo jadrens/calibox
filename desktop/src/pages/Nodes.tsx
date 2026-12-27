@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from 'jotai';
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Folder, Link, PinOff, SlidersHorizontal, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCore } from '~/app/useCore';
 import { type Nodes, useNodes } from '~/app/useNodes';
 import { DialerDialog, DialersDialog, isChained } from '~/components/Dialers';
@@ -11,14 +11,17 @@ import { NodeName } from '~/components/NodeName';
 import { TypeLabel } from '~/components/TypeLabel';
 import { Button, CoreStopped, Empty, Modal, Page, SearchBox, Spinner, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { appSettingsAtom } from '~/store/app';
+import { foldRelayNodesAtom } from '~/store/app';
 import { hideFailedAtom, nodeSortAtom, openGroupsAtom } from '~/store/nodes';
-import type { DialerInfo } from '~/types/calibox';
+import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import { delayColor, formatDelayText, resolveDelay } from '~/utils/format';
 import { groupEntries, listNodes, nameMatches, type NodeFilter, nowChain } from '~/utils/nodeList';
 import { type FoldedNodeGroup, parseGroupName } from '~/utils/relayNames';
 
 type Shown = { open: boolean; list: FoldedNodeGroup[] };
+const CLOSED_SHOWN: Shown = { open: false, list: [] };
+const drawerKey = (name: string) => `[${name}]`;
+const flip = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
 
 function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
   return (
@@ -54,38 +57,61 @@ function SwitchBehavior({ value }: { value: string | undefined }) {
   );
 }
 
-function GroupCard({
+type GroupCardProps = {
+  name: string;
+  group: ProxyItem;
+  delay: number | null;
+  chainText: string;
+  busy: boolean;
+  nodes: Nodes;
+  shown: Shown;
+  onToggle: (name: string) => void;
+  onDialer: (info: DialerInfo) => void;
+};
+
+function areGroupCardsEqual(prev: GroupCardProps, next: GroupCardProps): boolean {
+  if (
+    prev.name !== next.name ||
+    prev.group !== next.group ||
+    prev.delay !== next.delay ||
+    prev.chainText !== next.chainText ||
+    prev.busy !== next.busy ||
+    prev.shown !== next.shown ||
+    prev.onToggle !== next.onToggle ||
+    prev.onDialer !== next.onDialer ||
+    prev.nodes.testGroup !== next.nodes.testGroup ||
+    prev.nodes.unpin !== next.nodes.unpin
+  ) {
+    return false;
+  }
+  return !next.shown.open || prev.nodes === next.nodes;
+}
+
+const GroupCard = memo(function GroupCard({
   name,
+  group,
+  delay,
+  chainText,
+  busy,
   nodes,
   shown,
   onToggle,
   onDialer,
-}: {
-  name: string;
-  nodes: Nodes;
-  shown: Shown;
-  onToggle: () => void;
-  onDialer: (info: DialerInfo) => void;
-}) {
+}: GroupCardProps) {
   const { t } = useI18n();
   const card = useRef<HTMLElement>(null);
-  const proxies = nodes.proxies ?? {};
-  const group = proxies[name];
-  const delay = resolveDelay(proxies, name);
-  const busy = nodes.testing.includes(name);
   const { open, list } = shown;
   const label = parseGroupName(name).displayName;
-  const chain = nowChain(proxies, name).map((n) => parseGroupName(n).displayName);
 
   const toggle = () => {
-    onToggle();
+    onToggle(name);
     const scroller = card.current?.closest('.page-body');
     if (open && card.current && scroller && card.current.getBoundingClientRect().top < scroller.getBoundingClientRect().top) {
       card.current.scrollIntoView({ block: 'start' });
     }
   };
   const locate = () => {
-    if (!open) onToggle();
+    if (!open) onToggle(name);
     setTimeout(() => card.current?.querySelector('.node.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), open ? 0 : 340);
   };
 
@@ -139,8 +165,8 @@ function GroupCard({
           </div>
           <div className="group-now">
             <i style={{ background: delay === null ? 'var(--outline)' : delayColor(delay) }} />
-            <span className="clip" title={chain.join(' › ')}>
-              {chain.join(' › ') || t('Automatic')}
+            <span className="clip" title={chainText}>
+              {chainText || t('Automatic')}
             </span>
           </div>
         </div>
@@ -156,14 +182,14 @@ function GroupCard({
       </Reveal>
     </article>
   );
-}
+}, areGroupCardsEqual);
 
 export function NodesPage() {
   const { t } = useI18n();
   const { running } = useCore();
   const nodes = useNodes();
   const { proxies, dialers, groups } = nodes;
-  const { foldRelayNodes: fold } = useAtomValue(appSettingsAtom);
+  const fold = useAtomValue(foldRelayNodesAtom);
   const sort = useAtomValue(nodeSortAtom);
   const hideFailed = useAtomValue(hideFailedAtom);
   const [opened, setOpened] = useAtom(openGroupsAtom);
@@ -172,49 +198,74 @@ export function NodesPage() {
   const [dialog, setDialog] = useState<'hops' | 'display' | null>(null);
   const [editing, setEditing] = useState<DialerInfo | null>(null);
   const query = search.trim();
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setFlipped([]);
     top.current?.closest('.page-body')?.scrollTo({ top: 0 });
   }, [query]);
 
+  const openedSet = useMemo(() => new Set(opened), [opened]);
+  const flippedSet = useMemo(() => new Set(flipped), [flipped]);
   const names = useMemo(() => groups.map((g) => g.name), [groups]);
   const shown = useMemo(() => {
     const map = new Map<string, Shown>();
     const filter: NodeFilter = { query: '', sort, hideFailed, fold };
     for (const g of groups) {
       const matched = !query || nameMatches(g.name, query);
-      const open = query ? matched === flipped.includes(g.name) : opened.includes(g.name);
+      const open = query ? matched === flippedSet.has(g.name) : openedSet.has(g.name);
       const list = open || !matched ? listNodes(g.all ?? [], proxies ?? {}, { ...filter, query: matched ? '' : query }) : [];
-      if (matched || list.length > 0) map.set(g.name, { open, list });
+      if (matched || list.length > 0) {
+        map.set(g.name, open || list.length > 0 ? { open, list } : CLOSED_SHOWN);
+      }
     }
     return map;
-  }, [groups, proxies, opened, flipped, query, sort, hideFailed, fold]);
+  }, [groups, proxies, openedSet, flippedSet, query, sort, hideFailed, fold]);
   const entries = useMemo(() => groupEntries(names.filter((n) => shown.has(n))), [names, shown]);
+  const allKeys = useMemo(
+    () => groupEntries(names).flatMap((e) => (e.kind === 'drawer' ? [drawerKey(e.name), ...e.members] : [e.name])),
+    [names],
+  );
+  const toggle = useCallback(
+    (key: string) => {
+      if (queryRef.current) setFlipped((prev) => flip(prev, key));
+      else setOpened((prev) => flip(prev, key));
+    },
+    [setOpened],
+  );
 
   const title = t('Nodes');
   if (!running) return <CoreStopped title={title} />;
 
-  const drawerKey = (name: string) => `[${name}]`;
-  const flip = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
-  const toggle = (key: string) => (query ? setFlipped((prev) => flip(prev, key)) : setOpened((prev) => flip(prev, key)));
-  const drawerOpen = (name: string) => (query ? !flipped.includes(drawerKey(name)) : opened.includes(drawerKey(name)));
-  const allKeys = groupEntries(names).flatMap((e) => (e.kind === 'drawer' ? [drawerKey(e.name), ...e.members] : [e.name]));
-  const anyOpen = allKeys.some((key) => opened.includes(key));
+  const drawerOpen = (name: string) => (query ? !flippedSet.has(drawerKey(name)) : openedSet.has(drawerKey(name)));
+  const anyOpen = allKeys.some((key) => openedSet.has(key));
   const hops = Object.values(dialers);
   const hopCount = hops.filter(isChained).length;
-  const testing = names.some((n) => nodes.testing.includes(n));
+  const testing = names.some((n) => nodes.testing.has(n));
+  const proxyMap = proxies ?? {};
 
-  const card = (name: string) => (
-    <GroupCard
-      key={name}
-      name={name}
-      nodes={nodes}
-      shown={shown.get(name) ?? { open: false, list: [] }}
-      onToggle={() => toggle(name)}
-      onDialer={setEditing}
-    />
-  );
+  const card = (name: string) => {
+    const group = proxyMap[name];
+    if (!group) return null;
+    const chainText = nowChain(proxyMap, name)
+      .map((n) => parseGroupName(n).displayName)
+      .join(' › ');
+    return (
+      <GroupCard
+        key={name}
+        name={name}
+        group={group}
+        delay={resolveDelay(proxyMap, name)}
+        chainText={chainText}
+        busy={nodes.testing.has(name)}
+        nodes={nodes}
+        shown={shown.get(name) ?? CLOSED_SHOWN}
+        onToggle={toggle}
+        onDialer={setEditing}
+      />
+    );
+  };
 
   return (
     <Page

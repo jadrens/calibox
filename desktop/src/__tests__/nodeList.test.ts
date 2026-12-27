@@ -38,4 +38,9 @@ describe('nodeList', () => {
     const loop = { a: { name: 'a', type: 'Selector', now: 'b' }, b: { name: 'b', type: 'Selector', now: 'a' } };
     expect(nowChain(loop, 'a')).toEqual(['b', 'a']);
   });
+
+  it('sorts node lists by positive delay ascending while preserving order for failed/untested', () => {
+    const list = listNodes(Object.keys(proxies), proxies, { ...filter, hideFailed: false, sort: 'delay' });
+    expect(list.map((f) => f.key)).toEqual(['hk1', 'us1', 'jp1', 'eu1']);
+  });
 });

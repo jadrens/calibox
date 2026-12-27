@@ -3,7 +3,7 @@ import { Pause, Play, X } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
-import { useCore } from '~/app/useCore';
+import { useCore, useDocumentVisible } from '~/app/useCore';
 import { RuleDialog } from '~/components/RuleDialog';
 import { Button, CoreStopped, Empty, KeyValue, Modal, Page, SearchBox } from '~/components/ui';
 import { useI18n } from '~/i18n';
@@ -11,69 +11,101 @@ import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
 import type { ConnectionItem } from '~/types/calibox';
 import { formatBytes, formatDuration, formatSpeed } from '~/utils/format';
 
-type Row = ConnectionItem & { up: number; down: number };
+type Row = ConnectionItem & { up: number; down: number; startMs: number };
 type SortKey = 'time' | 'speed' | 'traffic';
 
 const hostOf = ({ metadata: m }: ConnectionItem) => m.sniffHost || m.host || m.destinationIP;
+
+function connectionMatches(c: Row, q: string): boolean {
+  const m = c.metadata;
+  if (
+    m.host?.toLowerCase().includes(q) ||
+    m.sniffHost?.toLowerCase().includes(q) ||
+    m.destinationIP?.toLowerCase().includes(q) ||
+    m.process?.toLowerCase().includes(q) ||
+    m.protocol?.toLowerCase().includes(q) ||
+    m.asName?.toLowerCase().includes(q) ||
+    c.rule?.toLowerCase().includes(q) ||
+    c.rulePayload?.toLowerCase().includes(q)
+  ) {
+    return true;
+  }
+  for (let i = 0; i < c.chains.length; i++) {
+    if (c.chains[i].toLowerCase().includes(q)) return true;
+  }
+  return false;
+}
 
 export function ConnectionsPage() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
+  const visible = useDocumentVisible();
   const [rows, setRows] = useState<Row[]>([]);
   const [totals, setTotals] = useState({ up: 0, down: 0 });
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('time');
-  const [selected, setSelected] = useState<Row | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedSnap, setSelectedSnap] = useState<Row | null>(null);
   const [draft, setDraft] = useState<{ rule: string; note: string } | null>(null);
   const last = useRef<{ at: number; bytes: Map<string, [number, number]> }>({ at: 0, bytes: new Map() });
   const now = Date.now();
 
   useEffect(() => {
-    if (!running || paused) return;
+    if (!running || paused || !visible) return;
     last.current = { at: 0, bytes: new Map() };
     return caliboxApi.subscribeConnections(api, (snap) => {
       const at = Date.now();
       const { at: before, bytes } = last.current;
       const seconds = Math.max(0.2, (at - before) / 1000);
       const list = snap.connections ?? [];
-      setRows(
-        list.map((c) => {
-          const old = bytes.get(c.id);
-          return {
-            ...c,
-            up: old ? Math.max(0, (c.upload - old[0]) / seconds) : 0,
-            down: old ? Math.max(0, (c.download - old[1]) / seconds) : 0,
-          };
-        }),
-      );
+      const nextBytes = new Map<string, [number, number]>();
+      const nextRows: Row[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        const old = bytes.get(c.id);
+        nextBytes.set(c.id, [c.upload, c.download]);
+        nextRows.push({
+          ...c,
+          up: old ? Math.max(0, (c.upload - old[0]) / seconds) : 0,
+          down: old ? Math.max(0, (c.download - old[1]) / seconds) : 0,
+          startMs: Date.parse(c.start) || 0,
+        });
+      }
+      setRows(nextRows);
       setTotals({ up: snap.uploadTotal ?? 0, down: snap.downloadTotal ?? 0 });
-      last.current = { at, bytes: new Map(list.map((c) => [c.id, [c.upload, c.download]])) };
+      last.current = { at, bytes: nextBytes };
     });
-  }, [api, running, paused]);
+  }, [api, running, paused, visible]);
+
+  const selected = useMemo(() => {
+    if (!selectedId) return null;
+    return rows.find((r) => r.id === selectedId) ?? selectedSnap;
+  }, [rows, selectedId, selectedSnap]);
+  useEffect(() => {
+    if (selected) setSelectedSnap(selected);
+  }, [selected]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = rows.filter(
-      (c) =>
-        !q ||
-        [c.metadata.host, c.metadata.sniffHost, c.metadata.destinationIP, c.metadata.process, c.metadata.protocol, c.metadata.asName, c.rule, c.rulePayload, ...c.chains]
-          .join('\n')
-          .toLowerCase()
-          .includes(q),
-    );
+    const list = q ? rows.filter((c) => connectionMatches(c, q)) : [...rows];
     const value: Record<SortKey, (c: Row) => number> = {
-      time: (c) => Date.parse(c.start) || 0,
+      time: (c) => c.startMs,
       speed: (c) => c.up + c.down,
       traffic: (c) => c.upload + c.download,
     };
-    return list.sort((a, b) => value[sort](b) - value[sort](a)).slice(0, 200);
+    const metric = value[sort];
+    return list.sort((a, b) => metric(b) - metric(a)).slice(0, 200);
   }, [rows, search, sort]);
 
   const title = t('Connections');
   if (!running) return <CoreStopped title={title} />;
 
+  const clearSelection = () => {
+    setSelectedId(null);
+    setSelectedSnap(null);
+  };
   const close = (id: string) => {
     setRows((prev) => prev.filter((c) => c.id !== id));
     void attempt(() => caliboxApi.closeConnection(api, id));
@@ -81,7 +113,7 @@ export function ConnectionsPage() {
   const makeRule = (c: Row) => {
     const { sniffHost, host, destinationIP, process } = c.metadata;
     const domain = sniffHost || host;
-    setSelected(null);
+    clearSelection();
     setDraft({
       rule: domain
         ? `DOMAIN-SUFFIX,${domain},DIRECT`
@@ -90,7 +122,7 @@ export function ConnectionsPage() {
     });
   };
   const ruleText = (c: Row) => [c.rule, c.rulePayload].filter(Boolean).join(' · ') || '—';
-  const age = (c: Row) => formatDuration(Math.max(0, (now - Date.parse(c.start)) / 1000) || 0, t);
+  const age = (c: Row) => formatDuration(c.startMs > 0 ? Math.max(0, (now - c.startMs) / 1000) : 0, t);
   const heading = (key: SortKey, label: string) => (
     <button type="button" className={sort === key ? 'on' : ''} title={t('Sort by this column')} onClick={() => setSort(key)}>
       {label}
@@ -152,7 +184,14 @@ export function ConnectionsPage() {
             </thead>
             <tbody>
               {shown.map((c) => (
-                <tr key={c.id} className="clickable" onClick={() => setSelected(c)}>
+                <tr
+                  key={c.id}
+                  className="clickable"
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    setSelectedSnap(c);
+                  }}
+                >
                   <td title={hostOf(c)}>
                     {hostOf(c)}
                     <span className="muted">:{c.metadata.destinationPort}</span>
@@ -191,14 +230,14 @@ export function ConnectionsPage() {
         <Modal
           key="detail"
           title={hostOf(selected)}
-          onClose={() => setSelected(null)}
+          onClose={clearSelection}
           footer={
             <>
               <Button
                 kind="danger"
                 onClick={() => {
                   close(selected.id);
-                  setSelected(null);
+                  clearSelection();
                 }}
               >
                 {t('Close connection')}

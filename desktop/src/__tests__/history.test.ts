@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import type { HistoryResponse } from '~/types/calibox';
-import { autoStep, calendarDays, coreTime, fillPoints, heatLevel, lastDayOf, niceMax, offsetMs } from '~/utils/history';
+import {
+  autoStep,
+  calendarDays,
+  coreTime,
+  fillPoints,
+  formatMonth,
+  formatWeekday,
+  heatLevel,
+  lastDayOf,
+  maxPointsValue,
+  niceMax,
+  offsetMs,
+  totalOf,
+} from '~/utils/history';
 
 const base: HistoryResponse = {
   enabled: true,
@@ -35,5 +48,17 @@ describe('traffic history', () => {
     expect([autoStep(1), autoStep(7), autoStep(90)]).toEqual(['5m', '1h', '1d']);
     expect([niceMax(0), niceMax(3 * 1024 ** 3)]).toEqual([1024, 4 * 1024 ** 3]);
     expect([heatLevel(0, 10), heatLevel(1, 1000), heatLevel(1000, 1000)]).toEqual([0, 1, 5]);
+  });
+  it('caches date formatters and scans large point arrays without spread stack limits', () => {
+    expect(formatWeekday('2026-12-28', 'en')).toBe(formatWeekday('2026-12-21', 'en'));
+    expect(formatMonth('2026-12', 'en')).toContain('2026');
+    const large = Array.from({ length: 10_000 }, (_, i) => ({
+      start: '2026-12-26T00:00',
+      upload: i,
+      download: i * 2,
+      connections: 1,
+    }));
+    expect(maxPointsValue(large, totalOf)).toBe(9999 * 3);
+    expect(maxPointsValue([], totalOf, 1)).toBe(1);
   });
 });

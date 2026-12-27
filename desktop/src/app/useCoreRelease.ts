@@ -2,15 +2,15 @@ import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useCallback, useEffect } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useI18n } from '~/i18n';
-import { activeTabAtom, appSettingsAtom, attempt, coreUpdateAtom, notify, settingsSectionAtom } from '~/store/app';
+import { activeTabAtom, attempt, checkCoreUpdatesAtom, coreUpdateAtom, notify, settingsSectionAtom } from '~/store/app';
 import type { CoreRelease } from '~/types/ipc';
 
 const DAY = 24 * 3600_000;
 const LAST_CHECK = 'calibox:core-check';
 
-const releaseAtom = atom<CoreRelease | null>(null);
+export const releaseAtom = atom<CoreRelease | null>(null);
 const checkingAtom = atom(false);
-const downloadAtom = atom<number | null>(null);
+export const downloadAtom = atom<number | null>(null);
 
 export function useCoreRelease() {
   const { t } = useI18n();
@@ -32,7 +32,7 @@ export function useCoreRelease() {
 /** Looks for a new core once a day while the window is open. */
 export function useCoreReleaseCheck() {
   const { t } = useI18n();
-  const enabled = useAtomValue(appSettingsAtom).checkCoreUpdates;
+  const enabled = useAtomValue(checkCoreUpdatesAtom);
   const setRelease = useSetAtom(releaseAtom);
   const setDownload = useSetAtom(downloadAtom);
   const setTab = useSetAtom(activeTabAtom);

@@ -1,20 +1,12 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { AnimatePresence, MotionConfig } from 'motion/react';
-import { type ComponentType, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { Button, ConfirmHost, Field, Modal, ToastHost } from '~/components/ui';
 import { useCoreReleaseCheck } from '~/app/useCoreRelease';
 import { useI18n } from '~/i18n';
-import { CapturePage } from '~/pages/Capture';
-import { ConnectionsPage } from '~/pages/Connections';
 import { HomePage } from '~/pages/Home';
-import { LogsPage } from '~/pages/Logs';
-import { NodesPage } from '~/pages/Nodes';
-import { ProfilesPage } from '~/pages/Profiles';
-import { RulesPage } from '~/pages/Rules';
-import { SettingsPage } from '~/pages/Settings';
-import { StatsPage } from '~/pages/Stats';
 import {
   activeTabAtom,
   apiConfigAtom,
@@ -22,9 +14,11 @@ import {
   attempt,
   captureActiveAtom,
   coreStatusAtom,
+  darkThemeAtom,
   geodataDownloadAtom,
   logEntriesAtom,
   logLevelAtom,
+  logLiveActiveAtom,
   logPausedAtom,
   memorySampleAtom,
   notify,
@@ -41,13 +35,25 @@ import {
   type OutboundMode,
 } from '~/store/app';
 import { applyThemePalette } from '~/styles/palette';
+import type { LogEntry } from '~/types/calibox';
 import type { DeepLinkImportPayload } from '~/types/ipc';
 import { NAV, Sidebar } from './Sidebar';
 import { CoreUpdateDialog } from './CoreUpdateDialog';
 import { TunDialog } from './TunDialog';
-import { useRefresh } from './useCore';
+import { useDocumentVisible, useRefresh } from './useCore';
 
 export const TRAFFIC_SAMPLES = 90;
+const LOG_CAP = 600;
+const LOG_FLUSH_MS = 120;
+
+const NodesPage = lazy(() => import('~/pages/Nodes').then((m) => ({ default: m.NodesPage })));
+const ProfilesPage = lazy(() => import('~/pages/Profiles').then((m) => ({ default: m.ProfilesPage })));
+const ConnectionsPage = lazy(() => import('~/pages/Connections').then((m) => ({ default: m.ConnectionsPage })));
+const RulesPage = lazy(() => import('~/pages/Rules').then((m) => ({ default: m.RulesPage })));
+const LogsPage = lazy(() => import('~/pages/Logs').then((m) => ({ default: m.LogsPage })));
+const StatsPage = lazy(() => import('~/pages/Stats').then((m) => ({ default: m.StatsPage })));
+const CapturePage = lazy(() => import('~/pages/Capture').then((m) => ({ default: m.CapturePage })));
+const SettingsPage = lazy(() => import('~/pages/Settings').then((m) => ({ default: m.SettingsPage })));
 
 const PAGES: Record<AppTab, ComponentType> = {
   overview: HomePage,
@@ -169,8 +175,9 @@ function useLiveData() {
   const running = useAtomValue(coreStatusAtom).state === 'running';
   const level = useAtomValue(logLevelAtom);
   const paused = useAtomValue(logPausedAtom);
+  const logLiveActive = useAtomValue(logLiveActiveAtom);
   const tab = useAtomValue(activeTabAtom);
-  const [wantLogs, setWantLogs] = useState(false);
+  const visible = useDocumentVisible();
   const setTraffic = useSetAtom(trafficHistoryAtom);
   const setMemory = useSetAtom(memorySampleAtom);
   const setWarnings = useSetAtom(warningsAtom);
@@ -186,10 +193,6 @@ function useLiveData() {
       setCapture(false);
       return;
     }
-    const stopTraffic = caliboxApi.subscribeTraffic(api, (sample) =>
-      setTraffic((prev) => [...prev.slice(1 - TRAFFIC_SAMPLES), sample]),
-    );
-    const stopMemory = caliboxApi.subscribeMemory(api, setMemory);
     void caliboxApi.getWarnings(api).then((res) => setWarnings(res.warnings ?? []), () => {});
     void caliboxApi.getCaptureStatus(api).then((res) => setCapture(res.capture_enabled || res.mitm_enabled), () => {});
     void caliboxApi.getConfigs(api).then(
@@ -199,26 +202,55 @@ function useLiveData() {
       },
       () => {},
     );
+  }, [api, running, setCapture, setMemory, setMode, setTraffic, setWarnings]);
+
+  useEffect(() => {
+    if (!running || !visible || tab !== 'overview') return;
+    const stopTraffic = caliboxApi.subscribeTraffic(api, (sample) =>
+      setTraffic((prev) => [...prev.slice(1 - TRAFFIC_SAMPLES), sample]),
+    );
+    const stopMemory = caliboxApi.subscribeMemory(api, setMemory);
     return () => {
       stopTraffic();
       stopMemory();
     };
-  }, [api, running, setCapture, setMemory, setMode, setTraffic, setWarnings]);
+  }, [api, running, visible, tab, setMemory, setTraffic]);
 
   useEffect(() => {
-    if (tab === 'logs') setWantLogs(true);
-  }, [tab]);
-
-  useEffect(() => {
-    if (!running || !wantLogs || paused) return;
-    return caliboxApi.subscribeLogs(api, level, (entry) => setLogs((prev) => [entry, ...prev].slice(0, 600)));
-  }, [api, level, paused, running, setLogs, wantLogs]);
+    if (!running || !visible || tab !== 'logs' || !logLiveActive || paused) return;
+    let pending: LogEntry[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      if (pending.length === 0) return;
+      const batch = pending.reverse();
+      pending = [];
+      setLogs((prev) => {
+        const keep = Math.max(0, LOG_CAP - batch.length);
+        return batch.length >= LOG_CAP ? batch.slice(0, LOG_CAP) : [...batch, ...prev.slice(0, keep)];
+      });
+    };
+    const stop = caliboxApi.subscribeLogs(api, level, (entry) => {
+      pending.push(entry);
+      if (!timer) {
+        timer = setTimeout(flush, LOG_FLUSH_MS);
+      }
+    });
+    return () => {
+      stop();
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      flush();
+    };
+  }, [api, level, logLiveActive, paused, running, setLogs, tab, visible]);
 }
 
 function useTheme() {
   const { lang } = useI18n();
   const { themeMode, accentPreset, pureBlack, customAccentHex, nodeMinWidth } = useAtomValue(appSettingsAtom);
-  const [, rerender] = useState(0);
+  const setDarkTheme = useSetAtom(darkThemeAtom);
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
@@ -230,13 +262,13 @@ function useTheme() {
     const sync = () => {
       const dark = themeMode === 'dark' || (themeMode === 'system' && media.matches);
       const { surfaceContainer, onSurface } = applyThemePalette(accentPreset, dark, { pureBlack, customAccentHex });
+      setDarkTheme(dark);
       void tauriApi.setWindowTheme(themeMode, surfaceContainer, onSurface).catch(() => {});
-      rerender((n) => n + 1);
     };
     sync();
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
-  }, [themeMode, accentPreset, pureBlack, customAccentHex]);
+  }, [themeMode, accentPreset, pureBlack, customAccentHex, setDarkTheme]);
 }
 
 function useShortcuts() {
@@ -342,7 +374,9 @@ export function AppShell() {
       <Sidebar />
       <main className="app-content">
         <div key={tab} className="page page-in">
-          <Current />
+          <Suspense fallback={null}>
+            <Current />
+          </Suspense>
         </div>
       </main>
       <DeepLinkDialog />

@@ -1,9 +1,11 @@
 use serde_json::Value;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::core::compiler::controller_base_url;
+use crate::core::compiler::{controller_base_url, controller_http_client};
 use crate::core::manager;
 use crate::i18n::{tr, Language};
 use crate::platform;
@@ -13,30 +15,27 @@ use crate::sysproxy;
 use crate::tun;
 
 const TRAY_ID: &str = "calibox-main-tray";
+static TRAY_REBUILD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 async fn fetch_selector_groups(state: &AppState) -> (String, Vec<(String, String, Vec<String>)>) {
     let status = state.core_status.lock().await.clone();
     if status.state != CoreRunState::Running {
         return ("rule".to_string(), Vec::new());
     }
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(800))
-        .no_proxy()
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return ("rule".to_string(), Vec::new()),
-    };
+    let client = controller_http_client();
+    let timeout = Duration::from_millis(800);
 
     let base = controller_base_url(&status.controller);
-    let mut cfg_req = client.get(format!("{base}/configs"));
-    let mut prx_req = client.get(format!("{base}/proxies"));
+    let mut cfg_req = client.get(format!("{base}/configs")).timeout(timeout);
+    let mut prx_req = client.get(format!("{base}/proxies")).timeout(timeout);
     if !status.controller.secret.is_empty() {
         cfg_req = cfg_req.bearer_auth(&status.controller.secret);
         prx_req = prx_req.bearer_auth(&status.controller.secret);
     }
 
-    let mode = match cfg_req.send().await {
+    let (cfg_res, prx_res) = tokio::join!(cfg_req.send(), prx_req.send());
+
+    let mode = match cfg_res {
         Ok(r) if r.status().is_success() => r
             .json::<Value>()
             .await
@@ -47,7 +46,7 @@ async fn fetch_selector_groups(state: &AppState) -> (String, Vec<(String, String
     };
 
     let mut groups = Vec::new();
-    if let Ok(r) = prx_req.send().await {
+    if let Ok(r) = prx_res {
         if r.status().is_success() {
             if let Ok(v) = r.json::<Value>().await {
                 if let Some(map) = v.get("proxies").and_then(Value::as_object) {
@@ -91,22 +90,18 @@ async fn patch_outbound_mode(state: &AppState, mode: &str) {
     if status.state != CoreRunState::Running {
         return;
     }
-    if let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
-        .no_proxy()
-        .build()
-    {
-        let mut req = client
-            .patch(format!(
-                "{}/configs",
-                controller_base_url(&status.controller)
-            ))
-            .json(&serde_json::json!({ "mode": mode }));
-        if !status.controller.secret.is_empty() {
-            req = req.bearer_auth(&status.controller.secret);
-        }
-        let _ = req.send().await;
+    let client = controller_http_client();
+    let mut req = client
+        .patch(format!(
+            "{}/configs",
+            controller_base_url(&status.controller)
+        ))
+        .timeout(Duration::from_secs(2))
+        .json(&serde_json::json!({ "mode": mode }));
+    if !status.controller.secret.is_empty() {
+        req = req.bearer_auth(&status.controller.secret);
     }
+    let _ = req.send().await;
 }
 
 async fn switch_group_proxy(state: &AppState, group: &str, node: &str) {
@@ -114,23 +109,21 @@ async fn switch_group_proxy(state: &AppState, group: &str, node: &str) {
     if status.state != CoreRunState::Running {
         return;
     }
-    if let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .no_proxy()
-        .build()
-    {
-        let encoded = url::form_urlencoded::byte_serialize(group.as_bytes()).collect::<String>();
-        let url = format!(
-            "{}/proxies/{}",
-            controller_base_url(&status.controller),
-            encoded.replace('+', "%20")
-        );
-        let mut req = client.put(&url).json(&serde_json::json!({ "name": node }));
-        if !status.controller.secret.is_empty() {
-            req = req.bearer_auth(&status.controller.secret);
-        }
-        let _ = req.send().await;
+    let client = controller_http_client();
+    let encoded = url::form_urlencoded::byte_serialize(group.as_bytes()).collect::<String>();
+    let url = format!(
+        "{}/proxies/{}",
+        controller_base_url(&status.controller),
+        encoded.replace('+', "%20")
+    );
+    let mut req = client
+        .put(&url)
+        .timeout(Duration::from_secs(3))
+        .json(&serde_json::json!({ "name": node }));
+    if !status.controller.secret.is_empty() {
+        req = req.bearer_auth(&status.controller.secret);
     }
+    let _ = req.send().await;
 }
 
 pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -143,10 +136,11 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     let sys_active = core_running && *state.system_proxy_managed.lock().await;
     let tun_pref = settings.tun_enabled.unwrap_or(false);
     let tun_active = core_running && tun_pref;
-    let profiles = profile_store::list_profiles(&state.paths)
-        .await
-        .unwrap_or_default();
-    let (current_mode, groups) = fetch_selector_groups(&state).await;
+    let (profiles_res, (current_mode, groups)) = tokio::join!(
+        profile_store::list_profiles(&state.paths),
+        fetch_selector_groups(&state)
+    );
+    let profiles = profiles_res.unwrap_or_default();
 
     let menu = Menu::new(app)?;
     let show_item = MenuItem::with_id(app, "show", label("Show Window"), true, None::<&str>)?;
@@ -329,9 +323,15 @@ pub async fn init_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub async fn rebuild_or_sync_tray(app: &AppHandle) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app).await {
-            let _ = tray.set_menu(Some(menu));
+    if app.tray_by_id(TRAY_ID).is_none() {
+        return;
+    }
+    let seq = TRAY_REBUILD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(menu) = build_tray_menu(app).await {
+        if TRAY_REBUILD_SEQ.load(Ordering::SeqCst) == seq {
+            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                let _ = tray.set_menu(Some(menu));
+            }
         }
     }
 }

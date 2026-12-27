@@ -46,9 +46,17 @@ const ROWS: Row[] = [
 ];
 
 export const REGIONS = ROWS.map(([id]) => id);
+const LABELS = new Map<string, string>(ROWS.map(([id, zh, en]) => [id, `${zh} ${en}`]));
+const displayNamesCache = new Map<string, Intl.DisplayNames>();
 
 export function regionName(id: string, lang: string): string {
-  return new Intl.DisplayNames(lang, { type: 'region', style: 'short' }).of(id.toUpperCase()) ?? id;
+  let fmt = displayNamesCache.get(lang);
+  if (!fmt) {
+    if (displayNamesCache.size >= 32) displayNamesCache.clear();
+    fmt = new Intl.DisplayNames(lang, { type: 'region', style: 'short' });
+    displayNamesCache.set(lang, fmt);
+  }
+  return fmt.of(id.toUpperCase()) ?? id;
 }
 
 const COMPACT = /^(?:hk|tw|jp|kr|sg|us|ca|uk|gb|de|fr|nl|au|ru|tr|vn)$/;
@@ -76,6 +84,7 @@ export function regionOf(name: string): string | null {
       found = id;
     }
   }
+  if (cache.size >= 8192) cache.clear();
   cache.set(name, found);
   return found;
 }
@@ -83,8 +92,7 @@ export function regionOf(name: string): string | null {
 /** What a search for the region can match. */
 export function regionLabel(name: string): string {
   const id = regionOf(name);
-  const row = ROWS.find((r) => r[0] === id);
-  return row ? `${row[1]} ${row[2]}` : '';
+  return (id && LABELS.get(id)) || '';
 }
 
 export function withoutFlag(name: string): string {

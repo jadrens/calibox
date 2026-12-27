@@ -1,5 +1,6 @@
 import { useAtomValue } from 'jotai';
-import { appSettingsAtom } from '~/store/app';
+import { memo } from 'react';
+import { showRegionFlagsAtom } from '~/store/app';
 import { regionOf, startsWithEmoji, withoutFlag } from '~/utils/regions';
 import { brandIcon, DefaultGroupIcon } from './brandIcons';
 
@@ -8,8 +9,8 @@ const FLAGS = import.meta.glob<string>(
   { query: '?url', import: 'default', eager: true },
 );
 
-export function NodeName({ name, group, size = 15 }: { name: string; group?: boolean; size?: number }) {
-  const { showRegionFlags } = useAtomValue(appSettingsAtom);
+export const NodeName = memo(function NodeName({ name, group, size = 15 }: { name: string; group?: boolean; size?: number }) {
+  const showRegionFlags = useAtomValue(showRegionFlagsAtom);
   const Brand = group ? brandIcon(name) : null;
   const region = showRegionFlags && !Brand ? regionOf(name) : null;
   const emoji = startsWithEmoji(name);
@@ -27,4 +28,4 @@ export function NodeName({ name, group, size = 15 }: { name: string; group?: boo
       {region ? withoutFlag(name) : name}
     </>
   );
-}
+});

@@ -1,8 +1,8 @@
 import { useAtomValue } from 'jotai';
 import { CalendarDays, ChartLine, ChevronLeft, ChevronRight, Grid3x3, Table2, X } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
-import { useRefresh } from '~/app/useCore';
+import { useDocumentVisible, useRefresh } from '~/app/useCore';
 import { useSettings } from '~/app/useSettings';
 import { CalendarView, DayBars, HoursView, LineView } from '~/components/HistoryCharts';
 import { Button, Empty, Segmented, Select, SettingRow, Switch, Tabs } from '~/components/ui';
@@ -10,7 +10,7 @@ import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
 import type { HistoryPoint, HistoryQuery, HistoryResponse, HistoryStep, StatsKind, StatsScope } from '~/types/calibox';
 import { formatBytes } from '~/utils/format';
-import { addDays, addMonths, autoStep, coreTime, dateOf, daysBetween, fillPoints, formatDay, formatSlot, lastDayOf, offsetMs, STEP_MS, totalOf } from '~/utils/history';
+import { addDays, addMonths, autoStep, coreTime, dateOf, daysBetween, fillPoints, formatDay, formatMonth, formatSlot, lastDayOf, maxPointsValue, offsetMs, STEP_MS, totalOf } from '~/utils/history';
 import { useKindOptions } from './Stats';
 
 type View = 'calendar' | 'hours' | 'line' | 'table';
@@ -21,6 +21,7 @@ const TABLE_ROWS = 200;
 
 function useHistory(query: HistoryQuery | null) {
   const api = useAtomValue(apiConfigAtom);
+  const visible = useDocumentVisible();
   const id = query && JSON.stringify([api.baseURL, query]);
   const latest = useRef(id);
   latest.current = id;
@@ -35,10 +36,11 @@ function useHistory(query: HistoryQuery | null) {
     if (latest.current === id) setState(next);
   }, [api, id]);
   useEffect(() => {
+    if (!visible) return;
     void load();
     const timer = window.setInterval(() => void load(), 10_000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, visible]);
   useRefresh(load);
   const current = state?.id === id ? state : null;
   return { data: current?.data, error: current?.error, load };
@@ -74,6 +76,18 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   const { data } = main;
 
   useEffect(() => setSelection(null), [view, month, preset, custom, stepChoice, scope]);
+
+  const q = search.trim().toLowerCase();
+  const { keys, top } = useMemo(() => {
+    const all = ranking.data?.keys ?? [];
+    let best = 1;
+    for (let i = 0; i < all.length; i++) {
+      const v = totalOf(all[i]);
+      if (v > best) best = v;
+    }
+    const filtered = q ? all.filter((k) => k.key.toLowerCase().includes(q)) : all;
+    return { keys: filtered.slice(0, 200), top: best };
+  }, [ranking.data?.keys, q]);
 
   const record = async (on: boolean) => {
     const done = await attempt(async () => {
@@ -144,7 +158,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
   else if (view === 'line') body = <LineView points={fillPoints(data, Date.now())} step={data.step} onSelect={pick} />;
   else {
     const rows = [...points].reverse();
-    const top = Math.max(1, ...points.map(totalOf));
+    const rowTop = maxPointsValue(points, totalOf, 1);
     body = (
       <div className="hist-table">
         <table className="table num">
@@ -166,7 +180,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                 <td>
                   <small>{formatBytes(totalOf(p))}</small>
                   <div className="bar">
-                    <i style={{ width: `${(totalOf(p) / top) * 100}%` }} />
+                    <i style={{ width: `${(totalOf(p) / rowTop) * 100}%` }} />
                   </div>
                 </td>
                 <td className="right">{formatBytes(p.download)}</td>
@@ -183,12 +197,8 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
     );
   }
 
-  const q = search.trim().toLowerCase();
-  const all = ranking.data?.keys ?? [];
-  const keys = all.filter((k) => !q || k.key.toLowerCase().includes(q)).slice(0, 200);
-  const top = Math.max(1, ...all.map(totalOf));
   const stepName = { '5m': t('5 minutes'), '1h': t('1 hour'), '1d': t('1 day') };
-  const monthLabel = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+  const monthLabel = formatMonth(month, lang);
   const viewLabel = (icon: ReactNode, text: string) => (
     <span className="hist-view">
       {icon}

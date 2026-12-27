@@ -45,17 +45,29 @@ async fn build_tun_status(
 
 pub async fn get_tun_status(state: &AppState) -> TunStatus {
     let settings_snap = state.settings.lock().await.clone();
-    let caps = match manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()) {
-        Ok(bin) => platform::check_core_privileges(&bin),
-        Err(err) => platform::PlatformCapabilities {
-            platform: platform::PLATFORM_NAME,
-            tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
-            privilege_ready: false,
-            service_installed: false,
-            capabilities_summary: Vec::new(),
-            hint: err,
-        },
-    };
+    let custom = settings_snap.core_binary_path.clone();
+    let caps = tokio::task::spawn_blocking(move || {
+        match manager::resolve_binary_for_state(custom.as_deref()) {
+            Ok(bin) => platform::check_core_privileges(&bin),
+            Err(err) => platform::PlatformCapabilities {
+                platform: platform::PLATFORM_NAME,
+                tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
+                privilege_ready: false,
+                service_installed: false,
+                capabilities_summary: Vec::new(),
+                hint: err,
+            },
+        }
+    })
+    .await
+    .unwrap_or_else(|e| platform::PlatformCapabilities {
+        platform: platform::PLATFORM_NAME,
+        tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
+        privilege_ready: false,
+        service_installed: false,
+        capabilities_summary: Vec::new(),
+        hint: format!("Privilege check failed: {e}"),
+    });
     build_tun_status(state, &settings_snap, caps).await
 }
 
@@ -95,19 +107,26 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
 }
 
 pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
-    if *state.windows_service_managed.lock().await {
+    let should_stop = *state.windows_service_managed.lock().await
+        || (cfg!(target_os = "windows") && {
+            let st = state.core_status.lock().await;
+            st.state == crate::state::CoreRunState::Running && st.pid.is_none()
+        });
+    if should_stop {
         let _ = manager::stop_core(app, state).await;
     }
 
     let settings_snap = state.settings.lock().await.clone();
     let language = Language::from_setting(&settings_snap.language);
-    let binary = manager::resolve_binary_for_state(settings_snap.core_binary_path.as_deref()).ok();
+    let custom = settings_snap.core_binary_path.clone();
 
-    let caps =
-        tokio::task::spawn_blocking(move || platform::remove_core_privileges(binary.as_deref()))
-            .await
-            .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
-            .map_err(|e| AppError::Platform(e.localized_message(language)))?;
+    let caps = tokio::task::spawn_blocking(move || {
+        let binary = manager::resolve_binary_for_state(custom.as_deref()).ok();
+        platform::remove_core_privileges(binary.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Platform(format!("Service removal task failed: {e}")))?
+    .map_err(|e| AppError::Platform(e.localized_message(language)))?;
 
     let status = build_tun_status(state, &settings_snap, caps).await;
     let _ = app.emit("tun-status-changed", &status);
@@ -134,11 +153,10 @@ pub async fn set_tun_enabled(
         }
     }
 
-    {
-        let mut settings_guard = state.settings.lock().await;
-        settings_guard.tun_enabled = Some(enabled);
-        settings::save_settings(&state.paths, &settings_guard)?;
-    }
+    settings::update_and_save_settings(state, |s| {
+        s.tun_enabled = Some(enabled);
+    })
+    .await?;
 
     manager::reload_core_config(app, state).await?;
 
