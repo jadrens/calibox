@@ -12,6 +12,15 @@ function Start-Calibox($exe) {
     $app
 }
 
+function Save-Screenshot($name) {
+    Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
+    [Drawing.Graphics]::FromImage($image).CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+    New-Item -ItemType Directory shots -Force | Out-Null
+    $image.Save((Join-Path (Resolve-Path shots) "$name.png"))
+}
+
 $webviewKeys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 function Get-WebView { ($webviewKeys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv }) | Select-Object -First 1 }
 
@@ -49,8 +58,13 @@ $full = Get-Item "$Dist/*-setup-webview2.exe"
 if ($LASTEXITCODE) { throw 'the core does not run' }
 & "$portable\calibox-core.exe" --check -d "$work\rules" -c "$PSScriptRoot\rules.yaml"
 if ($LASTEXITCODE -or -not (Test-Path "$work\rules\geosite.dat")) { throw 'the check did not download the rule databases' }
-$app = Start-Calibox "$portable\calibox-desktop.exe"
-Stop-Process -Id $app.Id -Force
+foreach ($theme in 'light', 'dark') {
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme ([int]($theme -eq 'light'))
+    $app = Start-Calibox "$portable\calibox-desktop.exe"
+    Save-Screenshot $theme
+    Stop-Process -Id $app.Id -Force
+    Start-Sleep 2
+}
 Get-Process calibox-core -ErrorAction SilentlyContinue | Stop-Process -Force
 
 # The small installer downloads WebView2, the other one contains it.

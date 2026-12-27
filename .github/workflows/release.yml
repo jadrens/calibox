@@ -245,6 +245,11 @@ jobs:
       - name: Install, update and remove it
         shell: pwsh
         run: tools/test-windows-package.ps1 dist
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shot-windows-${{ matrix.arch }}
+          path: shots
 
   test-linux:
     needs: linux
