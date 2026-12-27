@@ -1,8 +1,8 @@
 import { useAtomValue } from 'jotai';
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
-import { useRefresh } from '~/app/useCore';
+import { useDocumentVisible, useRefresh } from '~/app/useCore';
 import { useSettings } from '~/app/useSettings';
 import { Button, Chip, Empty, KeyValue, SearchBox, Segmented, Select, Tabs } from '~/components/ui';
 import { type Translate, useI18n } from '~/i18n';
@@ -27,6 +27,7 @@ import { formatBytes } from '~/utils/format';
 
 const PAGE = 300;
 const FRAMES = 100;
+const MAX_LIVE_FRAMES = 500;
 /** Longer payloads are cut until all of them is asked for. */
 const SHOWN = 4096;
 const LIMITS = [0, 256 << 10, 1 << 20, 4 << 20, 16 << 20, 64 << 20, 256 << 20];
@@ -55,12 +56,33 @@ const shortEnd = (r: CaptureSummary, t: Translate) => {
   return close === 'fin' || close === 'rst' ? close.toUpperCase() : endOf(r, t);
 };
 
-function Frame({ frame, hex }: { frame: CapturedFrame; hex: boolean }) {
+function formatHttpMessage(
+  headers: [string, string][],
+  body: string | null,
+  encoding: string,
+  cut: boolean,
+  t: Translate,
+): string {
+  const data = encoding === 'base64' && body ? decodeBase64(body, SHOWN) : null;
+  return [
+    headers.map(([k, v]) => `${k}: ${v}`).join('\n'),
+    data ? hexDump(data) : body,
+    cut && t('(truncated)'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+const Frame = memo(function Frame({ frame, hex }: { frame: CapturedFrame; hex: boolean }) {
   const { t } = useI18n();
   const [all, setAll] = useState(false);
   const data = useMemo(() => decodeBase64(frame.payload_base64), [frame.payload_base64]);
-  const part = all ? data : data.subarray(0, SHOWN);
-  const text = hex ? null : asText(part);
+  const part = useMemo(() => (all ? data : data.subarray(0, SHOWN)), [all, data]);
+  const preview = useMemo(() => {
+    if (data.length === 0) return null;
+    const text = hex ? null : asText(part);
+    return { isHex: text === null, content: text ?? hexDump(part) };
+  }, [data.length, hex, part]);
   const time = new Date(frame.timestamp_ms);
   return (
     <div className={`frame ${frame.direction}`}>
@@ -75,7 +97,7 @@ function Frame({ frame, hex }: { frame: CapturedFrame; hex: boolean }) {
           {time.toLocaleTimeString()}.{String(time.getMilliseconds()).padStart(3, '0')}
         </span>
       </small>
-      {data.length > 0 && <div className={`code ${text === null ? 'hex' : ''}`}>{text ?? hexDump(part)}</div>}
+      {preview && <div className={`code ${preview.isHex ? 'hex' : ''}`}>{preview.content}</div>}
       <div className="row">
         {data.length > part.length && (
           <Button small kind="quiet" onClick={() => setAll(true)}>
@@ -86,7 +108,7 @@ function Frame({ frame, hex }: { frame: CapturedFrame; hex: boolean }) {
       </div>
     </div>
   );
-}
+});
 
 function Detail({ row, frames, onFrames }: { row: CaptureSummary; frames: CapturedFrame[]; onFrames: (id: number, more: CapturedFrame[]) => void }) {
   const { t } = useI18n();
@@ -115,12 +137,24 @@ function Detail({ row, frames, onFrames }: { row: CaptureSummary; frames: Captur
     };
   }, [api, id, more]);
 
-  const message = (headers: [string, string][], body: string | null, encoding: string, cut: boolean) => {
-    const data = encoding === 'base64' && body ? decodeBase64(body) : null;
-    return [headers.map(([k, v]) => `${k}: ${v}`).join('\n'), data ? hexDump(data.subarray(0, SHOWN)) : body, cut && t('(truncated)')]
-      .filter(Boolean)
-      .join('\n\n');
-  };
+  const requestMessage = useMemo(
+    () =>
+      tab === 'request' && item
+        ? formatHttpMessage(item.request_headers, item.request_body, item.request_body_encoding, item.request_body_truncated, t)
+        : '',
+    [item, t, tab],
+  );
+  const responseMessage = useMemo(
+    () =>
+      tab === 'response' && item
+        ? formatHttpMessage(item.response_headers, item.response_body, item.response_body_encoding, item.response_body_truncated, t)
+        : '',
+    [item, t, tab],
+  );
+  const diffMessage = useMemo(
+    () => (tab === 'diff' && item ? JSON.stringify(item.rewrite_diff, null, 2) : ''),
+    [item, tab],
+  );
   const c = row.connection;
   const m = row.metadata ?? {};
   const list = (value: string[] | string | null | undefined) => (Array.isArray(value) ? value.join(', ') : value);
@@ -176,12 +210,12 @@ function Detail({ row, frames, onFrames }: { row: CaptureSummary; frames: Captur
             ),
         )}
       {tab === 'request' && item && (
-        <div className="code">{message(item.request_headers, item.request_body, item.request_body_encoding, item.request_body_truncated)}</div>
+        <div className="code">{requestMessage}</div>
       )}
       {tab === 'response' && item && (
-        <div className="code">{message(item.response_headers, item.response_body, item.response_body_encoding, item.response_body_truncated)}</div>
+        <div className="code">{responseMessage}</div>
       )}
-      {tab === 'diff' && item && <div className="code">{JSON.stringify(item.rewrite_diff, null, 2)}</div>}
+      {tab === 'diff' && item && <div className="code">{diffMessage}</div>}
       {tab === 'data' && (
         <>
           <div className="row" style={{ paddingBottom: 10 }}>
@@ -252,6 +286,7 @@ function Cells({ row, child, count, open }: { row: CaptureSummary; child?: boole
 export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | null; onStatus: (next: CaptureStatus) => void }) {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
+  const visible = useDocumentVisible();
   const { update } = useSettings();
   const [filter, setFilter] = useState<CaptureFilter>(NO_FILTER);
   const [rows, setRows] = useState<CaptureSummary[]>([]);
@@ -260,9 +295,11 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
   const [max, setMax] = useState(PAGE);
   const [selected, setSelected] = useState<CaptureSummary | null>(null);
   const [frames, setFrames] = useState<CapturedFrame[]>([]);
+  const [framesCapped, setFramesCapped] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const current = useRef<number | null>(null);
   current.current = selected?.id ?? null;
+  const wasHidden = useRef(false);
   const set = (patch: Partial<CaptureFilter>) => setFilter((prev) => ({ ...prev, ...patch }));
 
   const load = useCallback(async () => {
@@ -275,6 +312,8 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
     setRows(res.requests.filter((r) => matches(r, filter)));
     setApps((prev) => [...new Set([...prev, ...res.requests.map(processOf)])].filter(Boolean).sort());
   }, [api, filter, max]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     const timer = setTimeout(() => void load(), 200);
     return () => clearTimeout(timer);
@@ -282,19 +321,38 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
   useRefresh(load);
 
   const onFrames = useCallback((id: number, next: CapturedFrame[]) => {
-    if (current.current === id) setFrames((prev) => appendFrames(prev, next));
+    if (current.current === id) {
+      setFramesCapped(false);
+      setFrames((prev) => appendFrames(prev, next));
+    }
   }, []);
   // Busy connections change many times a second.
   useEffect(() => {
+    if (!visible) {
+      wasHidden.current = true;
+      return;
+    }
+    if (wasHidden.current) {
+      wasHidden.current = false;
+      void loadRef.current();
+    }
     let changed = new Map<number, CaptureSummary>();
     let live: CapturedFrame[] = [];
+    let lagged = false;
     const stop = caliboxApi.subscribeCapture(api, {
       onExchange: (item) => changed.set(item.id, item),
       onFrame: (id, frame) => {
-        if (current.current === id) live.push(frame);
+        if (current.current === id && live.length < MAX_LIVE_FRAMES) live.push(frame);
+      },
+      onLagged: () => {
+        lagged = true;
       },
     });
     const timer = setInterval(() => {
+      if (lagged) {
+        lagged = false;
+        void loadRef.current();
+      }
       if (changed.size > 0) {
         const items = changed;
         changed = new Map();
@@ -309,14 +367,18 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
         const next = live.filter((f) => f.exchange_id === current.current);
         live = [];
         // A gap means that earlier ones are not loaded yet.
-        setFrames((prev) => ((prev[prev.length - 1]?.seq ?? 0) + 1 >= (next[0]?.seq ?? Infinity) ? appendFrames(prev, next) : prev));
+        setFrames((prev) => {
+          if (prev.length >= MAX_LIVE_FRAMES) return prev;
+          if ((prev[prev.length - 1]?.seq ?? 0) + 1 < (next[0]?.seq ?? Infinity)) return prev;
+          return appendFrames(prev, next.slice(0, MAX_LIVE_FRAMES - prev.length));
+        });
       }
     }, 300);
     return () => {
       clearInterval(timer);
       stop();
     };
-  }, [api, filter, max]);
+  }, [api, filter, max, visible]);
 
   const groups = useMemo(() => byConnection(rows), [rows]);
   const pick = (row: CaptureSummary | null) => {
@@ -474,7 +536,16 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
               </div>
             )}
           </div>
-          {selected && <Detail key={selected.id} row={selected} frames={frames} onFrames={onFrames} />}
+          {selected && (
+            <div>
+              {framesCapped && (
+                <p className="muted" style={{ padding: '0 4px 8px' }}>
+                  {t('Live frame stream paused at {0} frames; use Load more to fetch older or remaining frames.', MAX_LIVE_FRAMES)}
+                </p>
+              )}
+              <Detail key={selected.id} row={selected} frames={frames} onFrames={onFrames} />
+            </div>
+          )}
         </div>
       )}
     </>

@@ -19,13 +19,13 @@ import {
   Waypoints,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
 import { LANGUAGES, msg, useI18n } from '~/i18n';
-import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, type AppTab } from '~/store/app';
+import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, darkThemeAtom, type AppTab } from '~/store/app';
 import { formatDuration } from '~/utils/format';
-import { useCore } from './useCore';
+import { useCore, useDocumentVisible } from './useCore';
 
 export const NAV: Array<{ id: AppTab; name: string; icon: typeof Activity }> = [
   { id: 'overview', name: msg('Home'), icon: House },
@@ -45,13 +45,17 @@ const mac = navigator.userAgent.includes('Mac');
 
 function Uptime({ startedAt }: { startedAt: string | null }) {
   const { t } = useI18n();
+  const visible = useDocumentVisible();
+  const startedMs = useMemo(() => (startedAt ? Date.parse(startedAt) : Number.NaN), [startedAt]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (!startedAt || !visible) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
-  if (!startedAt) return null;
-  return formatDuration(Math.max(0, (now - Date.parse(startedAt)) / 1000), t);
+  }, [startedAt, visible]);
+  if (!startedAt || Number.isNaN(startedMs)) return null;
+  return formatDuration(Math.max(0, (now - startedMs) / 1000), t);
 }
 
 function Tile({ on, icon, label, hint, disabled, onChange }: {
@@ -88,7 +92,7 @@ export function Sidebar() {
     stopped: t('Stopped'),
   }[status.state];
   const dot = status.state === 'starting' || status.state === 'stopping' ? 'busy' : status.state;
-  const dark = document.documentElement.dataset.theme === 'dark';
+  const dark = useAtomValue(darkThemeAtom);
   const action = running ? t('Stop') : status.state === 'error' ? t('Click to retry') : t('Click to start');
 
   const save = (change: Partial<typeof settings>) =>

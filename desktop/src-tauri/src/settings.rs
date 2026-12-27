@@ -2,19 +2,19 @@ use std::io::Write;
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::error::AppResult;
-use crate::state::{AppPaths, AppSettings};
+use crate::error::{AppError, AppResult};
+use crate::state::{AppPaths, AppSettings, AppState};
 
 pub fn generate_controller_secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
-pub fn write_private_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_private_atomic(path: &Path, bytes: &[u8], tighten_parent: bool) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if !parent.as_os_str().is_empty() {
         std::fs::create_dir_all(parent)?;
         #[cfg(unix)]
-        {
+        if tighten_parent {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
@@ -54,6 +54,14 @@ pub fn write_private_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()>
     write_res
 }
 
+pub fn write_private_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_atomic(path, bytes, true)
+}
+
+pub fn write_private_export_file_sync(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_atomic(path, bytes, false)
+}
+
 pub fn load_settings(paths: &AppPaths) -> AppSettings {
     let path = paths.settings_file();
     let mut loaded = std::fs::read_to_string(&path)
@@ -78,6 +86,25 @@ pub fn save_settings(paths: &AppPaths, settings: &AppSettings) -> AppResult<()> 
     let json = serde_json::to_string_pretty(&normalized)?;
     write_private_file_sync(&paths.settings_file(), json.as_bytes())?;
     Ok(())
+}
+
+pub async fn update_and_save_settings<F>(state: &AppState, mutate: F) -> AppResult<AppSettings>
+where
+    F: FnOnce(&mut AppSettings),
+{
+    let _save_guard = state.settings_save_lock.lock().await;
+    let mut next = state.settings.lock().await.clone();
+    mutate(&mut next);
+    if next.controller_secret.trim().is_empty() {
+        next.controller_secret = generate_controller_secret();
+    }
+    let paths = state.paths.clone();
+    let to_write = next.clone();
+    tokio::task::spawn_blocking(move || save_settings(&paths, &to_write))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    *state.settings.lock().await = next.clone();
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -198,6 +225,49 @@ mod tests {
             .collect();
         assert_eq!(remaining.len(), 1, "temporary staging files leaked");
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn export_private_file_sets_0600_without_altering_parent_dir_permissions() {
+        let (base, _paths) = temp_paths();
+        let shared_dir = base.join("shared");
+        std::fs::create_dir_all(&shared_dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&shared_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let dest = shared_dir.join("backup.json");
+        write_private_export_file_sync(&dest, b"{\"secret\":\"1\"}").unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"{\"secret\":\"1\"}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let parent_mode = std::fs::metadata(&shared_dir).unwrap().permissions().mode() & 0o777;
+            let file_mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+            assert_eq!(parent_mode, 0o755);
+            assert_eq!(file_mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn update_and_save_settings_persists_serialized_updates() {
+        let (base, paths) = temp_paths();
+        let state = AppState::new(paths.clone(), AppSettings::default());
+        let saved = update_and_save_settings(&state, |s| {
+            s.language = "zh-CN".to_string();
+            s.pure_black = true;
+        })
+        .await
+        .unwrap();
+        assert_eq!(saved.language, "zh-CN");
+        assert!(saved.pure_black);
+        assert_eq!(state.settings.lock().await.language, "zh-CN");
+        let reloaded = load_settings(&paths);
+        assert_eq!(reloaded.language, "zh-CN");
+        assert!(reloaded.pure_black);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

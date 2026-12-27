@@ -2,9 +2,7 @@ use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
-use crate::core::compiler::{
-    compile_profile, controller_base_url, count_compiled_entities, redact_compiled_yaml_secret,
-};
+use crate::core::compiler::{compile_profile, controller_base_url, redact_compiled_yaml_secret};
 use crate::core::manager;
 use crate::error::{AppError, AppResult};
 use crate::profile::{download, store};
@@ -422,7 +420,7 @@ pub async fn export_profile_yaml(
     id: String,
     dest_path: String,
 ) -> AppResult<()> {
-    let trimmed = dest_path.trim();
+    let trimmed = dest_path.trim().to_string();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(
             "Destination path cannot be empty".to_string(),
@@ -432,7 +430,14 @@ pub async fn export_profile_yaml(
         let _guard = state.profile_lock.lock().await;
         store::read_profile_yaml(&state.paths, &id).await?
     };
-    tokio::fs::write(trimmed, yaml.as_bytes()).await?;
+    tokio::task::spawn_blocking(move || {
+        crate::settings::write_private_export_file_sync(
+            std::path::Path::new(&trimmed),
+            yaml.as_bytes(),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
     Ok(())
 }
 
@@ -449,27 +454,34 @@ pub async fn preview_compiled_profile(
         }
     };
     let settings = state.settings.lock().await.clone();
-    let compiled = compile_profile(&raw_yaml, &settings, &state.paths.work_dir)?;
-    let controller = match &settings.manual_controller {
-        Some(manual) => {
-            let mut c = manual.clone();
-            c.source = ControllerSource::Manual;
-            c
+    let work_dir = state.paths.work_dir.clone();
+    let manual_ctrl = settings.manual_controller.clone();
+
+    let (compiled, safe_yaml) = tokio::task::spawn_blocking(move || -> AppResult<_> {
+        let compiled = compile_profile(&raw_yaml, &settings, &work_dir)?;
+        let safe_yaml = redact_compiled_yaml_secret(&compiled.yaml, &compiled.controller.secret);
+        Ok((compiled, safe_yaml))
+    })
+    .await
+    .map_err(|e| AppError::Core(format!("Profile compile task failed: {e}")))??;
+
+    let controller = match manual_ctrl {
+        Some(mut manual) => {
+            manual.source = ControllerSource::Manual;
+            manual
         }
         None => compiled.controller.clone(),
     };
     let controller_url = controller_base_url(&controller);
-    let (rules_count, outbounds_count, groups_count) = count_compiled_entities(&compiled.yaml);
-    let safe_yaml = redact_compiled_yaml_secret(&compiled.yaml, &compiled.controller.secret);
 
     Ok(CompiledProfilePreview {
         yaml: safe_yaml,
         proxy_port: compiled.proxy_port,
         controller_url,
         tun_enabled: compiled.tun_enabled,
-        rules_count,
-        outbounds_count,
-        groups_count,
+        rules_count: compiled.rules_count,
+        outbounds_count: compiled.outbounds_count,
+        groups_count: compiled.groups_count,
     })
 }
 

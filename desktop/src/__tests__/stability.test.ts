@@ -6,10 +6,13 @@ import { useI18n } from '~/i18n';
 import {
   apiConfigAtom,
   appSettingsAtom,
+  checkCoreUpdatesAtom,
   controllerConfigAtom,
   coreStatusAtom,
   DEFAULT_CORE_STATUS,
   DEFAULT_SETTINGS,
+  foldRelayNodesAtom,
+  showRegionFlagsAtom,
 } from '~/store/app';
 
 describe('initialization and state referential stability (regression)', () => {
@@ -58,5 +61,35 @@ describe('initialization and state referential stability (regression)', () => {
     renderToString(createElement(Provider, { store }, createElement(Probe)));
     expect(captured[0].t).toBe(captured[1].t);
     expect(captured[0].t('Settings')).toBe('设置');
+  });
+
+  it('isolates narrow setting selector atoms from unrelated appSettingsAtom updates', () => {
+    const store = createStore();
+    let flagNotifies = 0;
+    let foldNotifies = 0;
+    let updateNotifies = 0;
+    const unsubFlag = store.sub(showRegionFlagsAtom, () => flagNotifies++);
+    const unsubFold = store.sub(foldRelayNodesAtom, () => foldNotifies++);
+    const unsubUpdate = store.sub(checkCoreUpdatesAtom, () => updateNotifies++);
+
+    try {
+      store.set(appSettingsAtom, {
+        ...DEFAULT_SETTINGS,
+        systemProxyEnabled: true,
+        windowGeometry: { x: 100, y: 80, width: 1200, height: 800, maximized: false },
+      });
+      expect([flagNotifies, foldNotifies, updateNotifies]).toEqual([0, 0, 0]);
+
+      store.set(appSettingsAtom, {
+        ...store.get(appSettingsAtom),
+        showRegionFlags: false,
+      });
+      expect([flagNotifies, foldNotifies, updateNotifies]).toEqual([1, 0, 0]);
+      expect(store.get(showRegionFlagsAtom)).toBe(false);
+    } finally {
+      unsubFlag();
+      unsubFold();
+      unsubUpdate();
+    }
   });
 });

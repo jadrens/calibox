@@ -64,14 +64,30 @@ export function byConnection(rows: CaptureSummary[]): CaptureGroup[] {
   return [...groups.values()];
 }
 
-export function decodeBase64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const UTF8_DECODER = new TextDecoder();
+
+export function decodeBase64(text: string, maxBytes?: number): Uint8Array {
+  if (!text) return new Uint8Array(0);
+  let slice = text;
+  if (maxBytes !== undefined && maxBytes >= 0) {
+    const maxChars = Math.ceil(maxBytes / 3) * 4;
+    if (slice.length > maxChars) {
+      slice = slice.slice(0, maxChars);
+    }
+  }
+  const bin = atob(slice);
+  const len = maxBytes !== undefined ? Math.min(bin.length, maxBytes) : bin.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
 }
 
 /** The payload as text, or `null` if it is binary. */
 export function asText(data: Uint8Array): string | null {
   // The end can be cut within a character.
-  const text = new TextDecoder().decode(data).replace(/\uFFFD{1,3}$/, '');
+  const text = UTF8_DECODER.decode(data).replace(/\uFFFD{1,3}$/, '');
   return /[\u0000-\u0008\u000B\u000C\u000E-\u001A\u001C-\u001F\uFFFD]/.test(text) ? null : text;
 }
 
@@ -88,7 +104,12 @@ export function hexDump(data: Uint8Array): string {
   return lines.join('\n');
 }
 
-export function appendFrames(frames: CapturedFrame[], more: CapturedFrame[]): CapturedFrame[] {
+export function appendFrames(frames: CapturedFrame[], more: CapturedFrame[], maxFrames?: number): CapturedFrame[] {
   const last = frames[frames.length - 1]?.seq ?? 0;
-  return [...frames, ...more.filter((f) => f.seq > last)];
+  const added = more.filter((f) => f.seq > last);
+  if (added.length === 0) {
+    return maxFrames !== undefined && frames.length > maxFrames ? frames.slice(-maxFrames) : frames;
+  }
+  const merged = [...frames, ...added];
+  return maxFrames !== undefined && merged.length > maxFrames ? merged.slice(-maxFrames) : merged;
 }

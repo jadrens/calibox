@@ -244,7 +244,7 @@ function QuickGroups() {
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       {nodes.groups.map((g) => {
         const delay = resolveDelay(proxies, g.name);
-        const busy = nodes.testing.includes(g.name);
+        const busy = nodes.testing.has(g.name);
         return (
           <button
             key={g.name}

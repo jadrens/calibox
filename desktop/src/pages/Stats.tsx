@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
-import { useCore, useRefresh } from '~/app/useCore';
+import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
 import { Button, CoreStopped, Empty, Page, SearchBox, Segmented, Tabs } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
@@ -24,6 +24,7 @@ export function StatsPage() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
+  const visible = useDocumentVisible();
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [users, setUsers] = useState<Record<string, UserAccountStats>>({});
   const [kind, setKind] = useState<StatsKind>('outbounds');
@@ -42,10 +43,12 @@ export function StatsPage() {
     setUsers(u.users ?? {});
   }, [api, running, scope]);
   useEffect(() => {
+    if (!running || !visible) return;
     void load();
+    if (mode !== 'totals') return;
     const timer = window.setInterval(() => void load(), 4000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, mode, running, visible]);
   useRefresh(load);
 
   const rows = useMemo<StatsBucket[]>(() => {
@@ -57,10 +60,10 @@ export function StatsPage() {
         if (!known.has(u.name)) list.push({ key: u.name, upload: u.upload, download: u.download, connections: u.active, active: u.active });
       }
     }
-    list = list.filter((r) => !q || r.key.toLowerCase().includes(q));
+    if (q) list = list.filter((r) => r.key.toLowerCase().includes(q));
     return list.sort((a, b) => b.upload + b.download - a.upload - a.download).slice(0, 200);
   }, [stats, users, kind, search]);
-  const top = Math.max(1, ...rows.map((r) => r.upload + r.download));
+  const top = rows.reduce((best, r) => Math.max(best, r.upload + r.download), 1);
 
   const title = t('Statistics');
   if (!running) return <CoreStopped title={title} />;

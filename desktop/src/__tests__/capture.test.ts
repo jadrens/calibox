@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { CapturedConnection, CaptureSummary } from '~/types/calibox';
-import { appendFrames, asText, byConnection, hexDump, matches, merge, NO_FILTER } from '~/utils/capture';
+import { appendFrames, asText, byConnection, decodeBase64, hexDump, matches, merge, NO_FILTER } from '~/utils/capture';
 
 const connection = (id: number, change: Partial<CapturedConnection> = {}): CapturedConnection => ({
   id,
@@ -82,8 +82,23 @@ describe('capture records', () => {
     );
   });
 
-  it('does not add a frame twice', () => {
+  it('does not add a frame twice and preserves array identity when unchanged', () => {
     const frame = (seq: number) => ({ seq }) as Parameters<typeof appendFrames>[0][number];
-    expect(appendFrames([frame(1), frame(2)], [frame(2), frame(4)]).map((f) => f.seq)).toEqual([1, 2, 4]);
+    const initial = [frame(1), frame(2)];
+    expect(appendFrames(initial, [frame(1), frame(2)])).toBe(initial);
+    expect(appendFrames(initial, [frame(2), frame(4)]).map((f) => f.seq)).toEqual([1, 2, 4]);
+    expect(appendFrames(initial, [frame(3), frame(4), frame(5)], 3).map((f) => f.seq)).toEqual([3, 4, 5]);
+  });
+
+  it('decodes base64 payloads with optional prefix byte limit', () => {
+    const raw = new Uint8Array(257);
+    for (let i = 0; i < raw.length; i++) raw[i] = i & 0xff;
+    let bin = '';
+    for (const b of raw) bin += String.fromCharCode(b);
+    const encoded = btoa(bin);
+
+    expect([...decodeBase64(encoded)]).toEqual([...raw]);
+    expect([...decodeBase64(encoded, 17)]).toEqual([...raw.subarray(0, 17)]);
+    expect(decodeBase64('', 64).length).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { type MouseEvent, useState } from 'react';
+import { memo, type MouseEvent, useState } from 'react';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
@@ -12,7 +12,7 @@ import { Menu, type MenuState, Spinner } from './ui';
 
 const isSelectable = (type: string) => !['LoadBalance', 'Relay'].includes(type);
 
-export function NodeGrid({
+export const NodeGrid = memo(function NodeGrid({
   group,
   list,
   nodes,
@@ -62,7 +62,7 @@ export function NodeGrid({
         const dialer = nodes.dialers[node];
         const targets = folded && !chosen ? f.variants.map((v) => v.name) : [node];
         const delay = bestDelay(proxies, targets);
-        const busy = targets.some((n) => nodes.testing.includes(n));
+        const busy = targets.some((n) => nodes.testing.has(n));
         const test = () => {
           if (!busy) for (const n of targets) void nodes.testNode(n);
         };
@@ -126,4 +126,4 @@ export function NodeGrid({
       <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
-}
+});

@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { TRAFFIC_SAMPLES } from '~/app/AppShell';
 import { useI18n } from '~/i18n';
 import { trafficHistoryAtom } from '~/store/app';
@@ -16,25 +16,37 @@ export function TrafficChart() {
   const { t } = useI18n();
   const samples = useAtomValue(trafficHistoryAtom);
   const [hover, setHover] = useState<number | null>(null);
-  const max = niceMax(Math.max(10240, ...samples.map((s) => Math.max(s.up, s.down))));
   const last = TRAFFIC_SAMPLES - 1;
   const offset = TRAFFIC_SAMPLES - samples.length;
-  const curve = (key: 'up' | 'down') => {
-    const y = samples.map((s) => 100 - (s[key] / max) * 94);
-    const slope = (i: number) => {
-      const before = y[i] - y[i - 1];
-      const after = y[i + 1] - y[i];
-      return before * after > 0 ? (2 * before * after) / (before + after) : 0;
+  const { max, down, up } = useMemo(() => {
+    let peak = 10240;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (s.up > peak) peak = s.up;
+      if (s.down > peak) peak = s.down;
+    }
+    const top = niceMax(peak);
+    const buildCurve = (key: 'up' | 'down') => {
+      const y = samples.map((s) => 100 - (s[key] / top) * 94);
+      const slope = (i: number) => {
+        const before = y[i] - y[i - 1];
+        const after = y[i + 1] - y[i];
+        return before * after > 0 ? (2 * before * after) / (before + after) : 0;
+      };
+      return y.reduce((path, value, i) => {
+        const x = offset + i;
+        if (i === 0) return `M${x},${value.toFixed(2)}`;
+        const from = (y[i - 1] + slope(i - 1) / 3).toFixed(2);
+        const to = (value - slope(i) / 3).toFixed(2);
+        return `${path} C${(x - 2 / 3).toFixed(2)},${from} ${(x - 1 / 3).toFixed(2)},${to} ${x},${value.toFixed(2)}`;
+      }, '');
     };
-    return y.reduce((path, value, i) => {
-      const x = offset + i;
-      if (i === 0) return `M${x},${value.toFixed(2)}`;
-      const from = (y[i - 1] + slope(i - 1) / 3).toFixed(2);
-      const to = (value - slope(i) / 3).toFixed(2);
-      return `${path} C${(x - 2 / 3).toFixed(2)},${from} ${(x - 1 / 3).toFixed(2)},${to} ${x},${value.toFixed(2)}`;
-    }, '');
-  };
-  const down = curve('down');
+    return {
+      max: top,
+      down: samples.length > 1 ? buildCurve('down') : '',
+      up: samples.length > 1 ? buildCurve('up') : '',
+    };
+  }, [samples, offset]);
   const at = hover === null ? undefined : samples[hover - offset];
   const line = { fill: 'none', strokeWidth: 2, strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke' } as const;
 
@@ -45,7 +57,8 @@ export function TrafficChart() {
       aria-label={t('Speed over the last 90 seconds')}
       onMouseMove={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
-        setHover(Math.round(((e.clientX - box.left) / box.width) * last));
+        const next = Math.round(((e.clientX - box.left) / box.width) * last);
+        setHover((prev) => (prev === next ? prev : next));
       }}
       onMouseLeave={() => setHover(null)}
     >
@@ -65,7 +78,7 @@ export function TrafficChart() {
             </defs>
             <path d={`${down} L${last},100 L${offset},100 Z`} fill="url(#fill)" />
             <path d={down} stroke="var(--download)" {...line} />
-            <path d={curve('up')} stroke="var(--upload)" {...line} />
+            <path d={up} stroke="var(--upload)" {...line} />
           </>
         )}
       </svg>

@@ -63,10 +63,33 @@ fn gget(schema: &str, key: &str) -> Option<String> {
     )
 }
 
+fn has_host_program(program: &str) -> bool {
+    let raw_path = std::env::var("PATH").unwrap_or_default();
+    let cleaned = match std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) {
+        Some(dir) => without_dir(&raw_path, &dir).unwrap_or_default(),
+        None => raw_path,
+    };
+    has_program_in_path_str(program, &cleaned)
+}
+
+fn has_program_in_path_str(program: &str, path_var: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path_var
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join(program))
+        .any(|candidate| {
+            std::fs::metadata(candidate)
+                .is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
+        })
+}
+
 fn kde_set(entries: &[(&str, &str)]) -> bool {
-    let mut any = false;
     for bin in ["kwriteconfig6", "kwriteconfig5"] {
-        any |= entries.iter().all(|(key, value)| {
+        if !has_host_program(bin) {
+            continue;
+        }
+        let ok = entries.iter().all(|(key, value)| {
             run(
                 bin,
                 &[
@@ -80,8 +103,11 @@ fn kde_set(entries: &[(&str, &str)]) -> bool {
                 ],
             )
         });
+        if ok {
+            return true;
+        }
     }
-    any
+    false
 }
 
 fn ignore_hosts(bypass: &str) -> String {
@@ -112,6 +138,14 @@ impl Sysproxy {
     pub fn get_system_proxy() -> AppResult<Self> {
         let mode = read_gsettings("mode")
             .ok_or_else(|| AppError::SysProxy("gsettings is not available".to_string()))?;
+        if mode != "manual" {
+            return Ok(Self {
+                enable: false,
+                host: String::new(),
+                port: 0,
+                bypass: String::new(),
+            });
+        }
         let (host, port) = ["https", "http", "socks"]
             .iter()
             .find_map(|service| {
@@ -191,5 +225,24 @@ mod tests {
             ignore_hosts("localhost, 127.0.0.1,'::1',"),
             "['localhost', '127.0.0.1', '::1']"
         );
+    }
+
+    #[test]
+    fn host_program_lookup_checks_executable_bit_in_path_entries() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("calibox-kde-path-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let non_exec = dir.join("kwriteconfig6");
+        std::fs::write(&non_exec, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let path_str = dir.to_string_lossy().to_string();
+        assert!(!has_program_in_path_str("kwriteconfig6", &path_str));
+        assert!(!has_program_in_path_str("kwriteconfig5", &path_str));
+
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(has_program_in_path_str("kwriteconfig6", &path_str));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
