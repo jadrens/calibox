@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::core::compiler::{
     compile_profile, compile_profile_for_os, controller_base_url, needs_profile_conversion,
 };
+use crate::core::release;
 use crate::error::{AppError, AppResult};
 use crate::i18n::{tr, Language};
 use crate::platform;
@@ -33,7 +34,7 @@ pub fn resolve_binary_for_state(custom_path: Option<&str>) -> Result<PathBuf, St
     platform::resolve_core_binary(exe_dir.as_deref(), custom_path)
 }
 
-/// The core that comes with the app, which can be newer than the authorized copy.
+/// The core that comes with the app or was downloaded, which can be newer than the authorized copy.
 pub fn bundled_binary_for_state(custom_path: Option<&str>) -> Result<PathBuf, String> {
     if cfg!(not(target_os = "linux")) {
         return resolve_binary_for_state(custom_path);
@@ -90,10 +91,39 @@ pub async fn core_update(state: &AppState) -> Option<CoreUpdate> {
     .ok()??;
     Some(CoreUpdate {
         current: core_label(&old).await,
-        bundled: core_label(&bundled).await,
+        next: core_label(&bundled).await,
         needs_password,
         asked: ASKED.swap(true, Ordering::Relaxed),
     })
+}
+
+/// Uses the newest core from the internet, or the one of the app.
+pub async fn change_core(
+    app: &AppHandle,
+    state: &AppState,
+    download: bool,
+) -> AppResult<CoreStatus> {
+    let ready = crate::tun::get_tun_status(state).await.privilege_ready;
+    if download {
+        let mut last = 0;
+        release::install(state, |done, total| {
+            let percent = done * 100 / total.max(1);
+            if percent != last {
+                last = percent;
+                let _ = app.emit("core-download", percent);
+            }
+        })
+        .await?;
+    } else {
+        release::forget(&state.paths)?;
+    }
+    // The Windows service has a copy of the core, which needs permission to be replaced.
+    if cfg!(windows) && ready && !crate::tun::get_tun_status(state).await.privilege_ready {
+        crate::tun::prepare_tun_privilege(app, state).await?;
+    }
+    let status = update_core(app, state).await?;
+    release::clean(&state.paths);
+    Ok(status)
 }
 
 pub async fn update_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {

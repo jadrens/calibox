@@ -20,5 +20,13 @@ fn main() {
         "Version mismatch: package.json has {pkg_version}, Cargo.toml has {cargo_version}"
     );
     println!("cargo:rustc-env=CALIBOX_DESKTOP_VERSION={pkg_version}");
+    println!("cargo:rerun-if-changed=../../core.sha256");
+    let sums = std::fs::read_to_string("../../core.sha256").expect("Failed to read core.sha256");
+    let core_version = sums
+        .split_once("calibox-core-")
+        .and_then(|(_, rest)| rest.split_once("-android-"))
+        .map(|(version, _)| version)
+        .expect("core.sha256 has no version");
+    println!("cargo:rustc-env=CALIBOX_CORE_VERSION={core_version}");
     tauri_build::build();
 }

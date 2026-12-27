@@ -41,12 +41,12 @@ export function CoreUpdateDialog() {
           }
         >
           <p>
-            {t('This version of the app comes with a new core.')}
+            {t('A new core is ready to use.')}
             {update.needsPassword && t(' Updating asks for your password once.')}
             {running && t(' The core restarts and open connections close.')}
           </p>
           <KeyValue label={t('In use')}>{update.current}</KeyValue>
-          <KeyValue label={t('Included in the app')}>{update.bundled}</KeyValue>
+          <KeyValue label={t('New')}>{update.next}</KeyValue>
         </Modal>
       )}
     </AnimatePresence>

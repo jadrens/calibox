@@ -1,15 +1,16 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
+import { useCoreRelease } from '~/app/useCoreRelease';
 import { useSettings } from '~/app/useSettings';
 import { NodeDisplay } from '~/components/NodeDisplay';
 import { Button, Field, KeyValue, Page, Segmented, Select, SettingRow, Switch, Tabs, Tag } from '~/components/ui';
 import { LANGUAGES, useI18n } from '~/i18n';
-import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, notify, platformInfoAtom, refreshAll, tunStatusAtom } from '~/store/app';
+import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, notify, platformInfoAtom, refreshAll, settingsSectionAtom, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
 import type { RuntimeOverrideItem } from '~/types/calibox';
 import type { AppSettings, CloseAction, ResourceFileInfo, ThemeMode } from '~/types/ipc';
@@ -267,12 +268,71 @@ function NetworkSettings() {
   );
 }
 
+function CoreVersion() {
+  const { t } = useI18n();
+  const { settings, update } = useSettings();
+  const { status, busy, updateCore, changeCore } = useCore();
+  const { release, download, checking, check } = useCoreRelease();
+  const coreUpdate = useAtomValue(coreUpdateAtom);
+  const [[newest, bundled], setVersions] = useState(['', '']);
+  useEffect(() => void tauriApi.coreVersions().then((v) => v && setVersions(v), () => {}), [status, coreUpdate, release]);
+
+  const hint = coreUpdate
+    ? t('In use {0}, ready to use {1}', coreUpdate.current, coreUpdate.next)
+    : release
+      ? t('{0} is available, {1}', release.version, formatBytes(release.size))
+      : newest;
+  return (
+    <>
+      <SettingRow label={t('Core version')} hint={hint}>
+        {newest !== bundled && (
+          <Button
+            disabled={busy}
+            onClick={() =>
+              askConfirm({
+                title: t('Use the core of the app again?'),
+                body: t('{0} is removed and {1} is used.', newest, bundled),
+                action: t('Go back'),
+                run: () => changeCore(false),
+              })
+            }
+          >
+            {t('Go back')}
+          </Button>
+        )}
+        {coreUpdate ? (
+          <Button kind="primary" disabled={busy} onClick={() => void updateCore()}>
+            {t('Update core')}
+          </Button>
+        ) : release ? (
+          <Button kind="primary" disabled={busy} onClick={() => void changeCore(true)}>
+            {download === null ? t('Download and update') : t('Downloading {0}%', download)}
+          </Button>
+        ) : (
+          <Button disabled={busy || checking} onClick={() => void check()}>
+            {checking ? t('Checking…') : t('Check for updates')}
+          </Button>
+        )}
+      </SettingRow>
+      <SettingRow
+        label={t('Check for core updates automatically')}
+        hint={t('Asks GitHub once a day. Every download is checked against its SHA-256.')}
+      >
+        <Switch
+          checked={settings.checkCoreUpdates}
+          label={t('Check for core updates automatically')}
+          onChange={(checkCoreUpdates) => void update({ checkCoreUpdates })}
+        />
+      </SettingRow>
+    </>
+  );
+}
+
 function CoreSettings() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { settings, update } = useSettings();
-  const { running, status, busy, updateCore } = useCore();
-  const coreUpdate = useAtomValue(coreUpdateAtom);
+  const { running, status } = useCore();
   const platform = useAtomValue(platformInfoAtom);
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
   const [overrides, setOverrides] = useState<RuntimeOverrideItem[]>([]);
@@ -395,16 +455,7 @@ function CoreSettings() {
             {t('Browse')}
           </Button>
         </SettingRow>
-        {coreUpdate && (
-          <SettingRow
-            label={t('Core update available')}
-            hint={t('In use {0}, included in the app {1}', coreUpdate.current, coreUpdate.bundled)}
-          >
-            <Button kind="primary" disabled={busy} onClick={() => void updateCore()}>
-              {t('Update core')}
-            </Button>
-          </SettingRow>
-        )}
+        <CoreVersion />
         <KeyValue label={t('In use')}>{status.binaryPath || platform?.coreBinaryPath || '—'}</KeyValue>
         <KeyValue label={t('Controller')}>
           {status.controller.host}:{status.controller.port}
@@ -551,6 +602,14 @@ function Appearance() {
           ]}
         />
       </SettingRow>
+      <SettingRow label={t('Minimum width of nodes')} hint={t('Wider cards show longer names, narrower ones fit more in a row.')}>
+        <Select
+          label={t('Minimum width of nodes')}
+          value={String(settings.nodeMinWidth)}
+          onChange={(width) => void update({ nodeMinWidth: Number(width) })}
+          options={[150, 175, 200, 230, 260, 300, 360].map((width) => ({ value: String(width), label: `${width} px` }))}
+        />
+      </SettingRow>
       <SettingRow label={t('Pure black in dark theme')}>
         <Switch checked={settings.pureBlack} label={t('Pure black in dark theme')} onChange={(pureBlack) => void update({ pureBlack })} />
       </SettingRow>
@@ -600,7 +659,7 @@ const SECTIONS = { general: General, network: NetworkSettings, core: CoreSetting
 
 export function SettingsPage() {
   const { t } = useI18n();
-  const [section, setSection] = useState<keyof typeof SECTIONS>('general');
+  const [section, setSection] = useAtom(settingsSectionAtom);
   const Section = SECTIONS[section];
   return (
     <Page fill title={t('Settings')}>

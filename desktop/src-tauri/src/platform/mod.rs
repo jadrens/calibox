@@ -96,6 +96,13 @@ pub const CORE_BINARY_NAME: &str = os_impl::CORE_BINARY_NAME;
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW_FLAG: u32 = 0x0800_0000;
 
+pub fn tar_program() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    return windows::system32_tool("tar.exe");
+    #[cfg(not(target_os = "windows"))]
+    Ok(PathBuf::from("tar"))
+}
+
 pub fn configure_std_command(cmd: &mut std::process::Command) {
     #[cfg(target_os = "windows")]
     {
@@ -362,6 +369,10 @@ pub fn find_core_binary(
                 return Ok(p);
             }
         }
+    }
+
+    if let Some(downloaded) = crate::core::release::downloaded_core() {
+        return Ok(downloaded);
     }
 
     let names = host_triple_candidates();

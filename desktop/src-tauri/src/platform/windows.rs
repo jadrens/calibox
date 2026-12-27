@@ -605,7 +605,7 @@ pub fn get_system32_dir() -> Result<PathBuf, String> {
     }
 }
 
-fn system32_tool(name: &str) -> Result<PathBuf, String> {
+pub fn system32_tool(name: &str) -> Result<PathBuf, String> {
     Ok(get_system32_dir()?.join(name))
 }
 

@@ -10,6 +10,7 @@ import {
   type AppSettings,
   type CompiledProfilePreview,
   type ConnectivityTargetResult,
+  type CoreRelease,
   type CoreStatus,
   type CoreStatusEvent,
   type CoreUpdate,
@@ -39,6 +40,12 @@ export const tauriApi = {
   restartCore: () => invoke<CoreStatus>('restart_core'),
   getCoreUpdate: () => invoke<CoreUpdate | null>('get_core_update'),
   updateCore: () => invoke<CoreStatus>('update_core'),
+  checkCoreRelease: () => invoke<CoreRelease | null>('check_core_release'),
+  changeCore: (download: boolean) => invoke<CoreStatus>('change_core', { download }),
+  /** The newest core on this computer and the one of the app. */
+  coreVersions: () => invoke<[string, string]>('core_versions'),
+  onCoreDownload: (cb: (percent: number) => void): Promise<UnlistenFn> =>
+    listen<number>('core-download', (event) => cb(event.payload)),
   reloadCoreConfig: () => invoke<void>('reload_core_config'),
   validateProfileYaml: (yamlContent: string) =>
     invoke<void>('validate_profile_yaml', { yamlContent }),

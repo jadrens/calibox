@@ -269,7 +269,7 @@ export const caliboxApi = {
   getCaptureStatus: (cfg: CaliboxApiConfig) => reqJson<CaptureStatus>(cfg, '/capture/status'),
   patchCaptureStatus: (
     cfg: CaliboxApiConfig,
-    patch: { capture_enabled?: boolean; mitm_enabled?: boolean },
+    patch: { capture_enabled?: boolean; mitm_enabled?: boolean; max_connection_size?: number },
   ) =>
     reqJson<CaptureStatus>(cfg, '/capture/status', {
       method: 'PATCH',
@@ -286,19 +286,12 @@ export const caliboxApi = {
       }
     }
     const qs = sp.toString();
-    const raw = await reqJson<{ requests?: CaptureSummary[] } | CaptureSummary[]>(
-      cfg,
-      `/capture/requests${qs ? `?${qs}` : ''}`,
-    );
-    if (Array.isArray(raw)) {
-      return { requests: raw };
-    }
-    return { requests: raw.requests ?? [] };
+    return reqJson(cfg, `/capture/requests${qs ? `?${qs}` : ''}`);
   },
   getCaptureDetail: (cfg: CaliboxApiConfig, id: number) =>
     reqJson<CapturedExchange>(cfg, `/capture/requests/${id}`),
-  getCaptureFrames: (cfg: CaliboxApiConfig, id: number, limit = 200) =>
-    reqJson<CaptureFramesPage>(cfg, `/capture/requests/${id}/frames?limit=${limit}`),
+  getCaptureFrames: (cfg: CaliboxApiConfig, id: number, offset: number, limit: number) =>
+    reqJson<CaptureFramesPage>(cfg, `/capture/requests/${id}/frames?offset=${offset}&limit=${limit}`),
   clearCaptureRequests: (cfg: CaliboxApiConfig) =>
     reqVoid(cfg, '/capture/requests', { method: 'DELETE' }),
   subscribeCapture: (

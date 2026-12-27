@@ -252,9 +252,18 @@ impl Default for TunStatus {
 #[serde(rename_all = "camelCase")]
 pub struct CoreUpdate {
     pub current: String,
-    pub bundled: String,
+    pub next: String,
     pub needs_password: bool,
     pub asked: bool,
+}
+
+/// A core that can be downloaded.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreRelease {
+    pub current: String,
+    pub version: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -334,6 +343,9 @@ pub struct AppSettings {
     pub show_region_flags: bool,
     pub fold_relay_nodes: bool,
     pub core_binary_path: Option<String>,
+    pub check_core_updates: bool,
+    pub capture_connection_size: Option<u64>,
+    pub node_min_width: u32,
     pub controller_host: String,
     pub controller_port: u16,
     pub controller_secret: String,
@@ -366,6 +378,9 @@ impl Default for AppSettings {
             show_region_flags: true,
             fold_relay_nodes: true,
             core_binary_path: None,
+            check_core_updates: true,
+            capture_connection_size: None,
+            node_min_width: 175,
             controller_host: "127.0.0.1".to_string(),
             controller_port: 9090,
             controller_secret: crate::settings::generate_controller_secret(),

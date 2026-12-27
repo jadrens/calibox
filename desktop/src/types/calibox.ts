@@ -268,12 +268,49 @@ export interface CaptureStatus {
   rules_count: number;
   captured_count: number;
   max_entries: number;
+  captured_size: number;
+  max_connection_size: number;
+  max_size: number;
+}
+
+export interface CapturedConnection {
+  id: number;
+  network: 'tcp' | 'udp' | 'icmp';
+  source: string;
+  destination: string;
+  started_ms: number;
+  ended_ms: number | null;
+  close: 'fin' | 'rst' | 'timeout' | 'closed' | null;
+  closed_by: 'client' | 'server' | null;
+}
+
+export interface CaptureMetadata {
+  inbound?: string;
+  outbound?: string;
+  chains?: string[];
+  rule?: string;
+  user?: string;
+  process?: string;
+  process_path?: string;
+  uid?: number;
+  gid?: number;
+  destination_ip?: string;
+  asn?: number;
+  as_name?: string;
+  sni?: string | null;
+  alpn?: string[] | string | null;
+  tls_version?: string | null;
+  quic_version?: string;
+  query?: string;
+  query_type?: string;
+  client_banner?: string;
+  server_banner?: string;
 }
 
 export interface CaptureSummary {
   id: number;
   timestamp: string;
-  protocol?: string;
+  protocol: string;
   method: string;
   scheme: string;
   host: string;
@@ -285,7 +322,11 @@ export interface CaptureSummary {
   matched_rules: string[];
   request_size: number;
   response_size: number;
-  frame_count?: number;
+  frame_count: number;
+  captured_size: number;
+  limited: boolean;
+  connection: CapturedConnection | null;
+  metadata?: CaptureMetadata;
   error: string | null;
 }
 

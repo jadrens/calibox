@@ -73,9 +73,16 @@ export type TunPrivilegeRequest = 'start' | 'enable';
 
 export interface CoreUpdate {
   current: string;
-  bundled: string;
+  next: string;
   needsPassword: boolean;
   asked: boolean;
+}
+
+/** A core that can be downloaded. */
+export interface CoreRelease {
+  current: string;
+  version: string;
+  size: number;
 }
 
 export interface TunStatus {
@@ -137,6 +144,9 @@ export interface AppSettings {
   foldRelayNodes: boolean;
   trafficHistory: boolean | null;
   coreBinaryPath: string | null;
+  checkCoreUpdates: boolean;
+  captureConnectionSize: number | null;
+  nodeMinWidth: number;
   controllerHost: string;
   controllerPort: number;
   controllerSecret: string;

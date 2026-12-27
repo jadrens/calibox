@@ -1,9 +1,9 @@
 use tauri::{AppHandle, State};
 
-use crate::core::manager;
+use crate::core::{manager, release};
 use crate::error::AppResult;
 use crate::platform;
-use crate::state::{AppState, CoreStatus, CoreUpdate, LogTailResult, PlatformInfo};
+use crate::state::{AppState, CoreRelease, CoreStatus, CoreUpdate, LogTailResult, PlatformInfo};
 
 #[tauri::command]
 pub async fn get_core_status(state: State<'_, AppState>) -> AppResult<CoreStatus> {
@@ -40,6 +40,26 @@ pub async fn get_core_update(state: State<'_, AppState>) -> AppResult<Option<Cor
 #[tauri::command]
 pub async fn update_core(app: AppHandle, state: State<'_, AppState>) -> AppResult<CoreStatus> {
     manager::update_core(&app, &state).await
+}
+
+#[tauri::command]
+pub async fn check_core_release(state: State<'_, AppState>) -> AppResult<Option<CoreRelease>> {
+    release::check(&state).await
+}
+
+#[tauri::command]
+pub async fn change_core(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download: bool,
+) -> AppResult<CoreStatus> {
+    manager::change_core(&app, &state, download).await
+}
+
+/// The newest core on this computer and the one of the app.
+#[tauri::command]
+pub async fn core_versions() -> (String, String) {
+    (release::version(), release::BUNDLED.to_string())
 }
 
 #[tauri::command]

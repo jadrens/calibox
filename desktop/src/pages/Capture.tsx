@@ -2,214 +2,22 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { Plus, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
-import { Button, Chip, CoreStopped, Empty, Field, KeyValue, Modal, Page, SearchBox, Select, Switch, Tabs } from '~/components/ui';
+import { CaptureTraffic } from '~/components/CaptureTraffic';
+import { Button, CoreStopped, Field, KeyValue, Modal, Page, Select, Switch, Tabs } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt, captureActiveAtom, notify } from '~/store/app';
-import type {
-  CaInfo,
-  CapturedExchange,
-  CapturedFrame,
-  CaptureStatus,
-  CaptureSummary,
-  DynamicMitmRule,
-  MitmHostsView,
-} from '~/types/calibox';
+import type { CaInfo, CaptureStatus, DynamicMitmRule, MitmHostsView } from '~/types/calibox';
 import { formatBytes, formatDateYmd } from '~/utils/format';
 
-const pathOf = (r: { url: string }) => r.url.replace(/^\w+:\/\/[^/]+/, '') || '/';
-const fullUrl = (r: { scheme: string; host: string; url: string }) => (/^\w+:\/\//.test(r.url) ? r.url : `${r.scheme}://${r.host}${r.url}`);
 const toLines = (text: string) =>
   text
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean);
-
-function Detail({ id, frames, onFrames }: { id: number; frames: CapturedFrame[]; onFrames: (frames: CapturedFrame[]) => void }) {
-  const { t } = useI18n();
-  const api = useAtomValue(apiConfigAtom);
-  const [tab, setTab] = useState<'overview' | 'request' | 'response' | 'diff' | 'frames'>('overview');
-  const [item, setItem] = useState<CapturedExchange | null>(null);
-  useEffect(() => {
-    let current = true;
-    void attempt(() => caliboxApi.getCaptureDetail(api, id)).then((d) => current && d && setItem(d));
-    void caliboxApi.getCaptureFrames(api, id).then((f) => current && onFrames(f.frames ?? []), () => {});
-    return () => {
-      current = false;
-    };
-  }, [api, id, onFrames]);
-  if (!item) return <div />;
-  const message = (headers: [string, string][], body: string | null, encoding: string, cut: boolean) =>
-    [
-      headers.map(([k, v]) => `${k}: ${v}`).join('\n'),
-      encoding === 'base64' ? t('(binary content)') : body,
-      cut && t('(truncated)'),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-  return (
-    <div>
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'overview', label: t('Summary') },
-          { value: 'request', label: t('Request') },
-          { value: 'response', label: t('Response') },
-          ...(item.rewrite_diff ? [{ value: 'diff' as const, label: t('Rewrite') }] : []),
-          ...(frames.length ? [{ value: 'frames' as const, label: t('Frames {0}', frames.length) }] : []),
-        ]}
-      />
-      {tab === 'overview' && (
-        <>
-          <KeyValue label={t('URL')}>{fullUrl(item)}</KeyValue>
-          <KeyValue label={t('Status')}>
-            {item.method} · {item.status || '—'}
-          </KeyValue>
-          <KeyValue label={t('Duration')}>{item.duration_ms} ms</KeyValue>
-          <KeyValue label={t('Size')}>
-            {t('request')} {formatBytes(item.request_size)} · {t('response')} {formatBytes(item.response_size)}
-          </KeyValue>
-          <KeyValue label={t('Handling')}>
-            {item.mitm ? t('decrypted') : t('not decrypted')}
-            {item.rewritten && t(', rewritten')}
-          </KeyValue>
-          {item.error && <KeyValue label={t('Error')}>{item.error}</KeyValue>}
-        </>
-      )}
-      {tab === 'request' && (
-        <div className="code">{message(item.request_headers, item.request_body, item.request_body_encoding, item.request_body_truncated)}</div>
-      )}
-      {tab === 'response' && (
-        <div className="code">{message(item.response_headers, item.response_body, item.response_body_encoding, item.response_body_truncated)}</div>
-      )}
-      {tab === 'diff' && <div className="code">{JSON.stringify(item.rewrite_diff, null, 2)}</div>}
-      {tab === 'frames' &&
-        frames.map((f) => (
-          <div key={f.seq} style={{ marginBottom: 8 }}>
-            <small className="muted num">
-              #{f.seq} {f.direction} · {f.opcode || f.protocol_tag} · {formatBytes(f.length)}
-            </small>
-            <div className="code">{f.text_preview ?? f.summary}</div>
-          </div>
-        ))}
-    </div>
-  );
-}
-
-function Requests() {
-  const { t } = useI18n();
-  const api = useAtomValue(apiConfigAtom);
-  const [query, setQuery] = useState('');
-  const [method, setMethod] = useState('');
-  const [decrypted, setDecrypted] = useState(false);
-  const [rows, setRows] = useState<CaptureSummary[]>([]);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [frames, setFrames] = useState<CapturedFrame[]>([]);
-  const current = useRef(selected);
-  current.current = selected;
-
-  const load = useCallback(async () => {
-    const res = await attempt(() =>
-      caliboxApi.getCaptureRequests(api, { q: query.trim(), method, mitm: decrypted || undefined, limit: 200 }),
-    );
-    if (res) setRows(res.requests);
-  }, [api, query, method, decrypted]);
-  useEffect(() => {
-    const timer = setTimeout(() => void load(), 200);
-    return () => clearTimeout(timer);
-  }, [load]);
-  useRefresh(load);
-
-  useEffect(() => {
-    const q = query.trim().toLowerCase();
-    const matches = (r: CaptureSummary) =>
-      (!method || r.method === method) && (!decrypted || r.mitm) && (!q || `${r.host}${r.url}`.toLowerCase().includes(q));
-    return caliboxApi.subscribeCapture(api, {
-      onExchange: (item) => {
-        if (matches(item)) setRows((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 300));
-      },
-      onFrame: (id, frame) => {
-        if (current.current === id) setFrames((prev) => [...prev, frame].slice(-300));
-      },
-    });
-  }, [api, query, method, decrypted]);
-
-  return (
-    <>
-      <div className="row wrap" style={{ paddingBottom: 10 }}>
-        <SearchBox value={query} placeholder={t('Search URLs')} onChange={setQuery} />
-        <Select
-          label={t('Method')}
-          value={method}
-          onChange={setMethod}
-          options={['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'CONNECT'].map((m) => ({ value: m, label: m || t('Any method') }))}
-        />
-        <Chip on={decrypted} onClick={() => setDecrypted((v) => !v)}>
-          {t('Decrypted only')}
-        </Chip>
-        <span className="grow" />
-        <Button
-          disabled={rows.length === 0}
-          onClick={() =>
-            askConfirm({
-              title: t('Clear captured requests?'),
-              body: t('This cannot be undone.'),
-              action: t('Clear'),
-              run: async () => {
-                await attempt(() => caliboxApi.clearCaptureRequests(api));
-                setSelected(null);
-                await load();
-              },
-            })
-          }
-        >
-          {t('Clear')}
-        </Button>
-      </div>
-      {rows.length === 0 ? (
-        <Empty title={t('Nothing captured yet')} hint={t('Turn on Capture at the top right to record requests.')} />
-      ) : (
-        <div className={selected === null ? 'scroll' : 'split'}>
-          <div>
-            <table className="table num">
-              <thead>
-                <tr>
-                  <th style={{ width: 96 }}>{t('Method')}</th>
-                  <th style={{ width: 52 }}>{t('Status')}</th>
-                  <th>{t('URL')}</th>
-                  <th className="right" style={{ width: 78 }}>
-                    {t('Duration')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id} className={`clickable ${selected === r.id ? 'selected' : ''}`} onClick={() => {
-                    setFrames([]);
-                    setSelected(selected === r.id ? null : r.id);
-                  }}>
-                    <td>{r.method}</td>
-                    <td style={{ color: r.status >= 400 || r.error ? 'var(--danger)' : undefined }}>{r.status || '—'}</td>
-                    <td title={fullUrl(r)}>
-                      {r.host}
-                      <small>{pathOf(r)}</small>
-                    </td>
-                    <td className="right muted">{r.duration_ms} ms</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {selected !== null && <Detail key={selected} id={selected} frames={frames} onFrames={setFrames} />}
-        </div>
-      )}
-    </>
-  );
-}
 
 const EMPTY_RULE = { name: '', kind: 'request-header', pattern: '', action: 'add', target: '', value: '' };
 
@@ -471,7 +279,7 @@ export function CapturePage() {
   const { running } = useCore();
   const setActive = useSetAtom(captureActiveAtom);
   const [status, setStatus] = useState<CaptureStatus | null>(null);
-  const [tab, setTab] = useState<'requests' | 'decrypt' | 'certificate'>('requests');
+  const [tab, setTab] = useState<'traffic' | 'decrypt' | 'certificate'>('traffic');
 
   const show = useCallback(
     (next: CaptureStatus) => {
@@ -480,9 +288,15 @@ export function CapturePage() {
     },
     [setActive],
   );
-  useEffect(() => {
+  const load = useCallback(() => {
     if (running) void caliboxApi.getCaptureStatus(api).then(show, () => {});
   }, [api, running, show]);
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [load]);
+  useRefresh(load);
 
   const title = t('Capture');
   if (!running) return <CoreStopped title={title} />;
@@ -495,6 +309,11 @@ export function CapturePage() {
       title={title}
       tools={
         <>
+          {status && (
+            <span className="muted num wide-only" title={t('Saved on the disk')} style={{ marginRight: 12 }}>
+              {t('{0} records', status.captured_count)} · {formatBytes(status.captured_size)} / {formatBytes(status.max_size)}
+            </span>
+          )}
           <span className="row">
             {t('Capture')}
             <Switch checked={status?.capture_enabled ?? false} label={t('Capture')} onChange={(v) => toggle({ capture_enabled: v })} />
@@ -510,12 +329,12 @@ export function CapturePage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'requests', label: t('Requests') },
+          { value: 'traffic', label: t('Traffic') },
           { value: 'decrypt', label: t('Decrypt and rewrite') },
           { value: 'certificate', label: t('Certificate') },
         ]}
       />
-      {tab === 'requests' && <Requests />}
+      {tab === 'traffic' && <CaptureTraffic status={status} onStatus={show} />}
       {tab === 'decrypt' && <Decrypt />}
       {tab === 'certificate' && <Certificate />}
     </Page>

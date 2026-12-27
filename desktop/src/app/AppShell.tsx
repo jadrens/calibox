@@ -4,6 +4,7 @@ import { type ComponentType, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { Button, ConfirmHost, Field, Modal, ToastHost } from '~/components/ui';
+import { useCoreReleaseCheck } from '~/app/useCoreRelease';
 import { useI18n } from '~/i18n';
 import { CapturePage } from '~/pages/Capture';
 import { ConnectionsPage } from '~/pages/Connections';
@@ -216,11 +217,14 @@ function useLiveData() {
 
 function useTheme() {
   const { lang } = useI18n();
-  const { themeMode, accentPreset, pureBlack, customAccentHex } = useAtomValue(appSettingsAtom);
+  const { themeMode, accentPreset, pureBlack, customAccentHex, nodeMinWidth } = useAtomValue(appSettingsAtom);
   const [, rerender] = useState(0);
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+  useEffect(() => {
+    document.documentElement.style.setProperty('--node-min', `${nodeMinWidth}px`);
+  }, [nodeMinWidth]);
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const sync = () => {
@@ -329,6 +333,7 @@ export function AppShell() {
   useDnsLeakNotice();
   useTheme();
   useShortcuts();
+  useCoreReleaseCheck();
   const tab = useAtomValue(activeTabAtom);
   const Current = PAGES[tab];
   return (

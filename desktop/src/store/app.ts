@@ -59,6 +59,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   foldRelayNodes: true,
   trafficHistory: null,
   coreBinaryPath: null,
+  checkCoreUpdates: true,
+  captureConnectionSize: null,
+  nodeMinWidth: 175,
   controllerHost: '127.0.0.1',
   controllerPort: 9090,
   controllerSecret: '',
@@ -114,6 +117,8 @@ export const DEFAULT_CORE_STATUS: CoreStatus = {
 
 export const activeTabAtom = atom<AppTab>('overview');
 export const appSettingsAtom = atom<AppSettings>(DEFAULT_SETTINGS);
+export type SettingsSection = 'general' | 'network' | 'core' | 'backup' | 'appearance';
+export const settingsSectionAtom = atom<SettingsSection>('general');
 export const coreUpdateAtom = atom<CoreUpdate | null>(null);
 export const coreStatusAtom = atom<CoreStatus>(DEFAULT_CORE_STATUS);
 export const outboundModeAtom = atom<OutboundMode>('rule');

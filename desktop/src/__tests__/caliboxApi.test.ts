@@ -21,14 +21,14 @@ describe('caliboxApi helpers', () => {
     );
   });
 
-  it('sends empty request bodies for core lifecycle endpoints and normalizes capture responses', async () => {
+  it('sends empty request bodies for core lifecycle endpoints and reads capture records', async () => {
     const seen: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       seen.push({ url, method: init?.method, body: init?.body ?? null });
       if (url.includes('/capture/requests')) {
-        return new Response(JSON.stringify([{ id: 1, method: 'GET', host: 'a.test', url: '/x', status: 200 }]), {
+        return new Response(JSON.stringify({ requests: [{ id: 1, method: 'GET', host: 'a.test', url: '/x', status: 200 }] }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         });

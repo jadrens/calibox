@@ -395,13 +395,14 @@ p {
 .app-nav-item {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   width: 100%;
-  height: 36px;
-  margin: 1px 0;
-  padding: 0 12px;
-  border-radius: 10px;
+  height: 42px;
+  margin: 2px 0;
+  padding: 0 14px;
+  border-radius: 12px;
   color: var(--on-surface-variant);
+  font-size: 14.5px;
   font-weight: 500;
   transition: color 0.15s var(--ease);
 }
@@ -409,6 +410,10 @@ p {
 .app-nav-item > :not(.nav-pill, .ripple) {
   position: relative;
   z-index: 1;
+}
+
+.app-nav-item > span {
+  white-space: nowrap;
 }
 
 .app-nav-item:hover {
@@ -443,7 +448,7 @@ p {
 .nav-pill {
   position: absolute;
   inset: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--primary) 13%, transparent);
 }
 
@@ -1760,7 +1765,7 @@ textarea.input {
 
 .tiles-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(178px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--node-min, 175px), 100%), 1fr));
   gap: 8px;
 }
 
@@ -2011,6 +2016,64 @@ textarea.input {
   max-width: 65%;
 }
 
+.capture-tools {
+  padding-bottom: 10px;
+}
+
+.capture-tools .select {
+  max-width: 200px;
+}
+
+.capture-detail {
+  padding: 4px 16px 16px;
+  border-radius: 20px;
+  background: var(--surface-container-low);
+}
+
+.split .capture-app {
+  display: none;
+}
+
+.table tr.child td {
+  height: 36px;
+}
+
+.table tr.child td:first-child {
+  padding-left: 40px;
+}
+
+.state-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.frame {
+  margin-bottom: 10px;
+}
+
+.frame > small {
+  display: flex;
+  gap: 8px;
+  padding: 0 4px 4px;
+}
+
+.frame > .code {
+  max-height: 340px;
+}
+
+.frame.s2c > .code {
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface-container-highest));
+}
+
+.frame > .code.hex {
+  font-size: 11.5px;
+  white-space: pre;
+}
+
 .swatch {
   width: 28px;
   height: 28px;
@@ -2026,7 +2089,12 @@ textarea.input {
 
 @media (max-width: 980px) {
   .app {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: 228px minmax(0, 1fr);
+  }
+
+  .app-nav-item {
+    gap: 11px;
+    padding: 0 10px 0 12px;
   }
 
   .page-head,
@@ -2048,14 +2116,15 @@ textarea.input {
   }
 }
 
-@media (max-height: 700px) {
+@media (max-height: 740px) {
   .side {
     gap: 7px;
     padding-top: 10px;
   }
 
   .app-nav-item {
-    height: 32px;
+    height: 38px;
+    margin: 1px 0;
   }
 
   .app-nav-item.group-start {

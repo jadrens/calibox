@@ -2,6 +2,7 @@ import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useRef } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
+import { useCoreRelease } from '~/app/useCoreRelease';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
@@ -31,6 +32,7 @@ export function useCore() {
   const platform = useAtomValue(platformInfoAtom)?.platform;
   const setTab = useSetAtom(activeTabAtom);
   const setUpdate = useSetAtom(coreUpdateAtom);
+  const { setRelease, setDownload } = useCoreRelease();
   const running = status.state === 'running';
 
   const guarded = async (action: () => Promise<void>) => {
@@ -72,6 +74,19 @@ export function useCore() {
         setStatus(await tauriApi.updateCore());
         setUpdate(await tauriApi.getCoreUpdate());
         setTun(await tauriApi.getTunStatus());
+        notify(t('Core updated'), 'success');
+      }),
+    /** Downloads the newest core, or goes back to the one of the app. */
+    changeCore: (download: boolean) =>
+      guarded(async () => {
+        try {
+          setStatus(await tauriApi.changeCore(download));
+        } finally {
+          setDownload(null);
+          setUpdate(await tauriApi.getCoreUpdate());
+          setTun(await tauriApi.getTunStatus());
+        }
+        setRelease(null);
         notify(t('Core updated'), 'success');
       }),
     startWithoutTun: () =>

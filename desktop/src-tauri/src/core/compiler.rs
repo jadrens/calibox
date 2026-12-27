@@ -489,6 +489,15 @@ pub fn compile_profile_for_os(
         }
     }
 
+    if let Some(size) = settings.capture_connection_size {
+        let capture = ensure_mapping(root, "capture");
+        capture.insert(key("max-connection-size"), size.into());
+        let total = capture.get(&key("max-size")).and_then(Value::as_u64);
+        if total.is_some_and(|total| total < size) {
+            capture.insert(key("max-size"), size.into());
+        }
+    }
+
     if let Some(sniffer_on) = ov.sniffer_enabled {
         let sniffer = ensure_mapping(root, "sniffer");
         sniffer.insert(key("enable"), Value::Bool(sniffer_on));
@@ -691,6 +700,27 @@ route:
         let (rules, outbounds, _groups) = count_compiled_entities(&compiled.yaml);
         assert_eq!(rules, 3);
         assert_eq!(outbounds, 1);
+    }
+
+    #[test]
+    fn sets_the_capture_limit_of_each_connection() {
+        let capture = |capture_connection_size, profile: &str| {
+            let settings = AppSettings {
+                capture_connection_size,
+                ..AppSettings::default()
+            };
+            let raw = format!("{SAMPLE_NATIVE}{profile}");
+            let compiled =
+                compile_profile_for_os(&raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+            let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+            let size = |name: &str| doc["capture"][name].as_u64();
+            (size("max-connection-size"), size("max-size"))
+        };
+        assert_eq!(capture(None, ""), (None, None));
+        assert_eq!(capture(Some(0), ""), (Some(0), None));
+        let profile = "capture: {max-connection-size: 1, max-size: 100}\n";
+        assert_eq!(capture(None, profile), (Some(1), Some(100)));
+        assert_eq!(capture(Some(200), profile), (Some(200), Some(200)));
     }
 
     #[test]
