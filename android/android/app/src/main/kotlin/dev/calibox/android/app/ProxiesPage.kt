@@ -22,8 +22,10 @@ import dev.calibox.android.app.Ui.SearchBar
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.*
 import java.util.regex.Matcher
 import java.util.regex.Pattern
@@ -371,22 +373,39 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         if (activity.isActive(this)) load()
     }
 
+    internal class ParsedProxies(
+        val proxies: MutableMap<String?, Proxy>,
+        val groups: MutableList<String?>,
+        val providers: MutableList<Provider>,
+        val landingNodes: MutableSet<String?>,
+        val configs: JSONObject
+    )
+
     private fun load() {
         if (loading || switching()) return
         loading = true
         val version = ++loadVersion
         val api = activity.api()
-        activity.async<Array<JSONObject>>(
-            Work { arrayOf<JSONObject>(api.json("/proxies"), providersOrEmpty(api), configsOrEmpty(api)) },
-            Done { values: Array<JSONObject> ->
+        activity.async<ParsedProxies>(
+            Work {
+                parseSnapshot(api.json("/proxies"), providersOrEmpty(api), configsOrEmpty(api))
+            },
+            Done { parsed: ParsedProxies ->
                 if (version != loadVersion) return@Done
                 finishLoading()
-                if (values[2].has("unified-delay")) {
+                if (parsed.configs.has("unified-delay")) {
                     Prefs.get(activity).edit()
-                        .putBoolean(Prefs.UNIFIED_DELAY, values[2].optBoolean("unified-delay"))
+                        .putBoolean(Prefs.UNIFIED_DELAY, parsed.configs.optBoolean("unified-delay"))
                         .apply()
                 }
-                parse(values[0], values[1])
+                proxies.clear()
+                proxies.putAll(parsed.proxies)
+                groups.clear()
+                groups.addAll(parsed.groups)
+                providers.clear()
+                providers.addAll(parsed.providers)
+                landingNodes.clear()
+                landingNodes.addAll(parsed.landingNodes)
                 message = if (groups.isEmpty()) activity.getString(R.string.proxies_none) else null
                 rebuild()
             }, Done { e: Exception ->
@@ -402,86 +421,33 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         if (pullToRefresh != null) pullToRefresh!!.setRefreshing(false)
     }
 
-    private fun parse(proxiesJson: JSONObject, providersJson: JSONObject) {
-        proxies.clear()
-        groups.clear()
-        providers.clear()
-        val map = proxiesJson.optJSONObject("proxies")
-        var globalOrder: MutableList<String?>? = null
-        if (map != null) {
-            val keys = map.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val proxy: Proxy = parseProxy(map.optJSONObject(key), key)
-                proxies.put(key, proxy)
-                if (proxy.all != null) {
-                    if (!proxy.hidden) groups.add(key)
-                    if (key == "GLOBAL") globalOrder = ArrayList<String?>(proxy.all)
-                }
-            }
-        }
-        if (globalOrder != null) {
-            globalOrder.add("GLOBAL")
-            val order = globalOrder
-            Collections.sort<String?>(
-                groups,
-                Comparator { a: String?, b: String? -> Integer.compare(order.indexOf(a), order.indexOf(b)) })
-        }
-        val providerMap = providersJson.optJSONObject("providers")
-        if (providerMap == null) {
-            indexLandings()
-            return
-        }
-        val keys = providerMap.keys()
-        while (keys.hasNext()) {
-            val value = providerMap.optJSONObject(keys.next())
-            if (value == null) continue
-            val provider = Provider()
-            provider.name = value.optString("name")
-            provider.vehicle = value.optString("vehicleType")
-            if (provider.name == "default" || provider.vehicle == "Compatible") continue
-            provider.updatedAt = value.optString("updatedAt", "")
-            val list = value.optJSONArray("proxies")
-            if (list != null) {
-                for (i in 0..<list.length()) {
-                    val item = list.optJSONObject(i)
-                    if (item == null) continue
-                    val name = item.optString("name")
-                    var proxy = proxies.get(name)
-                    if (proxy == null) {
-                        proxy = parseProxy(item, name)
-                        proxies.put(name, proxy)
-                    }
-                    proxy.provider = provider.name
-                    provider.proxies.add(name)
-                }
-            }
-            val sub = value.optJSONObject("subscriptionInfo")
-            if (sub != null) {
-                provider.upload = sub.optLong("Upload")
-                provider.download = sub.optLong("Download")
-                provider.total = sub.optLong("Total")
-                provider.expire = sub.optLong("Expire")
-            }
-            providers.add(provider)
-        }
-        indexLandings()
-    }
-
-    private fun indexLandings() {
-        landingNodes.clear()
-        for (name in proxies.keys) {
-            val base = RelayNames.base(name)
-            if (base != null) landingNodes.add(base)
-        }
-    }
-
     /** -1 unknown, 0 failed, otherwise milliseconds; groups show their selected member.  */
     private fun delay(group: String?, name: String?, depth: Int): Int {
         if (depth > 8) return -1
-        val url = effectiveTestUrl(group, name)
+        val prefs = Prefs.get(activity)
+        val defaultUrl = prefs.getString(Prefs.TEST_URL, Prefs.DEFAULT_TEST_URL)!!
+        val unified = prefs.getBoolean(Prefs.UNIFIED_DELAY, false)
+        return delayWithPrefs(group, name, defaultUrl, unified)
+    }
+
+    private fun effectiveTestUrl(group: String?, name: String?, defaultUrl: String): String {
+        var current = name
+        val groupProxy = if (group == null) null else proxies.get(group)
+        var url = if (groupProxy != null && !groupProxy.testUrl.isEmpty()) groupProxy.testUrl else defaultUrl
+        for (i in 0..7) {
+            val proxy = proxies.get(current)
+            if (proxy == null || proxy.now.isEmpty()) break
+            if (!proxy.testUrl.isEmpty()) url = proxy.testUrl
+            current = proxy.now
+        }
+        return url
+    }
+
+    private fun delayWithPrefs(group: String?, name: String?, defaultUrl: String, unified: Boolean): Int {
+        val url = effectiveTestUrl(group, name, defaultUrl)
         val leaf = leafOf(name)
-        val value = tested.get(delayCacheKey(url, leaf))
+        val scopedUrl = if (unified) "u|" + url else url
+        val value = tested.get(LatencyResults.key(scopedUrl, leaf))
         if (value != null) return value
         val proxy = proxies.get(leaf)
         if (proxy == null) return -1
@@ -507,27 +473,37 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         segments: Array<String?>
     ): MutableList<String> {
         val out: MutableList<String> = ArrayList<String>()
-        val hideDead = Prefs.get(activity).getBoolean(Prefs.HIDE_DEAD, false)
+        val prefs = Prefs.get(activity)
+        val hideDead = prefs.getBoolean(Prefs.HIDE_DEAD, false)
+        val defaultUrl = prefs.getString(Prefs.TEST_URL, Prefs.DEFAULT_TEST_URL)!!
+        val unified = prefs.getBoolean(Prefs.UNIFIED_DELAY, false)
         val direct = allowDirectLanding()
+        val sort = sort()
         val owner = proxies.get(group)
+        val needDelays = hideDead || sort == "latency"
+        val delays = if (needDelays) HashMap<String, Int>(source!!.size * 2) else null
         for (name in source!!) {
             if (filterNodes && !matches(name, segments)) continue
+            val d = if (delays != null) {
+                val computed = delayWithPrefs(group, name, defaultUrl, unified)
+                delays[name] = computed
+                computed
+            } else -1
             // A hidden landing node stays in the list only to fold its relays, so its own
             // (direct) latency must not drop it.
-            if (hideDead && isLeaf(name) && delay(group, name, 0) == 0 && (owner == null || name != owner.now)
+            if (hideDead && isLeaf(name) && d == 0 && (owner == null || name != owner.now)
                 && (direct || !isLanding(name))
             ) continue
             out.add(name)
         }
-        val sort = sort()
         if (sort == "name") {
             Collections.sort<String?>(
                 out,
                 Comparator { obj: String?, str: String? -> obj!!.compareTo(str!!, ignoreCase = true) })
-        } else if (sort == "latency") {
+        } else if (sort == "latency" && delays != null) {
             Collections.sort<String?>(out, Comparator { a: String?, b: String? ->
-                val x = delay(group, a, 0)
-                val y = delay(group, b, 0)
+                val x = delays[a] ?: -1
+                val y = delays[b] ?: -1
                 Integer.compare(if (x <= 0) Int.MAX_VALUE else x, if (y <= 0) Int.MAX_VALUE else y)
             })
         }
@@ -934,7 +910,14 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                     "PUT", "/proxies/" + Controller.encode(groupName),
                     JSONObject().put("name", node).toString()
                 )
-                if (autoClose && version == contextVersion) closeOffLeaf(api, groupName, leaf)
+                if (autoClose && version == contextVersion) {
+                    try {
+                        activity.io.execute {
+                            if (version == contextVersion) closeOffLeaf(api, groupName, leaf)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
                 true
             }, Done { ok: Boolean? -> finishSelection(groupName, node, queue, version, null) },
             Done { e: Exception -> finishSelection(groupName, node, queue, version, e) })
@@ -1698,8 +1681,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             if (provider.expire > 0) detail.append(" · ").append(
                 activity.getString(
                     R.string.proxies_expires,
-                    SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
-                        .format(Date(provider.expire * 1000))
+                    EXPIRE_DATE.format(Instant.ofEpochSecond(provider.expire).atZone(ZoneId.systemDefault()))
                 )
             )
             val used = min(1f, (provider.upload + provider.download) / provider.total.toFloat())
@@ -1743,6 +1725,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
 
         // A trailing [abc] puts the group into drawer abc, like the web dashboard.
         private val DRAWER: Pattern = Pattern.compile("^(.*\\S)\\s*\\[([^\\[\\]]+)]$")
+        private val EXPIRE_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT)
 
         private const val DRAWER_ROW = 0
         private const val GROUP_ROW = 1
@@ -1750,6 +1733,82 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         private const val SECTION_ROW = 3
         private const val PROVIDER_ROW = 4
         private const val MESSAGE_ROW = 5
+
+        private fun parseSnapshot(
+            proxiesJson: JSONObject,
+            providersJson: JSONObject,
+            configs: JSONObject
+        ): ParsedProxies {
+            val proxies = HashMap<String?, Proxy>()
+            val groups = ArrayList<String?>()
+            val providers = ArrayList<Provider>()
+            val landingNodes = HashSet<String?>()
+            val map = proxiesJson.optJSONObject("proxies")
+            var globalOrder: MutableList<String?>? = null
+            if (map != null) {
+                val keys = map.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val proxy: Proxy = parseProxy(map.optJSONObject(key), key)
+                    proxies.put(key, proxy)
+                    if (proxy.all != null) {
+                        if (!proxy.hidden) groups.add(key)
+                        if (key == "GLOBAL") globalOrder = ArrayList<String?>(proxy.all)
+                    }
+                }
+            }
+            if (globalOrder != null) {
+                globalOrder.add("GLOBAL")
+                val orderMap = HashMap<String?, Int>(globalOrder.size * 2)
+                for (i in globalOrder.indices) orderMap.putIfAbsent(globalOrder[i], i)
+                Collections.sort<String?>(
+                    groups,
+                    Comparator { a: String?, b: String? ->
+                        Integer.compare(orderMap[a] ?: -1, orderMap[b] ?: -1)
+                    })
+            }
+            val providerMap = providersJson.optJSONObject("providers")
+            if (providerMap != null) {
+                val keys = providerMap.keys()
+                while (keys.hasNext()) {
+                    val value = providerMap.optJSONObject(keys.next())
+                    if (value == null) continue
+                    val provider = Provider()
+                    provider.name = value.optString("name")
+                    provider.vehicle = value.optString("vehicleType")
+                    if (provider.name == "default" || provider.vehicle == "Compatible") continue
+                    provider.updatedAt = value.optString("updatedAt", "")
+                    val list = value.optJSONArray("proxies")
+                    if (list != null) {
+                        for (i in 0..<list.length()) {
+                            val item = list.optJSONObject(i)
+                            if (item == null) continue
+                            val name = item.optString("name")
+                            var proxy = proxies.get(name)
+                            if (proxy == null) {
+                                proxy = parseProxy(item, name)
+                                proxies.put(name, proxy)
+                            }
+                            proxy.provider = provider.name
+                            provider.proxies.add(name)
+                        }
+                    }
+                    val sub = value.optJSONObject("subscriptionInfo")
+                    if (sub != null) {
+                        provider.upload = sub.optLong("Upload")
+                        provider.download = sub.optLong("Download")
+                        provider.total = sub.optLong("Total")
+                        provider.expire = sub.optLong("Expire")
+                    }
+                    providers.add(provider)
+                }
+            }
+            for (name in proxies.keys) {
+                val base = RelayNames.base(name)
+                if (base != null) landingNodes.add(base)
+            }
+            return ParsedProxies(proxies, groups, providers, landingNodes, configs)
+        }
 
         // Cores without provider support answer 404; that is not an error for this page.
         private fun providersOrEmpty(api: Controller): JSONObject {

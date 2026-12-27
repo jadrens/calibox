@@ -322,6 +322,10 @@ internal object Deployer {
                 + "[ -x \$D/work-dir/calibox-core ] && v core_exec 1 || v core_exec 0\n"
                 + "DAEMON_JSON=\"\"; [ -x \$D/caliboxd ] && DAEMON_JSON=\"$(\$D/caliboxd --status 2>/dev/null | head -n 1)\"\n"
                 + "v daemon \"\$DAEMON_JSON\"\n"
+                + "CORE_PID=\"\$(printf '%s' \"\$DAEMON_JSON\" | sed -n 's/.*\"core_pid\"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p')\"\n"
+                + "if [ -n \"\$CORE_PID\" ] && [ \"\$CORE_PID\" -gt 0 ] 2>/dev/null && [ -d \"/proc/\$CORE_PID\" ]; then\n"
+                + "  v pid_mtime \"\$(stat -c %Y \"/proc/\$CORE_PID\" 2>/dev/null || echo 0)\"\n"
+                + "fi\n"
                 + "exit 0\n")
         val stamps = HashMap<String, String>()
         var coreExecutable = false
@@ -362,6 +366,9 @@ internal object Deployer {
                 else if (key == "config") status.config = flag
                 else if (key == "boot") status.bootScript = flag
                 else if (key == "daemon") readDaemonStatus(status, value)
+                else if (key == "pid_mtime") {
+                    value.toLongOrNull()?.takeIf { it > 0L }?.let { status.startedAtMillis = it * 1000L }
+                }
             }
 
             // Resolve PID start mtime and any cache-missed sha256 / kernel version in one lightweight follow-up only when needed.
@@ -390,7 +397,7 @@ internal object Deployer {
                     needCoreVersion = true
                 }
             }
-            val needPidMtime = status.corePid > 0
+            val needPidMtime = status.corePid > 0 && status.startedAtMillis <= 0L
             if (missingHashes.isNotEmpty() || needCoreVersion || needPidMtime) {
                 val followUp = StringBuilder("D=").append(DIR).append("\nv() { printf '%s=%s\\n' \"$1\" \"$2\"; }\n")
                 for (target in missingHashes) {

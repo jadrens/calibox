@@ -116,7 +116,7 @@ class MainActivity : Activity() {
         if (state == null) startupCheck()
         if (state == null) {
             ProfileAutoUpdateService.syncAsync(this)
-            main.post { if (!destroyed) dashboard!!.profile.run { view(); autoUpdate() } }
+            main.post { if (!destroyed) dashboard!!.profile.autoUpdate() }
         }
         if (state == null) onboard()
         if (state == null) requestNotifications()

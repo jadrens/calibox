@@ -1,5 +1,6 @@
 package dev.calibox.android.app
 
+import dev.calibox.android.CoreApi
 import dev.calibox.android.Lang
 import dev.calibox.android.R
 import org.json.JSONException
@@ -65,6 +66,19 @@ internal class Controller(val host: String, val port: Int, secret: String?) {
         val result = get(path)
         if (!result.ok()) throw IOException(result.error())
         return result.json()
+    }
+
+    /** Counts active connections from GET /connections without building a full JSONObject tree. */
+    @Throws(IOException::class)
+    fun countConnections(): Int {
+        open(10000).use { socket ->
+            val response = request(socket, "GET", "/connections", null)
+            if (response.code < 200 || response.code >= 300) {
+                throw IOException("HTTP " + response.code)
+            }
+            return CoreApi.countTopLevelArray(response.body, "connections")
+                ?: throw IOException(Lang.text(R.string.err_not_json, "/connections"))
+        }
     }
 
     /** Sends a request and throws with the core's own message when it is rejected.  */
@@ -175,11 +189,16 @@ internal class Controller(val host: String, val port: Int, secret: String?) {
 
         val input: InputStream = BufferedInputStream(socket.getInputStream())
         val status: String = readLine(input)
-        val parts: Array<String?> = status.split(" ".toRegex(), limit = 3).toTypedArray()
-        if (parts.size < 2 || !parts[0]!!.startsWith("HTTP/")) throw IOException(Lang.text(R.string.err_http_response))
+        val sp1 = status.indexOf(' ')
+        if (sp1 <= 0 || !status.startsWith("HTTP/")) throw IOException(Lang.text(R.string.err_http_response))
+        var codeStart = sp1 + 1
+        while (codeStart < status.length && status[codeStart] == ' ') codeStart++
+        if (codeStart >= status.length) throw IOException(Lang.text(R.string.err_http_response))
+        val sp2 = status.indexOf(' ', codeStart)
+        val codeToken = if (sp2 < 0) status.substring(codeStart) else status.substring(codeStart, sp2)
         val code: Int
         try {
-            code = parts[1]!!.toInt()
+            code = codeToken.toInt()
         } catch (e: NumberFormatException) {
             throw IOException(Lang.text(R.string.err_http_status), e)
         }

@@ -16,6 +16,7 @@ internal class PulseDot(context: Context) : View(context) {
     private val pulse: ValueAnimator = ValueAnimator.ofFloat(0f, 1f)
     private var phase = 0f
     private var color = 0
+    private var pulsingWanted = false
 
     init {
         pulse.setDuration(1600)
@@ -31,31 +32,59 @@ internal class PulseDot(context: Context) : View(context) {
     fun set(newColor: Int, pulsing: Boolean) {
         if (newColor != color) {
             val from = if (color == 0) newColor else color
-            val fade = ValueAnimator.ofArgb(from, newColor)
-            fade.setDuration(300)
-            fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
-                color = a!!.getAnimatedValue() as Int
-                invalidate()
-            })
-            fade.start()
-            color = from
+            if (isAttachedToWindow && windowVisibility == VISIBLE && isShown) {
+                val fade = ValueAnimator.ofArgb(from, newColor)
+                fade.setDuration(300)
+                fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
+                    color = a!!.getAnimatedValue() as Int
+                    invalidate()
+                })
+                fade.start()
+                color = from
+            } else {
+                color = newColor
+            }
         }
-        if (pulsing && !pulse.isStarted()) pulse.start()
-        else if (!pulsing && pulse.isStarted()) {
-            pulse.cancel()
-            phase = 0f
-        }
+        pulsingWanted = pulsing
+        syncPulse()
         invalidate()
     }
 
+    private fun syncPulse() {
+        if (!pulsingWanted) {
+            if (pulse.isStarted) {
+                pulse.cancel()
+                phase = 0f
+            }
+            return
+        }
+        val visible = isAttachedToWindow && windowVisibility == VISIBLE && isShown
+        if (visible) {
+            if (!pulse.isStarted) pulse.start()
+            else if (pulse.isPaused) pulse.resume()
+        } else if (pulse.isRunning) {
+            pulse.pause()
+        }
+    }
+
     override fun onDetachedFromWindow() {
-        pulse.pause()
+        if (pulse.isRunning) pulse.pause()
         super.onDetachedFromWindow()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (pulse.isPaused()) pulse.resume()
+        syncPulse()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncPulse()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncPulse()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -63,7 +92,7 @@ internal class PulseDot(context: Context) : View(context) {
         val cy = getHeight() / 2f
         val max = min(cx, cy)
         val core = max * 0.42f
-        if (pulse.isStarted()) {
+        if (pulsingWanted && pulse.isStarted) {
             ring.setColor(color)
             ring.setAlpha((110 * (1 - phase)).toInt())
             canvas.drawCircle(cx, cy, core + (max - core) * phase, ring)

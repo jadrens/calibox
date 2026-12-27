@@ -22,6 +22,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.LocalTime
@@ -48,6 +49,9 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
     @Volatile
     private var streamVersion = 0
     private val flush = Runnable { this.flush() }
+    private val reconnect = Runnable {
+        if (activity.isActive(this) && stream == null) restart()
+    }
     private var stream: Closeable? = null
     private var streamKey: String? = null
     private var paused = false
@@ -71,6 +75,7 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
         ).listener(SegmentListener { value: String? ->
             Prefs.get(activity).edit().putString(Prefs.LOG_LEVEL, value).apply()
             // Entries of the old level would otherwise stay mixed into the new view.
+            activity.main.removeCallbacks(flush)
             entries.clear()
             pending.clear()
             apply()
@@ -127,6 +132,7 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
             activity.getString(R.string.logs_clear)
         )
         clear.setOnClickListener(View.OnClickListener { v: View? ->
+            activity.main.removeCallbacks(flush)
             entries.clear()
             pending.clear()
             apply()
@@ -141,12 +147,14 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
      * works even when the controller's /logs stream does not.
      */
     private fun loadFile() {
-        val vpn = VpnCore.vpnMode(activity)
         val vpnLogs = VpnCore.logFiles(activity)
-        activity.async<String?>(Work { if (vpn) history(vpnLogs) else rootHistory() }, Done { text: String? ->
-            val loaded: MutableList<Entry> = Companion.parse(text!!)
+        activity.async<MutableList<Entry>>(Work {
+            val raw = if (VpnCore.vpnMode(activity)) history(vpnLogs) else rootHistory().orEmpty()
+            Companion.parse(raw)
+        }, Done { loaded: MutableList<Entry> ->
             paused = true
             if (pauseButton != null) pauseButton!!.setImageResource(R.drawable.ic_play)
+            activity.main.removeCallbacks(flush)
             pending.clear()
             entries.clear()
             for (entry in loaded) entries.addFirst(entry)
@@ -212,15 +220,16 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
                 if (!activity.isActive(this)) return@Runnable
                 stream = null
                 if (entries.isEmpty()) empty!!.setText(R.string.logs_stream_failed)
-                activity.main.postDelayed(Runnable {
-                    if (activity.isActive(this) && stream == null) restart()
-                }, 3000)
+                activity.main.removeCallbacks(reconnect)
+                activity.main.postDelayed(reconnect, 3000)
             })
         })
     }
 
     private fun stop() {
         streamVersion++
+        activity.main.removeCallbacks(flush)
+        activity.main.removeCallbacks(reconnect)
         if (stream != null) {
             try {
                 stream!!.close()
@@ -242,9 +251,22 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
 
     private fun apply() {
         visibleEntries.clear()
+        val noFilter = filter.isEmpty()
         for (entry in entries) {
-            if (filter.isEmpty() || filter.matches(mapOf("level" to entry.level, "msg" to entry.payload)))
-                visibleEntries.add(entry)
+            val matched = noFilter || filter.matches(
+                { field ->
+                    when (field) {
+                        "level" -> entry.level
+                        "msg" -> entry.payload
+                        else -> null
+                    }
+                },
+                { text ->
+                    entry.level.contains(text, ignoreCase = true) ||
+                        entry.payload.contains(text, ignoreCase = true)
+                }
+            )
+            if (matched) visibleEntries.add(entry)
         }
         if (empty != null) {
             empty!!.setVisibility(if (visibleEntries.isEmpty()) View.VISIBLE else View.GONE)
@@ -349,22 +371,60 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
             return result.output
         }
 
-        /** The files back to back, trimmed to the last 4 MiB, which covers HISTORY lines.  */
+        /** The files back to back, reading backwards up to the last 4 MiB which covers HISTORY lines. */
         @Throws(IOException::class)
         private fun history(files: List<File>): String {
-            val text = StringBuilder()
-            for (file in files) if (file.isFile()) text.append(file.readText(StandardCharsets.UTF_8))
-            val start = max(0, text.length - 4 * 1024 * 1024)
-            // Drop the partial first line when the window starts mid-file.
-            return if (start == 0) text.toString()
-            else text.substring(text.indexOf("\n", start) + 1)
+            val maxBytes = 4 * 1024 * 1024
+            val chunks = ArrayList<ByteArray>()
+            var remaining = maxBytes
+            var truncatedFirst = false
+            for (i in files.indices.reversed()) {
+                if (remaining <= 0) break
+                val file = files[i]
+                if (!file.isFile()) continue
+                val len = file.length()
+                if (len <= 0L) continue
+                if (len <= remaining.toLong()) {
+                    val bytes = file.readBytes()
+                    chunks.add(bytes)
+                    remaining -= bytes.size
+                } else {
+                    RandomAccessFile(file, "r").use { raf ->
+                        val slice = ByteArray(remaining)
+                        raf.seek(len - remaining)
+                        var off = 0
+                        while (off < slice.size) {
+                            val n = raf.read(slice, off, slice.size - off)
+                            if (n <= 0) break
+                            off += n
+                        }
+                        chunks.add(if (off == slice.size) slice else slice.copyOf(off))
+                    }
+                    remaining = 0
+                    truncatedFirst = true
+                    break
+                }
+            }
+            if (chunks.isEmpty()) return ""
+            val total = chunks.sumOf { it.size }
+            val combined = ByteArray(total)
+            var pos = 0
+            for (i in chunks.indices.reversed()) {
+                val part = chunks[i]
+                System.arraycopy(part, 0, combined, pos, part.size)
+                pos += part.size
+            }
+            val text = String(combined, StandardCharsets.UTF_8)
+            if (!truncatedFirst) return text
+            val nl = text.indexOf('\n')
+            return if (nl < 0) "" else text.substring(nl + 1)
         }
 
         /** Local time, with the date for entries from before today.  */
-        private fun localTime(stamp: String): String {
+        private fun localTime(stamp: String, zone: ZoneId, today: LocalDate): String {
             return try {
-                val time = OffsetDateTime.parse(stamp).atZoneSameInstant(ZoneId.systemDefault())
-                (if (time.toLocalDate() == LocalDate.now()) TIME else DATE_TIME).format(time)
+                val time = OffsetDateTime.parse(stamp).atZoneSameInstant(zone)
+                (if (time.toLocalDate() == today) TIME else DATE_TIME).format(time)
             } catch (e: DateTimeParseException) {
                 stamp
             }
@@ -372,28 +432,46 @@ internal class LogsPage(activity: MainActivity) : Page(activity) {
 
         private fun parse(text: String): MutableList<Entry> {
             val result = ArrayList<Entry>()
-            for (rawLine in text.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
-                val line = ANSI_ESCAPE.matcher(rawLine).replaceAll("").trim { it <= ' ' }
-                if (line.isEmpty()) continue
-                val logrus: Matcher = LOG_LINE.matcher(line)
-                if (logrus.matches()) {
-                    result.add(Entry(localTime(logrus.group(1)), logrus.group(2), unescape(logrus.group(3))))
-                    continue
-                }
-                val tracing: Matcher = TRACING_LINE.matcher(line)
-                if (tracing.matches()) {
-                    val lvl = when (tracing.group(2)) {
-                        "WARN", "WARNING" -> "warning"
-                        "TRACE" -> "debug"
-                        else -> tracing.group(2).lowercase(Locale.ROOT)
+            if (text.isEmpty()) return result
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            var start = 0
+            val len = text.length
+            while (start < len) {
+                val nl = text.indexOf('\n', start)
+                val end = if (nl < 0) len else nl
+                if (end > start) {
+                    val rawLine = text.substring(start, end)
+                    val stripped = if (rawLine.indexOf('\u001B') >= 0) {
+                        ANSI_ESCAPE.matcher(rawLine).replaceAll("")
+                    } else {
+                        rawLine
                     }
-                    result.add(Entry(localTime(tracing.group(1)), lvl, tracing.group(3)))
-                } else {
-                    result.add(Entry("", "", line))
+                    val line = stripped.trim { it <= ' ' }
+                    if (line.isNotEmpty()) {
+                        val logrus: Matcher = LOG_LINE.matcher(line)
+                        if (logrus.matches()) {
+                            result.add(Entry(localTime(logrus.group(1), zone, today), logrus.group(2), unescape(logrus.group(3))))
+                        } else {
+                            val tracing: Matcher = TRACING_LINE.matcher(line)
+                            if (tracing.matches()) {
+                                val lvl = when (tracing.group(2)) {
+                                    "WARN", "WARNING" -> "warning"
+                                    "TRACE" -> "debug"
+                                    else -> tracing.group(2).lowercase(Locale.ROOT)
+                                }
+                                result.add(Entry(localTime(tracing.group(1), zone, today), lvl, tracing.group(3)))
+                            } else {
+                                result.add(Entry("", "", line))
+                            }
+                        }
+                    }
                 }
+                if (nl < 0) break
+                start = nl + 1
             }
             val extra: Int = result.size - HISTORY
-            return if (extra > 0) result.subList(extra, result.size) else result
+            return if (extra > 0) ArrayList<Entry>(result.subList(extra, result.size)) else result
         }
 
         private fun unescape(value: String): String {

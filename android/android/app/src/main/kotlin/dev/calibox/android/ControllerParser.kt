@@ -1,28 +1,17 @@
 package dev.calibox.android
 
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+
 /** Pure-Kotlin YAML controller extractor supporting both calibox `api:` blocks and legacy top-level keys. */
 internal object ControllerParser {
     data class Result(val address: String?, val port: Int, val secret: String)
 
-    private fun unquoteKey(raw: String): String {
-        var key = raw.trim { it <= ' ' }
-        if (key.length >= 2 && (key[0] == '"' || key[0] == '\'') && key[key.length - 1] == key[0]) {
-            key = key.substring(1, key.length - 1)
-        }
-        return key
-    }
-
-    /** The key of a top-level mapping entry, or null for anything indented, a list or a comment. */
-    private fun topLevelKey(line: String): String? {
-        if (line.isEmpty()) return null
-        val first = line[0]
-        if (Character.isWhitespace(first) || first == '#' || first == '-') return null
-        val colon = line.indexOf(':')
-        if (colon <= 0) return null
-        return unquoteKey(line.substring(0, colon))
-    }
-
-    fun parse(profile: String): Result {
+    private class ParseState {
         var hasApi = false
         var apiEnabled: Boolean? = null
         var apiAddress: String? = null
@@ -45,19 +34,25 @@ internal object ControllerParser {
             }
         }
 
-        for (rawLine in profile.split('\n')) {
-            val line = rawLine.trimEnd('\r')
-            val trimmed = line.trim { it <= ' ' }
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+        fun feedLine(source: CharSequence, start: Int, endExclusive: Int) {
+            var lineEnd = endExclusive
+            if (lineEnd > start && source[lineEnd - 1] == '\r') lineEnd--
+            if (lineEnd <= start) return
 
-            var indent = 0
-            while (indent < line.length && Character.isWhitespace(line[indent])) indent++
+            var firstNonWs = start
+            while (firstNonWs < lineEnd && Character.isWhitespace(source[firstNonWs])) firstNonWs++
+            if (firstNonWs >= lineEnd || source[firstNonWs] == '#') return
 
+            val indent = firstNonWs - start
             if (indent == 0) {
                 inApi = false
                 apiIndent = -1
-                val key = topLevelKey(line) ?: continue
-                val rawValue = line.substring(line.indexOf(':') + 1)
+                if (source[start] == '-') return
+                val line = source.subSequence(start, lineEnd).toString()
+                val colon = line.indexOf(':')
+                if (colon <= 0) return
+                val key = unquoteKey(line.substring(0, colon))
+                val rawValue = line.substring(colon + 1)
                 val trimmedValue = rawValue.trim { it <= ' ' }
                 when (key) {
                     "api" -> if (trimmedValue.startsWith("{")) {
@@ -69,9 +64,10 @@ internal object ControllerParser {
                     "external-controller" -> legacyAddress = yamlScalar(rawValue)
                     "secret" -> legacySecret = yamlScalar(rawValue)
                 }
-            } else if (inApi && !trimmed.startsWith("-")) {
+            } else if (inApi && source[firstNonWs] != '-') {
                 if (apiIndent < 0) apiIndent = indent
                 if (indent == apiIndent) {
+                    val trimmed = source.subSequence(firstNonWs, lineEnd).toString().trimEnd { it <= ' ' }
                     val colon = trimmed.indexOf(':')
                     if (colon > 0) {
                         val key = unquoteKey(trimmed.substring(0, colon))
@@ -82,26 +78,85 @@ internal object ControllerParser {
             }
         }
 
-        if (apiEnabled == false) {
-            return Result(null, 9090, "")
+        fun finish(): Result {
+            if (apiEnabled == false) {
+                return Result(null, 9090, "")
+            }
+            val defaultApiAddress = if (hasApi) "127.0.0.1:19090" else null
+            val address = when {
+                !apiAddress.isNullOrEmpty() -> apiAddress
+                defaultApiAddress != null -> defaultApiAddress
+                else -> legacyAddress
+            }
+            val secret = apiSecret ?: legacySecret ?: ""
+            val fallbackPort = if (hasApi) 19090 else 9090
+            var port = fallbackPort
+            if (!address.isNullOrEmpty()) {
+                val colon = address.lastIndexOf(':')
+                if (colon >= 0) {
+                    address.substring(colon + 1).trim().toIntOrNull()?.let { port = it }
+                }
+            }
+            if (port < 1 || port > 65535) port = fallbackPort
+            return Result(if (address.isNullOrEmpty()) null else address, port, secret)
         }
-        val defaultApiAddress = if (hasApi) "127.0.0.1:19090" else null
-        val address = when {
-            !apiAddress.isNullOrEmpty() -> apiAddress
-            defaultApiAddress != null -> defaultApiAddress
-            else -> legacyAddress
+    }
+
+    private fun unquoteKey(raw: String): String {
+        var key = raw.trim { it <= ' ' }
+        if (key.length >= 2 && (key[0] == '"' || key[0] == '\'') && key[key.length - 1] == key[0]) {
+            key = key.substring(1, key.length - 1)
         }
-        val secret = apiSecret ?: legacySecret ?: ""
-        val fallbackPort = if (hasApi) 19090 else 9090
-        var port = fallbackPort
-        if (!address.isNullOrEmpty()) {
-            val colon = address.lastIndexOf(':')
-            if (colon >= 0) {
-                address.substring(colon + 1).trim().toIntOrNull()?.let { port = it }
+        return key
+    }
+
+    fun parse(profile: String): Result {
+        val state = ParseState()
+        var start = 0
+        val len = profile.length
+        while (start <= len) {
+            val nl = profile.indexOf('\n', start)
+            val end = if (nl < 0) len else nl
+            state.feedLine(profile, start, end)
+            if (nl < 0) break
+            start = nl + 1
+        }
+        return state.finish()
+    }
+
+    /** Streams [file] line-by-line (up to [maxBytes]) without loading a multi-MB profile into a single String. */
+    @Throws(IOException::class)
+    fun parse(file: File, maxBytes: Long = 32L * 1024 * 1024): Result {
+        val state = ParseState()
+        var readChars = 0L
+        BufferedReader(InputStreamReader(FileInputStream(file), StandardCharsets.UTF_8), 16384).use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                readChars += line.length + 1
+                if (readChars > maxBytes) break
+                state.feedLine(line, 0, line.length)
             }
         }
-        if (port < 1 || port > 65535) port = fallbackPort
-        return Result(if (address.isNullOrEmpty()) null else address, port, secret)
+        return state.finish()
+    }
+
+    /** Extracts the last [lines] lines of [text] by reverse newline scan without splitting the whole text. */
+    fun tail(text: String, lines: Int): String {
+        if (lines <= 0) return ""
+        var first = 0
+        var last = text.length
+        while (first < last && text[first] <= ' ') first++
+        while (last > first && text[last - 1] <= ' ') last--
+        if (first >= last) return ""
+        var remaining = lines
+        var i = last - 1
+        while (i >= first) {
+            if (text[i] == '\n' && --remaining == 0) {
+                return text.substring(i + 1, last)
+            }
+            i--
+        }
+        return text.substring(first, last)
     }
 
     /** Parses a single-line YAML flow mapping `{ k: v, ... }` respecting quotes and nested braces. */
@@ -245,6 +300,6 @@ internal object ControllerParser {
         if (comment >= 0) value = value.substring(0, comment)
         value = value.trim { it <= ' ' }
         if (value.startsWith("#")) return ""
-        return if (value.lowercase() == "null") "" else value
+        return if (value.equals("null", ignoreCase = true)) "" else value
     }
 }

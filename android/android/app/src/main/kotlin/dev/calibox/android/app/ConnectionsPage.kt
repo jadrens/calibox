@@ -53,20 +53,29 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
 
         /** Logo of the site set when a GeoSite rule matched, else 0.  */
         var ruleIcon: Int = 0
+        var ruleName: String = ""
         var chain: String? = null
+        var hops: String = ""
+        var chainsDisplay: String = ""
         var source: String? = null
         var start: Long = 0
         var upload: Long = 0
         var download: Long = 0
         var uploadSpeed: Long = 0
         var downloadSpeed: Long = 0
-        var raw: JSONObject? = null
+        var metadata: JSONObject? = null
     }
+
+    private class ConnSnapshot(
+        val items: ArrayList<Conn>,
+        val downloadTotal: Long,
+        val uploadTotal: Long
+    )
 
     private val all: MutableList<Conn> = ArrayList<Conn>()
     private val visibleEntries: MutableList<Conn> = ArrayList<Conn>()
     private val previous: MutableMap<String?, LongArray?> = HashMap<String?, LongArray?>()
-    private val starts: MutableMap<String?, Long?> = HashMap<String?, Long?>()
+    private val starts: MutableMap<String?, Long?> = Collections.synchronizedMap(HashMap<String?, Long?>())
     private val adapter = Adapter()
     private val poll = Runnable { this.poll() }
     private var summary: TextView? = null
@@ -243,9 +252,12 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         if (paused || polling) return
         polling = true
         val api = activity.api()
-        activity.async<JSONObject?>(Work { api.json("/connections") }, Done { value: JSONObject? ->
+        activity.async<ConnSnapshot>(Work {
+            val value = api.json("/connections")
+            parseSnapshot(value)
+        }, Done { snap: ConnSnapshot ->
             polling = false
-            bind(value!!)
+            bind(snap)
         }, Done { e: Exception ->
             polling = false
             all.clear()
@@ -256,36 +268,47 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         })
     }
 
-    private fun bind(value: JSONObject) {
+    private fun parseSnapshot(value: JSONObject): ConnSnapshot {
+        val list = value.optJSONArray("connections")
+        val items = ArrayList<Conn>(list?.length() ?: 0)
+        if (list != null) {
+            for (i in 0..<list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                items.add(parse(item))
+            }
+        }
+        return ConnSnapshot(
+            items = items,
+            downloadTotal = value.optLong("downloadTotal"),
+            uploadTotal = value.optLong("uploadTotal")
+        )
+    }
+
+    private fun bind(snap: ConnSnapshot) {
         val now = System.currentTimeMillis()
         val seconds = if (lastPoll == 0L) 1.0 else max(0.2, (now - lastPoll) / 1000.0)
         lastPoll = now
         all.clear()
-        val next: MutableMap<String?, LongArray?> = HashMap<String?, LongArray?>()
-        // The core sends "connections": null when there are none.
-        val list = value.optJSONArray("connections")
-        if (list != null) {
-            for (i in 0..<list.length()) {
-                val item = list.optJSONObject(i)
-                if (item == null) continue
-                val conn = parse(item)
-                val before = previous.get(conn.id)
-                if (before != null) {
-                    conn.downloadSpeed = max(0, ((conn.download - before[0]) / seconds).toLong())
-                    conn.uploadSpeed = max(0, ((conn.upload - before[1]) / seconds).toLong())
-                }
-                next.put(conn.id, longArrayOf(conn.download, conn.upload))
-                all.add(conn)
+        val next: MutableMap<String?, LongArray?> = HashMap<String?, LongArray?>(snap.items.size * 2)
+        for (conn in snap.items) {
+            val before = previous.get(conn.id)
+            if (before != null) {
+                conn.downloadSpeed = max(0, ((conn.download - before[0]) / seconds).toLong())
+                conn.uploadSpeed = max(0, ((conn.upload - before[1]) / seconds).toLong())
             }
+            next.put(conn.id, longArrayOf(conn.download, conn.upload))
+            all.add(conn)
         }
         previous.clear()
         previous.putAll(next)
-        starts.keys.retainAll(next.keys)
+        synchronized(starts) {
+            starts.keys.retainAll(next.keys)
+        }
         summary!!.setText(
             activity.getResources().getQuantityString(
                 R.plurals.conn_summary,
-                all.size, all.size, Ui.bytes(value.optLong("downloadTotal")),
-                Ui.bytes(value.optLong("uploadTotal"))
+                all.size, all.size, Ui.bytes(snap.downloadTotal),
+                Ui.bytes(snap.uploadTotal)
             )
         )
         apply()
@@ -293,31 +316,58 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
 
     private fun parse(item: JSONObject): Conn {
         val conn = Conn()
-        conn.raw = item
         conn.id = item.optString("id")
-        var meta = item.optJSONObject("metadata")
-        if (meta == null) meta = JSONObject()
-        var host = meta.optString("host")
-        if (host.isEmpty()) host = meta.optString("sniffHost")
-        if (host.isEmpty()) host = meta.optString("destinationIP")
-        val port = meta.optString("destinationPort")
+        val meta = item.optJSONObject("metadata")
+        conn.metadata = meta
+        val effectiveMeta = meta ?: JSONObject()
+        var host = effectiveMeta.optString("host")
+        if (host.isEmpty()) host = effectiveMeta.optString("sniffHost")
+        if (host.isEmpty()) host = effectiveMeta.optString("destinationIP")
+        val port = effectiveMeta.optString("destinationPort")
         conn.host = if (port.isEmpty()) host else host + ":" + port
-        conn.network = meta.optString("network").uppercase()
-        conn.type = meta.optString("type")
-        conn.process = meta.optString("process")
+        conn.network = effectiveMeta.optString("network").uppercase()
+        conn.type = effectiveMeta.optString("type")
+        conn.process = effectiveMeta.optString("process")
         if (conn.process!!.isEmpty()) {
-            val path = meta.optString("processPath")
+            val path = effectiveMeta.optString("processPath")
             conn.process = path.substring(path.lastIndexOf('/') + 1)
         }
-        conn.source = meta.optString("sourceIP")
+        conn.source = effectiveMeta.optString("sourceIP")
+        val rawRule = item.optString("rule")
+        conn.ruleName = rawRule
         val payload = item.optString("rulePayload")
-        conn.rule = item.optString("rule") + (if (payload.isEmpty()) "" else "(" + payload + ")")
-        conn.ruleIcon = if ("GeoSite".equals(item.optString("rule"), ignoreCase = true) && !payload.isEmpty())
+        conn.rule = rawRule + (if (payload.isEmpty()) "" else "(" + payload + ")")
+        conn.ruleIcon = if ("GeoSite".equals(rawRule, ignoreCase = true) && !payload.isEmpty())
             Brands.geosite(payload)
         else
             0
         val chains = item.optJSONArray("chains")
-        conn.chain = if (chains != null && chains.length() > 0) chains.optString(0) else ""
+        if (chains != null && chains.length() > 0) {
+            val n = chains.length()
+            conn.chain = chains.optString(0)
+            if (n == 1) {
+                val single = conn.chain.orEmpty()
+                conn.hops = single
+                conn.chainsDisplay = single
+            } else {
+                val hopsSb = StringBuilder(n * 12)
+                val revSb = StringBuilder(n * 14)
+                for (i in 0..<n) {
+                    if (i > 0) hopsSb.append(' ')
+                    hopsSb.append(chains.optString(i))
+                }
+                for (i in n - 1 downTo 0) {
+                    if (revSb.isNotEmpty()) revSb.append(" › ")
+                    revSb.append(chains.optString(i))
+                }
+                conn.hops = hopsSb.toString()
+                conn.chainsDisplay = revSb.toString()
+            }
+        } else {
+            conn.chain = ""
+            conn.hops = ""
+            conn.chainsDisplay = ""
+        }
         conn.upload = item.optLong("upload")
         conn.download = item.optLong("download")
         var start = starts.get(conn.id)
@@ -336,8 +386,9 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
 
     private fun apply() {
         visibleEntries.clear()
+        val noFilter = filter.isEmpty()
         for (conn in all) {
-            if (!filter.isEmpty() && !filter.matches(fields(conn))) continue
+            if (!noFilter && !matchesConn(conn)) continue
             visibleEntries.add(conn)
         }
         val sort = if (sorts == null) "time" else sorts!!.selected()
@@ -356,14 +407,29 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         adapter.notifyDataSetChanged()
     }
 
-    private fun fields(conn: Conn): Map<String, String?> {
-        val chains = conn.raw?.optJSONArray("chains")
-        val hops = if (chains == null) conn.chain else (0 until chains.length()).joinToString(" ") { chains.optString(it) }
-        return mapOf(
-            "host" to conn.host, "process" to conn.process, "app" to conn.process,
-            "rule" to conn.rule, "chain" to hops, "proxy" to hops, "node" to hops,
-            "source" to conn.source, "src" to conn.source,
-            "net" to conn.network, "network" to conn.network, "type" to conn.type
+    private fun matchesConn(conn: Conn): Boolean {
+        return filter.matches(
+            { field ->
+                when (field) {
+                    "host" -> conn.host.orEmpty()
+                    "process", "app" -> conn.process.orEmpty()
+                    "rule" -> conn.rule.orEmpty()
+                    "chain", "proxy", "node" -> conn.hops
+                    "source", "src" -> conn.source.orEmpty()
+                    "net", "network" -> conn.network.orEmpty()
+                    "type" -> conn.type.orEmpty()
+                    else -> null
+                }
+            },
+            { text ->
+                conn.host.orEmpty().contains(text, ignoreCase = true) ||
+                    conn.process.orEmpty().contains(text, ignoreCase = true) ||
+                    conn.rule.orEmpty().contains(text, ignoreCase = true) ||
+                    conn.hops.contains(text, ignoreCase = true) ||
+                    conn.source.orEmpty().contains(text, ignoreCase = true) ||
+                    conn.network.orEmpty().contains(text, ignoreCase = true) ||
+                    conn.type.orEmpty().contains(text, ignoreCase = true)
+            }
         )
     }
 
@@ -388,7 +454,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             labels.add(activity.getString(R.string.conn_filter_app, conn.process))
             actions.add { addTerm(QueryFilter.term("app", conn.process!!)) }
         }
-        val rule = conn.raw?.optString("rule").orEmpty()
+        val rule = conn.ruleName
         if (rule.isNotEmpty()) {
             labels.add(activity.getString(R.string.conn_filter_rule, conn.rule))
             actions.add { addTerm(QueryFilter.term("rule", conn.rule!!)) }
@@ -407,11 +473,13 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             labels.add(activity.getString(R.string.capture_add_mitm_host, cleanHost))
             actions.add { activity.addHostToMitm(cleanHost) }
         }
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.conn_filter_title)
             .setItems(labels.toTypedArray()) { _: DialogInterface?, which: Int -> actions[which].invoke() }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private fun close(id: String?) {
@@ -426,7 +494,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun closeAll() {
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.conn_close_all)
             .setMessage(
                 activity.getResources().getQuantityString(
@@ -446,12 +514,14 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
                             activity.toast(activity.getString(R.string.conn_closed_all))
                         })
                 })
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private fun details(conn: Conn) {
         val text = StringBuilder()
-        val meta = conn.raw!!.optJSONObject("metadata")
+        val meta = conn.metadata
         if (meta != null) {
             val keys = meta.keys()
             while (keys.hasNext()) {
@@ -461,11 +531,8 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             }
         }
         text.append("rule: ").append(conn.rule).append('\n')
-        val chains = conn.raw!!.optJSONArray("chains")
-        if (chains != null) {
-            val hops: MutableList<String?> = ArrayList<String?>()
-            for (i in chains.length() - 1 downTo 0) hops.add(chains.optString(i))
-            text.append("chains: ").append(TextUtils.join(" › ", hops)).append('\n')
+        if (conn.chainsDisplay.isNotEmpty()) {
+            text.append("chains: ").append(conn.chainsDisplay).append('\n')
         }
         text.append("download: ").append(Ui.bytes(conn.download)).append('\n')
         text.append("upload: ").append(Ui.bytes(conn.upload)).append('\n')
@@ -476,7 +543,7 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
         body.setPadding(pad, Ui.dp(activity, 8f), pad, 0)
         val scroll = ScrollView(activity)
         scroll.addView(body)
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(conn.host)
             .setView(scroll)
             .setNegativeButton(R.string.conn_dismiss, null)
@@ -485,7 +552,9 @@ internal class ConnectionsPage(activity: MainActivity) : Page(activity) {
             .setPositiveButton(
                 R.string.conn_close_one,
                 DialogInterface.OnClickListener { d: DialogInterface?, w: Int -> close(conn.id) })
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private class Holder {

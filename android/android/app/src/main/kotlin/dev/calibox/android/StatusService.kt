@@ -2,13 +2,16 @@ package dev.calibox.android
 
 import android.app.*
 import android.app.Notification.DecoratedCustomViewStyle
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -79,6 +82,24 @@ class StatusService : Service() {
     private var panelLastModified: Long = -1L
     private var panelLength: Long = -1L
 
+    @Volatile
+    private var screenInteractive = true
+
+    @Volatile
+    private var forcePanelReload = false
+    private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> screenInteractive = false
+                Intent.ACTION_SCREEN_ON -> {
+                    screenInteractive = true
+                    if (running) worker?.interrupt()
+                }
+            }
+        }
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(Lang.wrap(base))
     }
@@ -113,6 +134,14 @@ class StatusService : Service() {
             startForeground(NOTIFICATION_ID, notification())
         }
         running = true
+        screenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, screenFilter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenReceiver, screenFilter)
+        screenReceiverRegistered = true
         if (!VpnCore.vpnMode(this)) ServiceWidget.refresh(this)
         worker = Thread(Runnable { this.monitor() }, "calibox-api-monitor")
         worker!!.start()
@@ -124,9 +153,7 @@ class StatusService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        synchronized(stateLock) {
-            reloadPanelIfChangedLocked(force = true)
-        }
+        forcePanelReload = true
         if (running) worker?.interrupt()
         return START_NOT_STICKY
     }
@@ -167,6 +194,13 @@ class StatusService : Service() {
     override fun onDestroy() {
         instance = null
         running = false
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (_: IllegalArgumentException) {
+            }
+            screenReceiverRegistered = false
+        }
         TunTileService.publishUnavailable()
         if (worker != null) worker!!.interrupt()
         if (aliveSocket != null) {
@@ -370,12 +404,50 @@ class StatusService : Service() {
             reqSecret = secret
         }
 
-        val traffic = CoreApi.request(reqPort, reqSecret, "/traffic", "GET", "")
-        val connections = CoreApi.request(reqPort, reqSecret, "/connections", "GET", "")
         val config = CoreApi.request(reqPort, reqSecret, "/configs", "GET", "")
+        if (config.code != 200 || config.json == null) {
+            synchronized(stateLock) {
+                if (!running || revision != stateRevision) return
+                if (reloadPanelIfChangedLocked(force = true)) return
+                phase = R.string.notif_unknown
+                body = getString(R.string.notif_unreachable)
+                tun = null
+                downloadRate = "—"
+                uploadRate = "—"
+                connectionCount = -1
+                downloadTotal = "—"
+                uploadTotal = "—"
+                updateNotification()
+            }
+            return
+        }
+        val observedTun: Boolean? = tunState(config.json)
+        if (observedTun == false) {
+            synchronized(stateLock) {
+                if (!running || revision != stateRevision) return
+                tunEnabledSinceElapsed = -1
+                tun = false
+                phase = R.string.notif_disabled
+                downloadRate = "—"
+                uploadRate = "—"
+                connectionCount = 0
+                downloadTotal = "—"
+                uploadTotal = "—"
+                updateNotification()
+            }
+            return
+        }
+
+        val traffic = CoreApi.request(reqPort, reqSecret, "/traffic", "GET", "")
+        val connsStatsEnabled = config.json.optJSONObject("stats")?.optBoolean("connections", true) ?: true
+        val activeConnections: Int? = if (traffic.code == 200 && traffic.json != null && connsStatsEnabled) {
+            CoreApi.countConnections(reqPort, reqSecret)
+        } else {
+            null
+        }
         synchronized(stateLock) {
             if (!running || revision != stateRevision) return
-            if (traffic.code != 200 || traffic.json == null || config.code != 200 || config.json == null) {
+            if (traffic.code != 200 || traffic.json == null) {
                 if (reloadPanelIfChangedLocked(force = true)) return
                 phase = R.string.notif_unknown
                 body = getString(R.string.notif_unreachable)
@@ -388,31 +460,19 @@ class StatusService : Service() {
                 updateNotification()
                 return
             }
-            val observedTun: Boolean? = tunState(config.json)
             if (true == observedTun && tunEnabledSinceElapsed < 0) tunEnabledSinceElapsed =
                 SystemClock.elapsedRealtime()
-            else if (false == observedTun) tunEnabledSinceElapsed = -1
             tun = observedTun
-            phase = if (tun == null)
-                R.string.notif_unknown
-            else
-                if (tun == true) R.string.notif_enabled else R.string.notif_disabled
+            phase = if (tun == null) R.string.notif_unknown else R.string.notif_enabled
             downloadRate = human(traffic.json.optLong("down"))
             uploadRate = human(traffic.json.optLong("up"))
-            val connectionsActive =
-                if (connections.code == 200 && connections.json != null && connections.json.optJSONArray("connections") != null)
-                    connections.json.optJSONArray("connections").length()
-                else
-                    0
-            connectionCount = connectionsActive
+            connectionCount = activeConnections ?: 0
             downloadTotal = human(traffic.json.optLong("downTotal"))
             uploadTotal = human(traffic.json.optLong("upTotal"))
             val details = StringBuilder()
             details.append("↓ ").append(downloadRate)
                 .append("/s ↑ ").append(uploadRate).append("/s")
-            if (connections.code == 200 && connections.json != null && connections.json.optJSONArray("connections") != null) details.append(
-                " · "
-            ).append(connections(R.plurals.notif_connections))
+            if (activeConnections != null) details.append(" · ").append(connections(R.plurals.notif_connections))
             details.append(" · ").append(
                 getString(
                     R.string.notif_session, downloadTotal,
@@ -543,9 +603,17 @@ class StatusService : Service() {
 
     private fun monitor() {
         while (running) {
-            refresh()
+            if (forcePanelReload) {
+                forcePanelReload = false
+                synchronized(stateLock) {
+                    reloadPanelIfChangedLocked(force = true)
+                }
+            }
+            if (screenInteractive) {
+                refresh()
+            }
             try {
-                Thread.sleep(interval)
+                Thread.sleep(if (screenInteractive) interval else 3600_000L)
             } catch (ignored: InterruptedException) {
                 if (!running) break
             }

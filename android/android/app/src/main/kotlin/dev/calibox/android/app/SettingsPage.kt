@@ -1512,7 +1512,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 runAction(button, label, method, path, body)
                 return@OnClickListener
             }
-            AlertDialog.Builder(activity).setTitle(label).setMessage(confirm)
+            val dialog = AlertDialog.Builder(activity).setTitle(label).setMessage(confirm)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(
                     R.string.proceed,
@@ -1525,7 +1525,9 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                             body
                         )
                     })
-                .show()
+                .create()
+            activity.track(dialog, null)
+            dialog.show()
         })
         return button
     }

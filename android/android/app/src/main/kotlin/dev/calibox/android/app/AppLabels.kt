@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import android.widget.ImageView
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -23,8 +24,13 @@ internal object AppLabels {
         val uid: Int
     )
 
+    private const val META_CACHE_LIMIT = 2048
+    private const val MISSING_ICONS_LIMIT = 1024
+
     private val metaCache = ConcurrentHashMap<String, ResolvedApp>()
     private val iconCache = LruCache<String, Drawable>(160)
+    private val missingIcons: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val pendingTargets = HashMap<String, MutableList<WeakReference<ImageView>>>()
     private val iconExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "calibox-app-icons").apply { isDaemon = true }
     }
@@ -97,6 +103,7 @@ internal object AppLabels {
             packageName = pkgCandidate,
             uid = effectiveUid
         )
+        if (metaCache.size >= META_CACHE_LIMIT) metaCache.clear()
         metaCache[cacheKey] = resolved
         return resolved
     }
@@ -108,7 +115,7 @@ internal object AppLabels {
         fallbackDrawableRes: Int,
         fallbackColorRes: Int
     ) {
-        if (packageName.isNullOrEmpty()) {
+        if (packageName.isNullOrEmpty() || missingIcons.contains(packageName)) {
             target.tag = null
             target.setImageResource(fallbackDrawableRes)
             target.imageTintList = ColorStateList.valueOf(Ui.color(context, fallbackColorRes))
@@ -124,6 +131,17 @@ internal object AppLabels {
         target.tag = packageName
         target.setImageResource(fallbackDrawableRes)
         target.imageTintList = ColorStateList.valueOf(Ui.color(context, fallbackColorRes))
+        var shouldSubmit = false
+        synchronized(pendingTargets) {
+            var waiters = pendingTargets[packageName]
+            if (waiters == null) {
+                waiters = ArrayList(2)
+                pendingTargets[packageName] = waiters
+                shouldSubmit = true
+            }
+            waiters.add(WeakReference(target))
+        }
+        if (!shouldSubmit) return
         val appCtx = context.applicationContext
         iconExecutor.execute {
             val loaded = try {
@@ -133,10 +151,19 @@ internal object AppLabels {
             }
             if (loaded != null) {
                 iconCache.put(packageName, loaded)
-                mainHandler.post {
-                    if (target.tag == packageName) {
-                        target.imageTintList = null
-                        target.setImageDrawable(loaded)
+            } else {
+                if (missingIcons.size >= MISSING_ICONS_LIMIT) missingIcons.clear()
+                missingIcons.add(packageName)
+            }
+            mainHandler.post {
+                val waiters = synchronized(pendingTargets) { pendingTargets.remove(packageName) }
+                if (loaded != null && waiters != null) {
+                    for (ref in waiters) {
+                        val view = ref.get() ?: continue
+                        if (view.tag == packageName) {
+                            view.imageTintList = null
+                            view.setImageDrawable(loaded)
+                        }
                     }
                 }
             }
