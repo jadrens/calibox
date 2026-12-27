@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -668,6 +669,51 @@ void stop_notification_app() {
     kill_service_process();
 }
 
+struct PreparedProfileOptions {
+    bool defaults = true;
+    bool root_tun = true;
+    bool vpn_ipv6 = true;
+    bool vpn_dns_hijack = true;
+    std::optional<bool> persist_runtime_config;
+    std::string root_stack;
+    std::string geox_json;
+    std::string stats_json;
+};
+
+PreparedProfileOptions parse_profile_options(const Json& settings) {
+    PreparedProfileOptions out;
+    if (!settings.is_object()) return out;
+    if (settings.contains("defaults") && settings["defaults"].is_boolean())
+        out.defaults = settings["defaults"].get<bool>();
+    if (settings.contains("root-tun") && settings["root-tun"].is_boolean())
+        out.root_tun = settings["root-tun"].get<bool>();
+    if (settings.contains("vpn-ipv6") && settings["vpn-ipv6"].is_boolean())
+        out.vpn_ipv6 = settings["vpn-ipv6"].get<bool>();
+    if (settings.contains("vpn-dns-hijack") && settings["vpn-dns-hijack"].is_boolean())
+        out.vpn_dns_hijack = settings["vpn-dns-hijack"].get<bool>();
+    if (settings.contains("persist-runtime-config") && settings["persist-runtime-config"].is_boolean())
+        out.persist_runtime_config = settings["persist-runtime-config"].get<bool>();
+    if (settings.contains("root-stack") && settings["root-stack"].is_string())
+        out.root_stack = settings["root-stack"].get<std::string>();
+    // GEO download sources chosen in the app; the helper validates them.
+    if (settings.contains("geox-url") && settings["geox-url"].is_object())
+        out.geox_json = settings["geox-url"].dump();
+    Json stats_obj = Json::object();
+    const std::pair<const char*, const char*> stats_keys[] = {
+            {"stats-persist", "persist"},
+            {"stats-users", "users"},
+            {"stats-connections", "connections"},
+            {"stats-apps", "apps"},
+            {"stats-history", "history"},
+    };
+    for (const auto& [opt_key, env_key] : stats_keys) {
+        if (settings.contains(opt_key) && settings[opt_key].is_boolean())
+            stats_obj[env_key] = settings[opt_key].get<bool>();
+    }
+    if (!stats_obj.empty()) out.stats_json = stats_obj.dump();
+    return out;
+}
+
 // Keeps calibox.log under kLogLimit. The kernel writes with O_APPEND, so after the copy the
 // truncate makes its next write land at the start of the emptied file.
 void rotate_log() {
@@ -753,41 +799,9 @@ struct Daemon {
                       << ")\n";
             return Prepared::HelperMissing;
         }
-        bool defaults = true;
-        bool root_tun = true;
-        bool vpn_ipv6 = true;
-        bool vpn_dns_hijack = true;
-        std::string root_stack;
         std::ifstream input(kProfileOptions);
-        Json settings = input ? Json::parse(input, nullptr, false) : Json();
-        if (settings.is_object() && settings.contains("defaults") && settings["defaults"].is_boolean())
-            defaults = settings["defaults"].get<bool>();
-        if (settings.is_object() && settings.contains("root-tun") && settings["root-tun"].is_boolean())
-            root_tun = settings["root-tun"].get<bool>();
-        if (settings.is_object() && settings.contains("vpn-ipv6") && settings["vpn-ipv6"].is_boolean())
-            vpn_ipv6 = settings["vpn-ipv6"].get<bool>();
-        if (settings.is_object() && settings.contains("vpn-dns-hijack") && settings["vpn-dns-hijack"].is_boolean())
-            vpn_dns_hijack = settings["vpn-dns-hijack"].get<bool>();
-        if (settings.is_object() && settings.contains("root-stack") && settings["root-stack"].is_string())
-            root_stack = settings["root-stack"].get<std::string>();
-        // GEO download sources chosen in the app; the helper validates them.
-        std::string geox;
-        if (settings.is_object() && settings.contains("geox-url") && settings["geox-url"].is_object())
-            geox = settings["geox-url"].dump();
-        Json stats_obj = Json::object();
-        if (settings.is_object()) {
-            const std::pair<const char*, const char*> stats_keys[] = {
-                    {"stats-persist", "persist"},
-                    {"stats-users", "users"},
-                    {"stats-connections", "connections"},
-                    {"stats-apps", "apps"},
-            };
-            for (const auto& [opt_key, env_key] : stats_keys) {
-                if (settings.contains(opt_key) && settings[opt_key].is_boolean())
-                    stats_obj[env_key] = settings[opt_key].get<bool>();
-            }
-        }
-        std::string stats_json = stats_obj.empty() ? std::string() : stats_obj.dump();
+        const Json settings = input ? Json::parse(input, nullptr, false) : Json();
+        const PreparedProfileOptions opts = parse_profile_options(settings);
         struct stat ov_info {};
         const bool has_override =
                 stat(kProfileOverride, &ov_info) == 0 && S_ISREG(ov_info.st_mode) && ov_info.st_size > 0;
@@ -813,14 +827,16 @@ struct Daemon {
             setenv("CALIBOX_PREPARE_OUTPUT", staged.c_str(), 1);
             setenv("CALIBOX_PREPARE_WORKDIR", config.workdir.c_str(), 1);
             setenv("CALIBOX_PREPARE_MODE", "root", 1);
-            setenv("CALIBOX_PREPARE_DEFAULTS", defaults ? "1" : "0", 1);
-            setenv("CALIBOX_PREPARE_TUN", root_tun ? "1" : "0", 1);
-            setenv("CALIBOX_PREPARE_DNS_HIJACK", vpn_dns_hijack ? "1" : "0", 1);
-            setenv("CALIBOX_PREPARE_IPV6", vpn_ipv6 ? "1" : "0", 1);
-            if (!root_stack.empty()) setenv("CALIBOX_PREPARE_STACK", root_stack.c_str(), 1);
+            setenv("CALIBOX_PREPARE_DEFAULTS", opts.defaults ? "1" : "0", 1);
+            setenv("CALIBOX_PREPARE_TUN", opts.root_tun ? "1" : "0", 1);
+            setenv("CALIBOX_PREPARE_DNS_HIJACK", opts.vpn_dns_hijack ? "1" : "0", 1);
+            setenv("CALIBOX_PREPARE_IPV6", opts.vpn_ipv6 ? "1" : "0", 1);
+            if (opts.persist_runtime_config.has_value())
+                setenv("CALIBOX_PREPARE_PERSIST_CONFIG", *opts.persist_runtime_config ? "1" : "0", 1);
+            if (!opts.root_stack.empty()) setenv("CALIBOX_PREPARE_STACK", opts.root_stack.c_str(), 1);
             if (has_override) setenv("CALIBOX_PREPARE_OVERRIDE", kProfileOverride, 1);
-            if (!geox.empty()) setenv("CALIBOX_PREPARE_GEOX", geox.c_str(), 1);
-            if (!stats_json.empty()) setenv("CALIBOX_PREPARE_STATS", stats_json.c_str(), 1);
+            if (!opts.geox_json.empty()) setenv("CALIBOX_PREPARE_GEOX", opts.geox_json.c_str(), 1);
+            if (!opts.stats_json.empty()) setenv("CALIBOX_PREPARE_STATS", opts.stats_json.c_str(), 1);
             execl(config.profile_helper.c_str(), config.profile_helper.c_str(), "-V", static_cast<char*>(nullptr));
             _exit(127);
         }

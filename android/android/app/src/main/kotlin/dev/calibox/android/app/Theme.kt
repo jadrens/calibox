@@ -1,10 +1,11 @@
 package dev.calibox.android.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Build
 import dev.calibox.android.R
-import java.util.*
+import kotlin.concurrent.Volatile
 
 /**
  * Light, dark or black mode and accent colour. The mode overrides the night bit of the activity's
@@ -81,15 +82,53 @@ internal object Theme {
     private var cachedKey: String? = null
     private var cached: IntArray? = null
 
+    @Volatile
+    private var observedPrefs: SharedPreferences? = null
+
+    @Volatile
+    private var cachedMode: String = MODE_SYSTEM
+
+    @Volatile
+    private var cachedAccent: String = ACCENT_CALIBOX
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == null || key == Prefs.THEME_MODE || key == Prefs.THEME_ACCENT) {
+            cachedMode = normalizeMode(prefs.getString(Prefs.THEME_MODE, MODE_SYSTEM))
+            cachedAccent = normalizeAccent(prefs.getString(Prefs.THEME_ACCENT, ACCENT_CALIBOX))
+        }
+    }
+
+    private fun normalizeMode(raw: String?): String = when (raw) {
+        MODE_SYSTEM, MODE_LIGHT, MODE_DARK, MODE_BLACK -> raw
+        else -> MODE_SYSTEM
+    }
+
+    private fun normalizeAccent(raw: String?): String {
+        if (ACCENT_SYSTEM == raw && dynamic()) return ACCENT_SYSTEM
+        return if (raw != null && seed(raw) != 0) raw else ACCENT_CALIBOX
+    }
+
+    private fun ensurePrefs(context: Context) {
+        val prefs = Prefs.get(context)
+        if (observedPrefs === prefs) return
+        synchronized(this) {
+            if (observedPrefs === prefs) return
+            observedPrefs?.unregisterOnSharedPreferenceChangeListener(prefListener)
+            cachedMode = normalizeMode(prefs.getString(Prefs.THEME_MODE, MODE_SYSTEM))
+            cachedAccent = normalizeAccent(prefs.getString(Prefs.THEME_ACCENT, ACCENT_CALIBOX))
+            prefs.registerOnSharedPreferenceChangeListener(prefListener)
+            observedPrefs = prefs
+        }
+    }
+
     fun mode(context: Context): String {
-        val mode: String = Prefs.get(context).getString(Prefs.THEME_MODE, MODE_SYSTEM)!!
-        return if (Arrays.asList<String?>(*MODES).contains(mode)) mode else MODE_SYSTEM
+        ensurePrefs(context)
+        return cachedMode
     }
 
     fun accent(context: Context): String? {
-        val accent = Prefs.get(context).getString(Prefs.THEME_ACCENT, ACCENT_CALIBOX)
-        if (ACCENT_SYSTEM == accent && dynamic()) return accent
-        return if (seed(accent) != 0) accent else ACCENT_CALIBOX
+        ensurePrefs(context)
+        return cachedAccent
     }
 
     fun seed(accent: String?): Int {

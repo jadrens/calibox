@@ -160,14 +160,47 @@ object VpnCore {
         return read(rootRuntime(context), 32 * 1024 * 1024)
     }
 
+    private val OPTIONS_CACHE_LOCK = Any()
+    private var cachedOptionsPath: String? = null
+    private var cachedOptionsMtime: Long = -2L
+    private var cachedOptionsLength: Long = -2L
+    private var cachedOptionsObj: JSONObject? = null
+
     private fun optionsFile(context: Context): File {
         return File(storage(context), "profile-options.json")
     }
 
     /** Readers fall back to defaults; a damaged file is left alone for the writers to report.  */
     fun options(context: Context): JSONObject {
+        val file = optionsFile(context)
+        val path = file.getAbsolutePath()
+        val exists = file.isFile()
+        val mtime = if (exists) file.lastModified() else -1L
+        val len = if (exists) file.length() else -1L
+        synchronized(OPTIONS_CACHE_LOCK) {
+            if (path == cachedOptionsPath && mtime == cachedOptionsMtime && len == cachedOptionsLength) {
+                cachedOptionsObj?.let { return it }
+            }
+        }
+        if (!exists) {
+            val empty = JSONObject()
+            synchronized(OPTIONS_CACHE_LOCK) {
+                cachedOptionsPath = path
+                cachedOptionsMtime = -1L
+                cachedOptionsLength = -1L
+                cachedOptionsObj = empty
+            }
+            return empty
+        }
         try {
-            return storedOptions(context)
+            val loaded = storedOptions(context)
+            synchronized(OPTIONS_CACHE_LOCK) {
+                cachedOptionsPath = path
+                cachedOptionsMtime = file.lastModified()
+                cachedOptionsLength = file.length()
+                cachedOptionsObj = loaded
+            }
+            return loaded
         } catch (e: IOException) {
             Log.w("CaliboxVpn", "profile options unreadable", e)
             return JSONObject()
@@ -324,7 +357,10 @@ object VpnCore {
         } catch (e: JSONException) {
             throw IOException(e)
         }
-        write(optionsFile(context), options.toString())
+        val file = optionsFile(context)
+        val serialized = options.toString()
+        write(file, serialized)
+        updateOptionsCache(file, serialized)
     }
 
     @Synchronized
@@ -346,7 +382,23 @@ object VpnCore {
         } catch (e: JSONException) {
             throw IOException(e)
         }
-        write(optionsFile(context), options.toString())
+        val file = optionsFile(context)
+        val serialized = options.toString()
+        write(file, serialized)
+        updateOptionsCache(file, serialized)
+    }
+
+    private fun updateOptionsCache(file: File, serialized: String) {
+        try {
+            val parsed = JSONObject(serialized)
+            synchronized(OPTIONS_CACHE_LOCK) {
+                cachedOptionsPath = file.getAbsolutePath()
+                cachedOptionsMtime = file.lastModified()
+                cachedOptionsLength = file.length()
+                cachedOptionsObj = parsed
+            }
+        } catch (_: JSONException) {
+        }
     }
 
     /** The stored value of an option, null when it is not set.  */
@@ -388,6 +440,13 @@ object VpnCore {
     }
 
     // ----- Run mode ----------------------------------------------------------------------------
+    private val MODE_CACHE_LOCK = Any()
+    private var cachedModeValid = false
+    private var cachedModePath: String? = null
+    private var cachedModeMtime: Long = -2L
+    private var cachedModeLength: Long = -2L
+    private var cachedModeValue: kotlin.Boolean? = null
+
     private fun modeFile(context: Context): File {
         return File(context.getFilesDir(), "run_mode")
     }
@@ -396,14 +455,34 @@ object VpnCore {
      * TRUE for VPN mode, FALSE for the root daemon, null before either was chosen. A file
      * rather than SharedPreferences, because the :service process reads it too.
      */
-    fun mode(context: Context): Boolean? {
-        try {
-            val value = read(modeFile(context), 64).trim { it <= ' ' }
-            if (value == "vpn") return true
-            if (value == "root") return false
-        } catch (ignored: IOException) {
+    fun mode(context: Context): kotlin.Boolean? {
+        val file = modeFile(context)
+        val path = file.getAbsolutePath()
+        val exists = file.isFile()
+        val mtime = if (exists) file.lastModified() else -1L
+        val len = if (exists) file.length() else -1L
+        synchronized(MODE_CACHE_LOCK) {
+            if (cachedModeValid && path == cachedModePath && mtime == cachedModeMtime && len == cachedModeLength) {
+                return cachedModeValue
+            }
         }
-        return null
+        var parsed: kotlin.Boolean? = null
+        if (exists) {
+            try {
+                val value = read(file, 64).trim { it <= ' ' }
+                if (value == "vpn") parsed = true
+                else if (value == "root") parsed = false
+            } catch (ignored: IOException) {
+            }
+        }
+        synchronized(MODE_CACHE_LOCK) {
+            cachedModeValid = true
+            cachedModePath = path
+            cachedModeMtime = if (file.isFile()) file.lastModified() else -1L
+            cachedModeLength = if (file.isFile()) file.length() else -1L
+            cachedModeValue = parsed
+        }
+        return parsed
     }
 
     fun vpnMode(context: Context): kotlin.Boolean {
@@ -412,7 +491,15 @@ object VpnCore {
 
     @Throws(IOException::class)
     fun setMode(context: Context, vpn: kotlin.Boolean) {
-        write(modeFile(context), if (vpn) "vpn\n" else "root\n")
+        val file = modeFile(context)
+        write(file, if (vpn) "vpn\n" else "root\n")
+        synchronized(MODE_CACHE_LOCK) {
+            cachedModeValid = true
+            cachedModePath = file.getAbsolutePath()
+            cachedModeMtime = file.lastModified()
+            cachedModeLength = file.length()
+            cachedModeValue = vpn
+        }
         ServiceWidget.refresh(context)
     }
 
@@ -535,7 +622,7 @@ object VpnCore {
             }
             if (activate) {
                 shareOverride(context, override)
-                writeRuntime(context, vpn)
+                AtomicFiles.replace(test, if (vpn) runtime(context) else rootRuntime(context))
                 ServiceWidget.refresh(context)
             }
             return tail(output, 8)
@@ -564,7 +651,7 @@ object VpnCore {
             copyFile(store, shared)
             AtomicFiles.replaceWithBackup(shared, current)
             shareOverride(context, override)
-            writeRuntime(context, vpn)
+            AtomicFiles.replace(test, if (vpn) runtime(context) else rootRuntime(context))
             ServiceWidget.refresh(context)
         } finally {
             test.delete()
@@ -594,7 +681,7 @@ object VpnCore {
     fun writeRuntime(context: Context, vpn: kotlin.Boolean): ControllerInfo {
         val output = if (vpn) runtime(context) else rootRuntime(context)
         prepareProfile(context, profile(context), output, vpn)
-        return controller(read(output, 32 * 1024 * 1024))
+        return controller(output)
     }
 
     private fun fileStamp(file: File?): String {
@@ -628,7 +715,7 @@ object VpnCore {
                 ""
             }
             if (cached == stamp) {
-                return controller(read(output, 32 * 1024 * 1024))
+                return controller(output)
             }
         }
         prepareProfile(context, input, output, true, tun = tun)
@@ -636,7 +723,7 @@ object VpnCore {
             write(stampFile, stamp)
         } catch (_: IOException) {
         }
-        return controller(read(output, 32 * 1024 * 1024))
+        return controller(output)
     }
 
     @Throws(IOException::class)
@@ -803,6 +890,12 @@ object VpnCore {
         return ControllerInfo(parsed.address, parsed.port, parsed.secret)
     }
 
+    @Throws(IOException::class)
+    fun controller(file: File): ControllerInfo {
+        val parsed = ControllerParser.parse(file)
+        return ControllerInfo(parsed.address, parsed.port, parsed.secret)
+    }
+
     /** Enough YAML for a one-line scalar: quotes and trailing comments.  */
     fun yamlScalar(raw: String): String {
         return ControllerParser.yamlScalar(raw)
@@ -874,13 +967,7 @@ object VpnCore {
     }
 
     fun tail(text: String, lines: Int): String {
-        val all = text.trim { it <= ' ' }.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
-        val out = StringBuilder()
-        for (i in max(0, all.size - lines)..<all.size) {
-            if (out.length > 0) out.append('\n')
-            out.append(all[i])
-        }
-        return out.toString()
+        return ControllerParser.tail(text, lines)
     }
 
     @Throws(IOException::class)

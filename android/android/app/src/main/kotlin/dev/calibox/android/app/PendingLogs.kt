@@ -28,5 +28,6 @@ internal class PendingLogs<T : Any>(private val limit: Int) {
     @Synchronized
     fun clear() {
         entries.clear()
+        scheduled = false
     }
 }

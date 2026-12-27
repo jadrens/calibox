@@ -431,25 +431,58 @@ class VpnCoreService : VpnService() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         try {
-            cm.registerNetworkCallback(req, callback, handler)
+            val active = cm.activeNetwork
+            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
+            val initialPhysical = if (active != null && activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true) {
+                active
+            } else {
+                null
+            }
+            val initialSig = computePhysicalNetSig(
+                cm,
+                initialPhysical,
+                if (initialPhysical != null) cm.getLinkProperties(initialPhysical) else null
+            )
             synchronized(lock) {
                 if (!activeWorker()) {
-                    try {
-                        cm.unregisterNetworkCallback(callback)
-                    } catch (_: Exception) {
-                    }
                     thread.quitSafely()
                     return
                 }
                 netNotifyThread = thread
                 netNotifyHandler = handler
                 networkCallback = callback
-                lastPhysicalNetSig = null
+                lastPhysicalNetSig = initialSig
             }
+            cm.registerNetworkCallback(req, callback, handler)
+            // The service may have stopped before there was anything to unregister.
+            if (synchronized(lock) { networkCallback !== callback }) cm.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
             Log.w(TAG, "physical network watcher unavailable", e)
+            synchronized(lock) {
+                if (networkCallback === callback) {
+                    networkCallback = null
+                    netNotifyThread = null
+                    netNotifyHandler = null
+                    lastPhysicalNetSig = null
+                }
+            }
             thread.quitSafely()
         }
+    }
+
+    private fun computePhysicalNetSig(
+        cm: ConnectivityManager,
+        network: Network?,
+        lp: LinkProperties?
+    ): String {
+        if (network == null) return "none"
+        val addrs = lp?.linkAddresses?.map { it.toString() }?.sorted()?.joinToString(",") ?: ""
+        val iface = lp?.interfaceName ?: ""
+        val caps = cm.getNetworkCapabilities(network)
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val eth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        return "${network.networkHandle}:$iface:$wifi:$cell:$eth:$addrs"
     }
 
     private fun onPhysicalTopologyEvent(
@@ -461,22 +494,12 @@ class VpnCoreService : VpnService() {
         val sig = if (lost) {
             "lost:${network.networkHandle}"
         } else {
-            val addrs = lp?.linkAddresses?.map { it.toString() }?.sorted()?.joinToString(",") ?: ""
-            val iface = lp?.interfaceName ?: ""
-            val caps = cm.getNetworkCapabilities(network)
-            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-            val eth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
-            "${network.networkHandle}:$iface:$wifi:$cell:$eth:$addrs"
+            computePhysicalNetSig(cm, network, lp)
         }
         val h: Handler
         synchronized(lock) {
             if (stopping || supervisor == null) return
             val prev = lastPhysicalNetSig
-            if (prev == null) {
-                lastPhysicalNetSig = sig
-                return
-            }
             if (prev == sig) return
             lastPhysicalNetSig = sig
             h = netNotifyHandler ?: return
@@ -646,6 +669,7 @@ class VpnCoreService : VpnService() {
             .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
         synchronized(lock) {
             if (!activeWorker() || protector == null || ownerResolver == null) throw InterruptedException()
+            if (restartRequested) throw IOException("restart pending")
             builder.environment().put("CALIBOX_PROTECT_SOCKET", protector!!.name)
             builder.environment().put("CALIBOX_OWNER_SOCKET", ownerResolver!!.name)
             if (withTun) {
@@ -661,8 +685,12 @@ class VpnCoreService : VpnService() {
             }
             kernel = process
             activeController = controller
-            // Requested while the runtime was being prepared: it may predate the change.
-            if (restartRequested) terminate(process, 0)
+            // Requested while the runtime was being prepared: abort before handing over the TUN fd
+            // so calibox-vpn-exec exits immediately on SIGTERM without exec'ing calibox-core.
+            if (restartRequested) {
+                terminate(process, 0)
+                throw IOException("restart pending")
+            }
         }
         handOverTun(process, socket, withTun)
         return process
@@ -692,6 +720,10 @@ class VpnCoreService : VpnService() {
                             if (!activeWorker()) throw InterruptedException()
                             // The launcher execs the kernel without changing PID.
                             kernelPid = peer.getPid()
+                            if (restartRequested) {
+                                terminate(process, kernelPid)
+                                throw IOException("restart pending")
+                            }
                         }
                         socket.setFileDescriptorsForSend(arrayOf<FileDescriptor?>(copy.getFileDescriptor()))
                         socket.getOutputStream().write(1)

@@ -67,7 +67,8 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         val appPackage: String?,
         val appKey: String,
         val outbound: String,
-        val raw: JSONObject
+        val raw: JSONObject,
+        val searchText: String = ""
     )
 
     private var captureEnabled = false
@@ -283,17 +284,20 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         if (paused || polling) return
         polling = true
         val api = activity.api()
-        activity.async<Pair<JSONObject, JSONArray>>(
+        val appCtx = activity.applicationContext
+        activity.async<Pair<JSONObject, ArrayList<CaptureRow>>>(
             Work {
                 val status = api.json("/capture/status")
                 val listObj = api.json("/capture/requests?limit=300")
                 val arr = listObj.optJSONArray("requests") ?: JSONArray()
-                status to arr
+                status to parseRows(appCtx, arr)
             },
-            Done { (status, arr) ->
+            Done { (status, parsedRows) ->
                 polling = false
                 bindStatus(status)
-                bindList(arr)
+                allRows.clear()
+                allRows.addAll(parsedRows)
+                applyFilters()
             },
             Done { _ ->
                 polling = false
@@ -329,9 +333,8 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         rulesBtn?.text = a.getString(R.string.capture_btn_rules, rulesCount)
     }
 
-    private fun bindList(arr: JSONArray) {
-        val a = activity
-        allRows.clear()
+    private fun parseRows(context: Context, arr: JSONArray): ArrayList<CaptureRow> {
+        val out = ArrayList<CaptureRow>(arr.length())
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val meta = obj.optJSONObject("metadata")
@@ -339,35 +342,56 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
             val uid = if (meta != null && meta.has("uid") && !meta.isNull("uid")) meta.optInt("uid", -1) else -1
             val outbound = if (meta != null && !meta.isNull("outbound")) meta.optString("outbound", "") else ""
             val hasAppInfo = proc.isNotEmpty() || uid >= 0
-            val resolved = if (hasAppInfo) AppLabels.resolve(a, proc, uid) else null
+            val resolved = if (hasAppInfo) AppLabels.resolve(context, proc, uid) else null
             val optStr = { key: String, def: String -> if (obj.isNull(key)) def else obj.optString(key, def) }
+            val protocol = optStr("protocol", "http")
+            val method = optStr("method", "")
+            val scheme = optStr("scheme", "")
+            val host = optStr("host", "")
+            val url = optStr("url", "")
+            val status = if (obj.isNull("status")) 0 else obj.optInt("status", 0)
+            val error = optStr("error", "")
+            val appLabel = resolved?.label ?: ""
+            val appKey = resolved?.key ?: ""
+            val searchText = buildString {
+                append(host).append(' ')
+                append(url).append(' ')
+                append(method).append(' ')
+                append(protocol).append(' ')
+                if (status > 0) append(status).append(' ')
+                append(appLabel).append(' ')
+                append(appKey).append(' ')
+                append(outbound).append(' ')
+                append(error)
+            }.lowercase(Locale.ROOT)
 
-            allRows.add(
+            out.add(
                 CaptureRow(
                     id = obj.optLong("id", 0L),
                     timestamp = optStr("timestamp", ""),
-                    protocol = optStr("protocol", "http"),
-                    method = optStr("method", ""),
-                    scheme = optStr("scheme", ""),
-                    host = optStr("host", ""),
-                    url = optStr("url", ""),
-                    status = if (obj.isNull("status")) 0 else obj.optInt("status", 0),
+                    protocol = protocol,
+                    method = method,
+                    scheme = scheme,
+                    host = host,
+                    url = url,
+                    status = status,
                     durationMs = if (obj.isNull("duration_ms")) 0L else obj.optLong("duration_ms", 0L),
                     mitm = obj.optBoolean("mitm", false),
                     rewritten = obj.optBoolean("rewritten", false),
                     requestSize = obj.optLong("request_size", 0L),
                     responseSize = obj.optLong("response_size", 0L),
                     frameCount = obj.optInt("frame_count", 0),
-                    error = optStr("error", ""),
-                    appLabel = resolved?.label ?: "",
+                    error = error,
+                    appLabel = appLabel,
                     appPackage = resolved?.packageName,
-                    appKey = resolved?.key ?: "",
+                    appKey = appKey,
                     outbound = outbound,
-                    raw = obj
+                    raw = obj,
+                    searchText = searchText
                 )
             )
         }
-        applyFilters()
+        return out
     }
 
     private fun rebuildFilterChips() {
@@ -460,7 +484,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
             keys.add(k)
             labels.add("${pair.first} (${pair.second})")
         }
-        AlertDialog.Builder(a)
+        val dialog = AlertDialog.Builder(a)
             .setTitle(R.string.capture_chip_app_pick)
             .setItems(labels.toTypedArray()) { _, which ->
                 appFilterKey = keys[which]
@@ -469,7 +493,9 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                 applyFilters()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     private fun applyFilters() {
@@ -499,20 +525,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                 }
                 if (!matchStatus) continue
             }
-            if (q.isNotEmpty()) {
-                val hay = buildString {
-                    append(r.host).append(' ')
-                    append(r.url).append(' ')
-                    append(r.method).append(' ')
-                    append(r.protocol).append(' ')
-                    if (r.status > 0) append(r.status).append(' ')
-                    append(r.appLabel).append(' ')
-                    append(r.appKey).append(' ')
-                    append(r.outbound).append(' ')
-                    append(r.error)
-                }.lowercase(Locale.ROOT)
-                if (!hay.contains(q)) continue
-            }
+            if (q.isNotEmpty() && !r.searchText.contains(q)) continue
             visibleRows.add(r)
         }
 
@@ -560,7 +573,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
     }
 
     private fun confirmClearHistory() {
-        AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle(R.string.capture_clear)
             .setMessage(R.string.capture_clear_confirm)
             .setNegativeButton(R.string.cancel, null)
@@ -576,7 +589,9 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                     Done { e -> activity.showErrorOrToast(MainActivity.message(e)) }
                 )
             }
-            .show()
+            .create()
+        activity.track(dialog, null)
+        dialog.show()
     }
 
     private fun exportVisibleAsHar() {
@@ -632,11 +647,13 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         actions.add {
             copyClipboard("url", CaptureFormat.fullUrl(row.raw))
         }
-        AlertDialog.Builder(a)
+        val dialog = AlertDialog.Builder(a)
             .setTitle(row.host.ifEmpty { "#${row.id}" })
             .setItems(items.toTypedArray()) { _, which -> actions[which].invoke() }
             .setNegativeButton(R.string.error_close, null)
-            .show()
+            .create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     // =========================================================================
@@ -729,7 +746,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
 
     private fun confirmRegenerateCa() {
         val a = activity
-        AlertDialog.Builder(a)
+        val dialog = AlertDialog.Builder(a)
             .setTitle(R.string.capture_ca_regenerate)
             .setMessage(R.string.capture_ca_regenerate_confirm)
             .setNegativeButton(R.string.cancel, null)
@@ -745,7 +762,9 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                     Done { e -> a.showErrorOrToast(MainActivity.message(e)) }
                 )
             }
-            .show()
+            .create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     // =========================================================================

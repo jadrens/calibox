@@ -97,6 +97,12 @@ internal class Endpoint(
             }
         }
 
+        private val profileCacheLock = Any()
+        private var cachedProfilePath: String? = null
+        private var cachedProfileMtime: Long = -2L
+        private var cachedProfileLength: Long = -2L
+        private var cachedProfileController: VpnCore.ControllerInfo? = null
+
         /**
          * The shared profile, readable without root. In VPN mode a profile without a controller
          * gets the default address passed on the command line, so that is what it falls back to.
@@ -104,27 +110,35 @@ internal class Endpoint(
         private fun fromProfile(context: Context): Endpoint? {
             val profile = VpnCore.profile(context)
             if (!profile.isFile()) return null
-            try {
-                FileInputStream(profile).use { input ->
-                    val bytes = ByteArray(min(profile.length(), 32L * 1024 * 1024).toInt())
-                    var offset = 0
-                    while (offset < bytes.size) {
-                        val count = input.read(bytes, offset, bytes.size - offset)
-                        if (count < 0) break
-                        offset += count
-                    }
-                    val controller = VpnCore.controller(
-                        String(bytes, 0, offset, StandardCharsets.UTF_8)
-                    )
-                    if (controller.address == null && !VpnCore.vpnMode(context)) return null
-                    return Endpoint(
-                        "127.0.0.1", controller.port, controller.secret, DEFAULT_DASHBOARD,
-                        R.string.source_profile
-                    )
+            val path = profile.getAbsolutePath()
+            val mtime = profile.lastModified()
+            val len = profile.length()
+            var controller: VpnCore.ControllerInfo? = synchronized(profileCacheLock) {
+                if (path == cachedProfilePath && mtime == cachedProfileMtime && len == cachedProfileLength) {
+                    cachedProfileController
+                } else {
+                    null
                 }
-            } catch (e: IOException) {
-                return null
             }
+            if (controller == null) {
+                try {
+                    val parsed = VpnCore.controller(profile)
+                    synchronized(profileCacheLock) {
+                        cachedProfilePath = path
+                        cachedProfileMtime = profile.lastModified()
+                        cachedProfileLength = profile.length()
+                        cachedProfileController = parsed
+                    }
+                    controller = parsed
+                } catch (e: IOException) {
+                    return null
+                }
+            }
+            if (controller.address == null && !VpnCore.vpnMode(context)) return null
+            return Endpoint(
+                "127.0.0.1", controller.port, controller.secret, DEFAULT_DASHBOARD,
+                R.string.source_profile
+            )
         }
     }
 }

@@ -5,18 +5,41 @@ package dev.calibox.android.app
  * one field only, a leading "-" excludes, and quotes keep spaces inside a value.
  */
 internal class QueryFilter private constructor(private val terms: List<Term>) {
-    private class Term(val field: String?, val value: String, val negate: Boolean)
+    private class Term(
+        val field: String?,
+        val value: String,
+        val negate: Boolean,
+        val plainText: String = if (field != null) "$field:$value" else value
+    )
 
     fun isEmpty(): Boolean = terms.isEmpty()
 
     /** [fields] maps lower-case field names (and aliases) to their text.  */
     fun matches(fields: Map<String, String?>): Boolean {
+        if (terms.isEmpty()) return true
         for (term in terms) {
             val found = if (term.field != null && fields.containsKey(term.field)) {
-                fields[term.field].orEmpty().lowercase().contains(term.value)
+                fields[term.field]?.contains(term.value, ignoreCase = true) == true
             } else {
-                val text = if (term.field != null) term.field + ":" + term.value else term.value
-                fields.values.any { it.orEmpty().lowercase().contains(text) }
+                fields.values.any { it?.contains(term.plainText, ignoreCase = true) == true }
+            }
+            if (found == term.negate) return false
+        }
+        return true
+    }
+
+    /**
+     * Allocation-free field matching: [fieldLookup] returns non-null (use "" for empty) when the
+     * field name is recognized, or null for unknown field names (which fall back to [anyFieldMatches]).
+     */
+    fun matches(fieldLookup: (String) -> String?, anyFieldMatches: (String) -> Boolean): Boolean {
+        if (terms.isEmpty()) return true
+        for (term in terms) {
+            val target = if (term.field != null) fieldLookup(term.field) else null
+            val found = if (target != null) {
+                target.contains(term.value, ignoreCase = true)
+            } else {
+                anyFieldMatches(term.plainText)
             }
             if (found == term.negate) return false
         }

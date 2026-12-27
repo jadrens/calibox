@@ -129,12 +129,64 @@ void test_selinux_mcs_netlink_priorities_and_abstract_socket() {
            "caliboxd-control-v1");
 }
 
+void test_parse_profile_options() {
+    {
+        const PreparedProfileOptions def = parse_profile_options(Json());
+        assert(def.defaults);
+        assert(def.root_tun);
+        assert(def.vpn_ipv6);
+        assert(def.vpn_dns_hijack);
+        assert(!def.persist_runtime_config.has_value());
+        assert(def.root_stack.empty());
+        assert(def.geox_json.empty());
+        assert(def.stats_json.empty());
+    }
+    {
+        const Json custom = {
+            {"defaults", false},
+            {"root-tun", false},
+            {"vpn-ipv6", false},
+            {"vpn-dns-hijack", false},
+            {"persist-runtime-config", false},
+            {"root-stack", "gvisor"},
+            {"geox-url", {{"geoip", "https://example.invalid/geoip.dat"}}},
+            {"stats-persist", true},
+            {"stats-users", true},
+            {"stats-connections", false},
+            {"stats-apps", true},
+            {"stats-history", true},
+        };
+        const PreparedProfileOptions parsed = parse_profile_options(custom);
+        assert(!parsed.defaults);
+        assert(!parsed.root_tun);
+        assert(!parsed.vpn_ipv6);
+        assert(!parsed.vpn_dns_hijack);
+        assert(parsed.persist_runtime_config.has_value() && !*parsed.persist_runtime_config);
+        assert(parsed.root_stack == "gvisor");
+        const Json geox = Json::parse(parsed.geox_json);
+        assert(geox["geoip"] == "https://example.invalid/geoip.dat");
+        const Json stats = Json::parse(parsed.stats_json);
+        assert(stats["persist"] == true);
+        assert(stats["users"] == true);
+        assert(stats["connections"] == false);
+        assert(stats["apps"] == true);
+        assert(stats["history"] == true);
+    }
+    {
+        const PreparedProfileOptions enabled = parse_profile_options(Json{{"persist-runtime-config", true}});
+        assert(enabled.persist_runtime_config.has_value() && *enabled.persist_runtime_config);
+        const PreparedProfileOptions wrong_type = parse_profile_options(Json{{"persist-runtime-config", "1"}});
+        assert(!wrong_type.persist_runtime_config.has_value());
+    }
+}
+
 }  // namespace
 
 int main() {
     test_trim_and_intervals();
     test_controller_port_and_dashboard_yaml();
     test_selinux_mcs_netlink_priorities_and_abstract_socket();
+    test_parse_profile_options();
     std::puts("  caliboxd C++17 unit tests passed");
     return 0;
 }
