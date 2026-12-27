@@ -562,7 +562,10 @@ async fn apply_restored_state(
     restored: AppSettings,
     count: usize,
 ) -> AppSettings {
-    *state.settings.lock().await = restored.clone();
+    {
+        let _save_guard = state.settings_save_lock.lock().await;
+        *state.settings.lock().await = restored.clone();
+    }
     if let Ok(mut action) = state.close_action.lock() {
         *action = restored.close_action;
     }

@@ -1091,23 +1091,31 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
     }
 
     #[cfg(target_os = "windows")]
-    if *state.windows_service_managed.lock().await || platform::is_core_service_running() {
-        let stop_res = tokio::task::spawn_blocking(crate::platform::windows::stop_core_service)
-            .await
-            .map_err(|e| AppError::Core(format!("Service stop join error: {e}")))?;
-        if let Err(err) = stop_res {
-            let still_running = tokio::task::spawn_blocking(platform::is_core_service_running)
+    {
+        let managed = *state.windows_service_managed.lock().await;
+        let svc_running = managed
+            || tokio::task::spawn_blocking(platform::is_core_service_running)
                 .await
                 .unwrap_or(false);
-            if still_running {
-                let mut status = state.core_status.lock().await;
-                status.state = CoreRunState::Running;
-                status.error = Some(err.clone());
-                emit_core_status(app, &status);
-                return Err(AppError::Core(err));
+        if svc_running {
+            let stop_res = tokio::task::spawn_blocking(crate::platform::windows::stop_core_service)
+                .await
+                .map_err(|e| AppError::Core(format!("Service stop join error: {e}")))?;
+            if let Err(err) = stop_res {
+                let still_running = tokio::task::spawn_blocking(platform::is_core_service_running)
+                    .await
+                    .unwrap_or(false);
+                if still_running {
+                    let mut status = state.core_status.lock().await;
+                    status.state = CoreRunState::Running;
+                    status.error = Some(err.clone());
+                    emit_core_status(app, &status);
+                    spawn_windows_service_exit_watcher(app.clone());
+                    return Err(AppError::Core(err));
+                }
             }
+            *state.windows_service_managed.lock().await = false;
         }
-        *state.windows_service_managed.lock().await = false;
     }
 
     let child_opt = state.core_child.lock().await.take();

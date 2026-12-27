@@ -113,7 +113,7 @@ pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<
             st.state == crate::state::CoreRunState::Running && st.pid.is_none()
         });
     if should_stop {
-        let _ = manager::stop_core(app, state).await;
+        manager::stop_core(app, state).await?;
     }
 
     let settings_snap = state.settings.lock().await.clone();

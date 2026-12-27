@@ -5,7 +5,7 @@ import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
 import { Button, Empty, Page, SearchBox, Segmented, Select } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { attempt, logEntriesAtom, logLevelAtom, logLiveActiveAtom, logPausedAtom } from '~/store/app';
+import { attempt, logEntriesAtom, logGapNoticeAtom, logLevelAtom, logLiveActiveAtom, logPausedAtom } from '~/store/app';
 
 export function LogsPage() {
   const { t } = useI18n();
@@ -14,6 +14,7 @@ export function LogsPage() {
   const [level, setLevel] = useAtom(logLevelAtom);
   const [paused, setPaused] = useAtom(logPausedAtom);
   const setLiveActive = useSetAtom(logLiveActiveAtom);
+  const [gapNotice, setGapNotice] = useAtom(logGapNoticeAtom);
   const [source, setSource] = useState<'live' | 'file'>(running ? 'live' : 'file');
   const [lines, setLines] = useState<string[]>([]);
   const [search, setSearch] = useState('');
@@ -97,6 +98,13 @@ export function LogsPage() {
         </>
       }
     >
+      {source === 'live' && gapNotice && (
+        <div className="notice" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', marginBottom: 8 }}>
+          <span className="grow muted">{t('Some logs while hidden or away may have been missed; earlier entries are in File.')}</span>
+          <Button small onClick={() => { setGapNotice(false); setSource('file'); }}>{t('File')}</Button>
+          <Button small kind="quiet" onClick={() => setGapNotice(false)}>{t('Close')}</Button>
+        </div>
+      )}
       {source === 'live' ? (
         live.length === 0 ? (
           <Empty

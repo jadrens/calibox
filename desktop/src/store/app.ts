@@ -191,6 +191,7 @@ export const logEntriesAtom = atom<LogEntry[]>([]);
 export const logLevelAtom = atom('info');
 export const logPausedAtom = atom(false);
 export const logLiveActiveAtom = atom(true);
+export const logGapNoticeAtom = atom(false);
 export const confirmAtom = atom<ConfirmRequest | null>(null);
 export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);

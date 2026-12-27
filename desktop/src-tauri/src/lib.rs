@@ -222,7 +222,9 @@ pub fn quit_app(app: &AppHandle, keep_core: bool) {
             return;
         }
         let _ = core::manager::stop_core(&handle, &state).await;
-        if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file()
+        if *state.system_proxy_managed.lock().await
+            || state.paths.sysproxy_backup_file().is_file()
+            || state.sysproxy_guard_stdin.lock().await.is_some()
         {
             sysproxy::sync_system_proxy_with_core(&handle, &state, false).await;
         }

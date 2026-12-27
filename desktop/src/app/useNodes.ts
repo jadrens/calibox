@@ -17,7 +17,12 @@ export function useNodes() {
   const queued = useRef(false);
 
   const load = useCallback(async () => {
-    if (!running) return;
+    if (!running) {
+      setProxies(null);
+      setDialers({});
+      setTesting(new Set());
+      return;
+    }
     await attempt(async () => {
       const [p, d] = await Promise.all([caliboxApi.getProxies(api), caliboxApi.getDialers(api).catch(() => ({ dialers: {} }))]);
       setProxies(p.proxies ?? {});

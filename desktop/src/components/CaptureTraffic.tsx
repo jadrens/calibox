@@ -295,6 +295,7 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
   const [max, setMax] = useState(PAGE);
   const [selected, setSelected] = useState<CaptureSummary | null>(null);
   const [frames, setFrames] = useState<CapturedFrame[]>([]);
+  const [framesCapped, setFramesCapped] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const current = useRef<number | null>(null);
   current.current = selected?.id ?? null;
@@ -320,7 +321,10 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
   useRefresh(load);
 
   const onFrames = useCallback((id: number, next: CapturedFrame[]) => {
-    if (current.current === id) setFrames((prev) => appendFrames(prev, next));
+    if (current.current === id) {
+      setFramesCapped(false);
+      setFrames((prev) => appendFrames(prev, next));
+    }
   }, []);
   // Busy connections change many times a second.
   useEffect(() => {
@@ -532,7 +536,16 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
               </div>
             )}
           </div>
-          {selected && <Detail key={selected.id} row={selected} frames={frames} onFrames={onFrames} />}
+          {selected && (
+            <div>
+              {framesCapped && (
+                <p className="muted" style={{ padding: '0 4px 8px' }}>
+                  {t('Live frame stream paused at {0} frames; use Load more to fetch older or remaining frames.', MAX_LIVE_FRAMES)}
+                </p>
+              )}
+              <Detail key={selected.id} row={selected} frames={frames} onFrames={onFrames} />
+            </div>
+          )}
         </div>
       )}
     </>

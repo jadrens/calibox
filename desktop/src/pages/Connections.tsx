@@ -50,7 +50,13 @@ export function ConnectionsPage() {
   const [selectedSnap, setSelectedSnap] = useState<Row | null>(null);
   const [draft, setDraft] = useState<{ rule: string; note: string } | null>(null);
   const last = useRef<{ at: number; bytes: Map<string, [number, number]> }>({ at: 0, bytes: new Map() });
-  const now = Date.now();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running || !visible) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, visible]);
 
   useEffect(() => {
     if (!running || paused || !visible) return;

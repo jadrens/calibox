@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig } from 'motion/react';
 import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { Button, ConfirmHost, Field, Modal, ToastHost } from '~/components/ui';
+import { Button, ConfirmHost, Field, Modal, Spinner, ToastHost } from '~/components/ui';
 import { useCoreReleaseCheck } from '~/app/useCoreRelease';
 import { useI18n } from '~/i18n';
 import { HomePage } from '~/pages/Home';
@@ -17,6 +17,7 @@ import {
   darkThemeAtom,
   geodataDownloadAtom,
   logEntriesAtom,
+  logGapNoticeAtom,
   logLevelAtom,
   logLiveActiveAtom,
   logPausedAtom,
@@ -37,6 +38,7 @@ import {
 import { applyThemePalette } from '~/styles/palette';
 import type { LogEntry } from '~/types/calibox';
 import type { DeepLinkImportPayload } from '~/types/ipc';
+import { ErrorBoundary } from './ErrorBoundary';
 import { NAV, Sidebar } from './Sidebar';
 import { CoreUpdateDialog } from './CoreUpdateDialog';
 import { TunDialog } from './TunDialog';
@@ -184,6 +186,8 @@ function useLiveData() {
   const setMode = useSetAtom(outboundModeAtom);
   const setCapture = useSetAtom(captureActiveAtom);
   const setLogs = useSetAtom(logEntriesAtom);
+  const setLogGap = useSetAtom(logGapNoticeAtom);
+  const logsStopped = useRef(false);
 
   useEffect(() => {
     if (!running) {
@@ -191,18 +195,23 @@ function useLiveData() {
       setMemory({ inuse: 0, oslimit: 0 });
       setWarnings([]);
       setCapture(false);
+      logsStopped.current = false;
+      setLogGap(false);
       return;
     }
-    void caliboxApi.getWarnings(api).then((res) => setWarnings(res.warnings ?? []), () => {});
-    void caliboxApi.getCaptureStatus(api).then((res) => setCapture(res.capture_enabled || res.mitm_enabled), () => {});
-    void caliboxApi.getConfigs(api).then(
-      (cfg) => {
-        const mode = String(cfg.mode ?? 'rule').toLowerCase();
-        if (isMode(mode)) setMode(mode);
-      },
-      () => {},
-    );
-  }, [api, running, setCapture, setMemory, setMode, setTraffic, setWarnings]);
+    const syncMeta = () => {
+      void caliboxApi.getWarnings(api).then((res) => setWarnings(res.warnings ?? []), () => {});
+      void caliboxApi.getCaptureStatus(api).then((res) => setCapture(res.capture_enabled || res.mitm_enabled), () => {});
+      void caliboxApi.getConfigs(api).then(
+        (cfg) => {
+          const mode = String(cfg.mode ?? 'rule').toLowerCase();
+          if (isMode(mode)) setMode(mode);
+        },
+        () => {},
+      );
+    };
+    if (visible) syncMeta();
+  }, [api, running, visible, setCapture, setLogGap, setMemory, setMode, setTraffic, setWarnings]);
 
   useEffect(() => {
     if (!running || !visible || tab !== 'overview') return;
@@ -230,6 +239,7 @@ function useLiveData() {
         return batch.length >= LOG_CAP ? batch.slice(0, LOG_CAP) : [...batch, ...prev.slice(0, keep)];
       });
     };
+    if (logsStopped.current) setLogGap(true);
     const stop = caliboxApi.subscribeLogs(api, level, (entry) => {
       pending.push(entry);
       if (!timer) {
@@ -238,13 +248,14 @@ function useLiveData() {
     });
     return () => {
       stop();
+      logsStopped.current = true;
       if (timer) {
         clearTimeout(timer);
         timer = undefined;
       }
       flush();
     };
-  }, [api, level, logLiveActive, paused, running, setLogs, tab, visible]);
+  }, [api, level, logLiveActive, paused, running, setLogGap, setLogs, tab, visible]);
 }
 
 function useTheme() {
@@ -374,9 +385,11 @@ export function AppShell() {
       <Sidebar />
       <main className="app-content">
         <div key={tab} className="page page-in">
-          <Suspense fallback={null}>
-            <Current />
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback={<div className="empty"><Spinner /></div>}>
+              <Current />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
       <DeepLinkDialog />

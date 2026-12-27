@@ -153,8 +153,9 @@ fn should_guard_cleanup(input: &mut impl Read) -> bool {
 }
 
 fn disarm_guard_writer(writer: &mut impl Write) {
-    let _ = writer.write_all(b"k");
-    let _ = writer.flush();
+    if let Err(err) = writer.write_all(b"k").and_then(|()| writer.flush()) {
+        tracing::warn!("Failed to disarm sysproxy guard pipe: {err}");
+    }
 }
 
 /// Runs inside `calibox-desktop --sysproxy-guard <backup_file> <core_pid_file>`.
