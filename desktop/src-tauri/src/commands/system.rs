@@ -755,7 +755,7 @@ mod tests {
     fn validates_custom_yaml_mapping_requirement() {
         assert!(validate_custom_yaml(&None).is_ok());
         assert!(validate_custom_yaml(&Some("   \n ".to_string())).is_ok());
-        assert!(validate_custom_yaml(&Some("dns:\n  enable-ipv6: false\n".to_string())).is_ok());
+        assert!(validate_custom_yaml(&Some("dns:\n  ipv6: false\n".to_string())).is_ok());
         assert!(validate_custom_yaml(&Some("- item1\n- item2\n".to_string())).is_err());
         assert!(validate_custom_yaml(&Some("scalar-value".to_string())).is_err());
         assert!(validate_custom_yaml(&Some("bad: [unterminated".to_string())).is_err());

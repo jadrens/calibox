@@ -765,8 +765,8 @@ proxy:
       - 172.19.0.1/30
       - 10.255.0.1/30
       - fdfe:dcba:9876::1/126
-    enable-auto-redirect: true
-    enable-auto-route-lan: true
+    auto-redirect: true
+    auto-route-lan: true
     exclude-interface:
       - docker0
     exclude-uid:
@@ -789,8 +789,8 @@ outbounds:
         assert_eq!(tun[&key("stack")].as_str(), Some("smoltcp"));
         for forbidden in [
             "enable",
-            "enable-auto-redirect",
-            "enable-auto-route-lan",
+            "auto-redirect",
+            "auto-route-lan",
             "exclude-interface",
             "exclude-uid",
             "exclude-uid-range",
@@ -851,7 +851,7 @@ route:
             1
         );
         assert_eq!(doc["dns"]["mode"].as_str(), Some("fake-ip"));
-        assert_eq!(doc["dns"]["enable-ipv6"].as_bool(), Some(false));
+        assert_eq!(doc["dns"]["ipv6"].as_bool(), Some(false));
         assert_eq!(doc["dns"]["fake-ip-range"].as_str(), Some("198.18.0.1/16"));
         assert_eq!(doc["sniffer"]["enable"].as_bool(), Some(true));
         assert_eq!(
