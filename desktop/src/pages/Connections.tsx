@@ -58,7 +58,7 @@ export function ConnectionsPage() {
     const list = rows.filter(
       (c) =>
         !q ||
-        [c.metadata.host, c.metadata.sniffHost, c.metadata.destinationIP, c.metadata.process, c.rule, c.rulePayload, ...c.chains]
+        [c.metadata.host, c.metadata.sniffHost, c.metadata.destinationIP, c.metadata.process, c.metadata.protocol, c.metadata.asName, c.rule, c.rulePayload, ...c.chains]
           .join('\n')
           .toLowerCase()
           .includes(q),
@@ -156,7 +156,7 @@ export function ConnectionsPage() {
                   <td title={hostOf(c)}>
                     {hostOf(c)}
                     <span className="muted">:{c.metadata.destinationPort}</span>
-                    <small>{[c.metadata.process, c.metadata.network.toUpperCase()].filter(Boolean).join(' · ')}</small>
+                    <small>{[c.metadata.process, (c.metadata.protocol ?? c.metadata.network).toUpperCase()].filter(Boolean).join(' · ')}</small>
                   </td>
                   <td title={[...c.chains].reverse().join(' → ')}>
                     {c.chains[0] ?? 'DIRECT'}
@@ -208,12 +208,26 @@ export function ConnectionsPage() {
           }
         >
           <KeyValue label={t('App')}>{selected.metadata.processPath || selected.metadata.process || '—'}</KeyValue>
+          {typeof selected.metadata.uid === 'number' && (
+            <KeyValue label="UID">
+              {selected.metadata.uid}
+              {typeof selected.metadata.gid === 'number' && ` · GID ${selected.metadata.gid}`}
+              {Boolean(selected.metadata.mark) && ` · fwmark ${selected.metadata.mark}`}
+            </KeyValue>
+          )}
+          {selected.metadata.user && <KeyValue label={t('User')}>{selected.metadata.user}</KeyValue>}
           <KeyValue label={t('Source')}>
             {selected.metadata.sourceIP}:{selected.metadata.sourcePort}
           </KeyValue>
           <KeyValue label={t('Destination')}>
             {selected.metadata.destinationIP || selected.metadata.host}:{selected.metadata.destinationPort}
           </KeyValue>
+          {typeof selected.metadata.asn === 'number' && (
+            <KeyValue label="ASN">
+              AS{selected.metadata.asn} {selected.metadata.asName}
+            </KeyValue>
+          )}
+          {selected.metadata.protocol && <KeyValue label={t('Protocol')}>{selected.metadata.protocol.toUpperCase()}</KeyValue>}
           <KeyValue label={t('Requested host')}>{selected.metadata.host || '—'}</KeyValue>
           <KeyValue label={t('Sniffed host')}>{selected.metadata.sniffHost || '—'}</KeyValue>
           <KeyValue label={t('Inbound')}>

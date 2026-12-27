@@ -142,6 +142,13 @@ export interface ConnectionMetadata {
   process?: string;
   processPath?: string;
   sniffHost?: string;
+  uid?: number | null;
+  gid?: number | null;
+  mark?: number | null;
+  user?: string | null;
+  protocol?: string | null;
+  asn?: number | null;
+  asName?: string | null;
 }
 
 export interface ConnectionItem {
