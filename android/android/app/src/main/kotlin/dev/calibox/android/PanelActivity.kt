@@ -17,7 +17,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import dev.calibox.android.app.Backup
 import dev.calibox.android.app.Endpoint
-import org.json.JSONObject
+import dev.calibox.android.app.PowerLogic
 
 class PanelActivity : Activity() {
     private var web: WebView? = null
@@ -25,8 +25,6 @@ class PanelActivity : Activity() {
     private var expectedOrigin: String? = null
     private var pendingBaseUrl: String = "http://127.0.0.1:9090"
     private var pendingSecret: String = ""
-    private var endpointReady = false
-    private var reloadedForCurrentConfig = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
@@ -48,18 +46,6 @@ class PanelActivity : Activity() {
                     }
                 }
                 return true
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                val pageUrl = url ?: return
-                if (!endpointReady || !isAllowedOrigin(Uri.parse(pageUrl))) return
-                val script = buildInjectionScript(pendingBaseUrl, pendingSecret)
-                view!!.evaluateJavascript(script) { raw ->
-                    if (raw != null && raw.trim() == "true" && !reloadedForCurrentConfig) {
-                        reloadedForCurrentConfig = true
-                        view.reload()
-                    }
-                }
             }
         })
         // WebView lets content scroll under its own padding, so insets go on a wrapper
@@ -109,6 +95,18 @@ class PanelActivity : Activity() {
         else finish()
     }
 
+    override fun onPause() {
+        web?.onPause()
+        web?.pauseTimers()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web?.onResume()
+        web?.resumeTimers()
+    }
+
     override fun onDestroy() {
         web!!.destroy()
         super.onDestroy()
@@ -137,8 +135,6 @@ class PanelActivity : Activity() {
                     expectedOrigin = origin
                     pendingBaseUrl = baseUrl
                     pendingSecret = endpoint.secret
-                    endpointReady = true
-                    reloadedForCurrentConfig = false
                     web?.settings?.mixedContentMode = if (allowMixedLan) {
                         WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     } else {
@@ -146,14 +142,14 @@ class PanelActivity : Activity() {
                     }
                     if (loadInitial && origin != null && url != loadedUrl) {
                         loadedUrl = url
-                        web?.loadUrl(url)
+                        val bootstrap = PowerLogic.buildPanelBootstrapHtml(pendingBaseUrl, pendingSecret, url)
+                        web?.loadDataWithBaseURL("$origin/", bootstrap, "text/html", "utf-8", url)
                     } else if (!loadInitial && origin != null) {
                         val current = web?.url
                         if (current != null && isAllowedOrigin(Uri.parse(current))) {
                             val script = buildInjectionScript(pendingBaseUrl, pendingSecret)
                             web?.evaluateJavascript(script) { raw ->
-                                if (raw != null && raw.trim() == "true" && !reloadedForCurrentConfig) {
-                                    reloadedForCurrentConfig = true
+                                if (raw != null && raw.trim() == "true") {
                                     web?.reload()
                                 }
                             }
@@ -185,32 +181,7 @@ class PanelActivity : Activity() {
         private const val STATE_URL = "panel_url"
         private const val STATE_ORIGIN = "panel_origin"
 
-        internal fun buildInjectionScript(baseUrl: String, secret: String): String {
-            val payload = JSONObject()
-                .put("baseURL", baseUrl)
-                .put("secret", secret)
-            val quoted = JSONObject.quote(payload.toString())
-            return """
-                (function() {
-                  try {
-                    var key = 'calibox.dashboard';
-                    var cur = JSON.parse(localStorage.getItem(key) || '{}');
-                    var list = Array.isArray(cur.clashAPIConfigs) ? cur.clashAPIConfigs : [];
-                    var next = JSON.parse($quoted);
-                    var idx = list.findIndex(function(x) { return x && x.baseURL === next.baseURL; });
-                    var prev = idx >= 0 ? list[idx] : null;
-                    var changed = !prev || prev.secret !== next.secret || cur.selectedClashAPIConfigIndex !== idx;
-                    var entry = { baseURL: next.baseURL, secret: next.secret, addedAt: (prev && prev.addedAt) ? prev.addedAt : Date.now() };
-                    if (idx >= 0) { list[idx] = entry; } else { list.push(entry); idx = list.length - 1; }
-                    cur.clashAPIConfigs = list;
-                    cur.selectedClashAPIConfigIndex = idx;
-                    localStorage.setItem(key, JSON.stringify(cur));
-                    return changed;
-                  } catch (e) {
-                    return false;
-                  }
-                })();
-            """.trimIndent()
-        }
+        internal fun buildInjectionScript(baseUrl: String, secret: String): String =
+            PowerLogic.buildPanelInjectionScript(baseUrl, secret)
     }
 }

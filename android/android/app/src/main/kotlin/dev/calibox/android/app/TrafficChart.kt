@@ -29,13 +29,29 @@ internal class TrafficChart(context: Context) : View(context) {
     private val path = Path()
     private val downColor: Int
     private val upColor: Int
-    private var glide: ValueAnimator? = null
+    private val topPad: Float
+    private val labelGap: Float
+    private val dotRadius: Float
+    private val glide: ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = PowerLogic.TRAFFIC_GLIDE_MS
+        interpolator = LinearInterpolator()
+        addUpdateListener(AnimatorUpdateListener { a: ValueAnimator ->
+            progress = a.animatedValue as Float
+            invalidate()
+        })
+    }
     private var progress = 1f
     private var shownScale = 1024f
     private var gradientHeight = 0
+    private var cachedScale = -1L
+    private var cachedTopLabel = ""
+    private var cachedMidLabel = ""
 
     init {
         val stroke = Ui.dp(context, 2f).toFloat()
+        topPad = Ui.dp(context, 14f).toFloat()
+        labelGap = Ui.dp(context, 4f).toFloat()
+        dotRadius = Ui.dp(context, 4f).toFloat()
         downColor = Ui.color(context, R.color.app_download)
         upColor = Ui.color(context, R.color.app_upload)
         setup(downLine, downFill, downColor, Ui.dp(context, 2.5f).toFloat())
@@ -49,6 +65,8 @@ internal class TrafficChart(context: Context) : View(context) {
     }
 
     fun add(downRate: Long, upRate: Long) {
+        val prevCount = count
+        val animate = PowerLogic.shouldAnimateTraffic(down, up, count, downRate, upRate)
         if (count < POINTS) {
             down[count] = downRate
             up[count] = upRate
@@ -59,19 +77,18 @@ internal class TrafficChart(context: Context) : View(context) {
             down[POINTS - 1] = downRate
             up[POINTS - 1] = upRate
         }
-        if (glide != null) glide!!.cancel()
-        glide = ValueAnimator.ofFloat(0f, 1f)
-        glide!!.setDuration(900)
-        glide!!.setInterpolator(LinearInterpolator())
-        glide!!.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
-            progress = a!!.getAnimatedValue() as Float
-            invalidate()
-        })
-        glide!!.start()
+        glide.cancel()
+        if (animate) {
+            progress = 0f
+            glide.start()
+        } else {
+            progress = 1f
+            if (prevCount < POINTS) invalidate()
+        }
     }
 
     override fun onDetachedFromWindow() {
-        if (glide != null) glide!!.cancel()
+        glide.cancel()
         progress = 1f
         super.onDetachedFromWindow()
     }
@@ -87,6 +104,8 @@ internal class TrafficChart(context: Context) : View(context) {
     }
 
     fun clear() {
+        glide.cancel()
+        progress = 1f
         count = 0
         invalidate()
     }
@@ -94,7 +113,7 @@ internal class TrafficChart(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val width = getWidth().toFloat()
         val height = getHeight().toFloat()
-        val top = Ui.dp(getContext(), 14f).toFloat()
+        val top = topPad
         var max: Long = 1024
         for (i in 0..<count) max = max(max, max(down[i], up[i]))
         // Round the scale up to a readable step so the axis label does not jitter every second.
@@ -109,13 +128,18 @@ internal class TrafficChart(context: Context) : View(context) {
             shade(downFill, downColor, top, height)
             shade(upFill, upColor, top, height)
         }
+        if (scale != cachedScale) {
+            cachedScale = scale
+            cachedTopLabel = Ui.rate(scale)
+            cachedMidLabel = Ui.rate(scale / 2)
+        }
         // Quiet solid rules with the scale on the right, where the newest sample lands.
-        val gap = Ui.dp(getContext(), 4f).toFloat()
+        val gap = labelGap
         canvas.drawLine(0f, top, width, top, grid)
         canvas.drawLine(0f, (top + height) / 2, width, (top + height) / 2, grid)
         canvas.drawLine(0f, height - 1, width, height - 1, grid)
-        canvas.drawText(Ui.rate(scale), width, top - gap, label)
-        canvas.drawText(Ui.rate(scale / 2), width, (top + height) / 2 - gap, label)
+        canvas.drawText(cachedTopLabel, width, top - gap, label)
+        canvas.drawText(cachedMidLabel, width, (top + height) / 2 - gap, label)
         if (count < 2) return
         canvas.save()
         canvas.clipRect(0f, 0f, width, height)
@@ -153,7 +177,7 @@ internal class TrafficChart(context: Context) : View(context) {
         if (count >= 2 && px > width) {
             val qx = px - step
             val qy = height - line.getStrokeWidth() / 2 - span * min(1f, values[count - 2] / scale)
-            val r = Ui.dp(getContext(), 4f).toFloat()
+            val r = dotRadius
             val ex = width - r * 1.5f
             val ey = qy + (py - qy) * ((ex - qx) / (px - qx)).coerceIn(0f, 1f)
             dot.setColor((line.getColor() and 0x00FFFFFF) or 0x40000000)

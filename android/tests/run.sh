@@ -23,6 +23,7 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/app/PagerMotion.kt" \
         "$sources/app/Palette.kt" \
         "$sources/app/PendingLogs.kt" \
+        "$sources/app/PowerLogic.kt" \
         "$sources/app/ProfileDownload.kt" \
         "$sources/app/Profiles.kt" \
         "$sources/app/QueryFilter.kt" \

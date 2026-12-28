@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import dev.calibox.android.R
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -54,7 +55,7 @@ private fun gridPaint(context: Context): Paint = Paint(Paint.ANTI_ALIAS_FLAG).ap
 internal class HoursHeatmap(context: Context, private val onPick: (HistoryMath.Point) -> Unit) : View(context) {
     private var days: List<LocalDate> = emptyList()
     private var labels: List<String> = emptyList()
-    private var cells: Map<Pair<LocalDate, Int>, HistoryMath.Point> = emptyMap()
+    private var grid: Array<HistoryMath.Point?> = emptyArray()
     private var top = 0L
     private var selected: HistoryMath.Point? = null
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -68,6 +69,8 @@ internal class HoursHeatmap(context: Context, private val onPick: (HistoryMath.P
     private val rect = RectF()
     private val gap = Ui.dp(context, 2f).toFloat()
     private val header = Ui.dp(context, 18f).toFloat()
+    private val radius = Ui.dp(context, 3f).toFloat()
+    private val hourLabels = Array(4) { String.format(Locale.ROOT, "%02d", it * 6) }
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var side = 0f
     private var downX = 0f
@@ -78,7 +81,15 @@ internal class HoursHeatmap(context: Context, private val onPick: (HistoryMath.P
         this.days = days
         this.labels = labels
         this.selected = selected
-        cells = points.associateBy { it.date to it.start.hour }
+        val dayIndex = HashMap<LocalDate, Int>(days.size)
+        for (i in days.indices) dayIndex[days[i]] = i
+        val nextGrid = arrayOfNulls<HistoryMath.Point>(days.size * 24)
+        for (p in points) {
+            val di = dayIndex[p.date] ?: continue
+            val slot = PowerLogic.heatmapCellIndex(di, p.start.hour, days.size)
+            if (slot >= 0) nextGrid[slot] = p
+        }
+        grid = nextGrid
         top = points.maxOfOrNull { it.total } ?: 0L
         side = (labels.maxOfOrNull { label.measureText(it) } ?: 0f) + Ui.dp(context, 8f)
         if (resize) requestLayout()
@@ -95,16 +106,20 @@ internal class HoursHeatmap(context: Context, private val onPick: (HistoryMath.P
         val column = (width - side) / 24f
         val row = rowHeight()
         label.textAlign = Paint.Align.CENTER
-        for (h in 0 until 24 step 6) canvas.drawText(String.format("%02d", h), side + column * (h + .5f), header - gap * 3, label)
+        for (idx in hourLabels.indices) {
+            val h = idx * 6
+            canvas.drawText(hourLabels[idx], side + column * (h + .5f), header - gap * 3, label)
+        }
         label.textAlign = Paint.Align.LEFT
-        val radius = Ui.dp(context, 3f).toFloat()
-        for ((i, day) in days.withIndex()) {
+        val dayCount = days.size
+        for (i in 0 until dayCount) {
             val y = header + i * row
-            if (days.size <= 7 || (days.size - 1 - i) % 2 == 0) {
+            if (dayCount <= 7 || (dayCount - 1 - i) % 2 == 0) {
                 canvas.drawText(labels[i], 0f, y + row / 2 - (label.ascent() + label.descent()) / 2, label)
             }
             for (h in 0 until 24) {
-                val point = cells[day to h]
+                val slot = PowerLogic.heatmapCellIndex(i, h, dayCount)
+                val point = if (slot >= 0) grid[slot] else null
                 rect.set(side + h * column, y, side + (h + 1) * column - gap, y + row - gap)
                 fill.color = colors[HistoryMath.heatLevel(point?.total ?: 0L, top)]
                 canvas.drawRoundRect(rect, radius, radius, fill)
@@ -126,10 +141,11 @@ internal class HoursHeatmap(context: Context, private val onPick: (HistoryMath.P
 
     override fun performClick(): Boolean {
         super.performClick()
-        val day = days.getOrNull(((downY - header) / rowHeight()).toInt())
+        if (downY < header || downX < side) return true
+        val dayIdx = ((downY - header) / rowHeight()).toInt()
         val hour = ((downX - side) / ((width - side) / 24f)).toInt()
-        if (day == null || downY < header || downX < side) return true
-        cells[day to hour]?.let(onPick)
+        val slot = PowerLogic.heatmapCellIndex(dayIdx, hour, days.size)
+        if (slot >= 0) grid[slot]?.let(onPick)
         return true
     }
 }
@@ -189,6 +205,7 @@ internal class TrendChart(context: Context, private val onPick: (HistoryMath.Poi
     private val path = Path()
     private val downColor = Ui.color(context, R.color.app_download)
     private val upColor = Ui.color(context, R.color.app_upload)
+    private val surfaceColor = Ui.color(context, R.color.app_surface)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = Ui.dp(context, 2f).toFloat()
@@ -197,12 +214,25 @@ internal class TrendChart(context: Context, private val onPick: (HistoryMath.Poi
     }
     private val area = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val inset = Ui.dp(context, 5f).toFloat()
+    private val head = Ui.dp(context, 16f).toFloat()
+    private val bottomPad = Ui.dp(context, 20f).toFloat()
+    private val gap = Ui.dp(context, 4f).toFloat()
+    private val dotOuter = Ui.dp(context, 6f).toFloat()
+    private val dotInner = Ui.dp(context, 4f).toFloat()
+    private var shaderHeight = -1
+    private var downShader: LinearGradient? = null
+    private var upShader: LinearGradient? = null
+    private var topLabel = ""
+    private var midLabel = ""
 
     fun show(points: List<HistoryMath.Point>, selected: HistoryMath.Point?, format: (HistoryMath.Point) -> String) {
         this.points = points
         this.format = format
         this.selected = points.indexOfFirst { it.start == selected?.start }
         top = HistoryMath.niceMax(points.maxOfOrNull { max(it.upload, it.download) } ?: 0L)
+        topLabel = Ui.bytes(top)
+        midLabel = Ui.bytes(top / 2)
         invalidate()
     }
 
@@ -210,34 +240,60 @@ internal class TrendChart(context: Context, private val onPick: (HistoryMath.Poi
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), Ui.dp(context, 190f))
     }
 
-    private val inset = Ui.dp(context, 5f).toFloat()
-    private val head = Ui.dp(context, 16f).toFloat()
-    private fun base(): Float = height - Ui.dp(context, 20f).toFloat()
+    private fun base(): Float = height - bottomPad
     private fun x(i: Int): Float =
         if (points.size < 2) width / 2f else inset + (width - 2 * inset) * i / (points.size - 1)
 
     private fun y(value: Long): Float = base() - (base() - head) * (value.toFloat() / top)
 
+    private fun ensureShaders() {
+        if (shaderHeight == height) return
+        shaderHeight = height
+        val bottom = base()
+        downShader = LinearGradient(
+            0f, head, 0f, bottom,
+            (downColor and 0x00FFFFFF) or 0x40000000, downColor and 0x00FFFFFF,
+            Shader.TileMode.CLAMP
+        )
+        upShader = LinearGradient(
+            0f, head, 0f, bottom,
+            (upColor and 0x00FFFFFF) or 0x40000000, upColor and 0x00FFFFFF,
+            Shader.TileMode.CLAMP
+        )
+    }
+
     override fun onDraw(canvas: Canvas) {
         if (points.isEmpty()) return
-        val gap = Ui.dp(context, 4f).toFloat()
+        ensureShaders()
+        val w = width.toFloat()
         label.textAlign = Paint.Align.RIGHT
-        for (value in longArrayOf(top, top / 2, 0L)) {
-            canvas.drawLine(0f, y(value), width.toFloat(), y(value), grid)
-            if (value > 0) canvas.drawText(Ui.bytes(value), width.toFloat(), y(value) - gap, label)
-        }
+        val yTop = y(top)
+        val yMid = y(top / 2)
+        val yZero = y(0L)
+        canvas.drawLine(0f, yTop, w, yTop, grid)
+        canvas.drawText(topLabel, w, yTop - gap, label)
+        canvas.drawLine(0f, yMid, w, yMid, grid)
+        if (top / 2 > 0) canvas.drawText(midLabel, w, yMid - gap, label)
+        canvas.drawLine(0f, yZero, w, yZero, grid)
+
         val last = points.size - 1
-        for (i in if (last == 0) listOf(0) else listOf(0, last / 2, last).distinct()) {
-            label.textAlign = if (last == 0) Paint.Align.CENTER else when (i) {
-                0 -> Paint.Align.LEFT
-                last -> Paint.Align.RIGHT
-                else -> Paint.Align.CENTER
+        val labelY = height - gap
+        if (last == 0) {
+            label.textAlign = Paint.Align.CENTER
+            canvas.drawText(format(points[0]), w / 2f, labelY, label)
+        } else {
+            label.textAlign = Paint.Align.LEFT
+            canvas.drawText(format(points[0]), 0f, labelY, label)
+            val midIdx = last / 2
+            if (midIdx > 0 && midIdx < last) {
+                label.textAlign = Paint.Align.CENTER
+                canvas.drawText(format(points[midIdx]), x(midIdx), labelY, label)
             }
-            val at = if (last == 0) width / 2f else if (i == 0) 0f else if (i == last) width.toFloat() else x(i)
-            canvas.drawText(format(points[i]), at, height - gap, label)
+            label.textAlign = Paint.Align.RIGHT
+            canvas.drawText(format(points[last]), w, labelY, label)
         }
-        draw(canvas, downColor) { it.download }
-        draw(canvas, upColor) { it.upload }
+        draw(canvas, downColor, downShader) { it.download }
+        draw(canvas, upColor, upShader) { it.upload }
         val pick = points.getOrNull(selected) ?: return
         canvas.drawLine(x(selected), head, x(selected), base(), label)
         mark(canvas, pick.download, downColor)
@@ -245,28 +301,30 @@ internal class TrendChart(context: Context, private val onPick: (HistoryMath.Poi
     }
 
     private fun mark(canvas: Canvas, value: Long, color: Int) {
-        dot.color = Ui.color(context, R.color.app_surface)
-        canvas.drawCircle(x(selected), y(value), Ui.dp(context, 6f).toFloat(), dot)
+        dot.color = surfaceColor
+        canvas.drawCircle(x(selected), y(value), dotOuter, dot)
         dot.color = color
-        canvas.drawCircle(x(selected), y(value), Ui.dp(context, 4f).toFloat(), dot)
+        canvas.drawCircle(x(selected), y(value), dotInner, dot)
     }
 
-    private fun draw(canvas: Canvas, color: Int, value: (HistoryMath.Point) -> Long) {
+    private fun draw(canvas: Canvas, color: Int, shader: LinearGradient?, value: (HistoryMath.Point) -> Long) {
         if (points.size == 1) {
             dot.color = color
-            canvas.drawCircle(x(0), y(value(points[0])), Ui.dp(context, 4f).toFloat(), dot)
+            canvas.drawCircle(x(0), y(value(points[0])), dotInner, dot)
             return
         }
         path.reset()
-        for ((i, p) in points.withIndex()) if (i == 0) path.moveTo(x(i), y(value(p))) else path.lineTo(x(i), y(value(p)))
+        for (i in points.indices) {
+            val px = x(i)
+            val py = y(value(points[i]))
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
         line.color = color
         canvas.drawPath(path, line)
         path.lineTo(x(points.size - 1), base())
         path.lineTo(x(0), base())
         path.close()
-        area.shader = LinearGradient(
-            0f, head, 0f, base(), (color and 0x00FFFFFF) or 0x40000000, color and 0x00FFFFFF, Shader.TileMode.CLAMP
-        )
+        area.shader = shader
         canvas.drawPath(path, area)
     }
 

@@ -176,13 +176,94 @@ void test_parse_profile_options() {
     }
 }
 
+void test_event_loop_timeouts_and_inotify() {
+    const auto now = Clock::now();
+    // Steady-state event-driven loop sleeps until next maintenance deadline (> 200 ms), never 200 ms polling.
+    const int steady_ms = compute_poll_timeout_ms(
+            now, true, true,
+            now,
+            now + std::chrono::milliseconds(30000),
+            now + std::chrono::milliseconds(60000),
+            true);
+    assert(steady_ms == 30000);
+
+    // When core is down and enabled, core restart backoff deadline takes priority immediately.
+    const int restart_ms = compute_poll_timeout_ms(
+            now, false, true,
+            now + std::chrono::milliseconds(1000),
+            now + std::chrono::milliseconds(30000),
+            now + std::chrono::milliseconds(60000),
+            true);
+    assert(restart_ms == 1000);
+
+    // When disabled, next_core_start is ignored so daemon stays asleep until maintenance deadline.
+    const int disabled_ms = compute_poll_timeout_ms(
+            now, false, false,
+            now,
+            now + std::chrono::milliseconds(30000),
+            now + std::chrono::milliseconds(60000),
+            true);
+    assert(disabled_ms == 30000);
+
+    // Fallback mode caps timeout to 200 ms when signalfd/inotify is unavailable.
+    const int fallback_ms = compute_poll_timeout_ms(
+            now, true, true,
+            now,
+            now + std::chrono::milliseconds(30000),
+            now + std::chrono::milliseconds(60000),
+            false);
+    assert(fallback_ms == kFallbackPollMs);
+
+    // Watchdog keeps fast initial retry before app config is written, then relaxes to >= 30s.
+    assert(service_check_interval_ms(1000, false) == 1000);
+    assert(service_check_interval_ms(1000, true) == kServiceWatchdogMinMs);
+    assert(service_check_interval_ms(45000, true) == 45000);
+    assert(kLogRotateIntervalMs >= 30000);
+
+    // inotify wakes poll() immediately when .enabled is created or removed in the watched directory.
+    char dir_tmpl[] = "/tmp/caliboxd-inotify-XXXXXX";
+    char* dir = mkdtemp(dir_tmpl);
+    assert(dir != nullptr);
+    const int ifd = open_enabled_inotify(dir);
+    assert(ifd >= 0);
+    const std::string flag = std::string(dir) + "/.enabled";
+    const int ffd = open(flag.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    assert(ffd >= 0);
+    close(ffd);
+    pollfd pfd{};
+    pfd.fd = ifd;
+    pfd.events = POLLIN;
+    assert(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN) != 0);
+    drain_inotify(ifd);
+    assert(unlink(flag.c_str()) == 0);
+    pfd.revents = 0;
+    assert(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN) != 0);
+    drain_inotify(ifd);
+    close(ifd);
+    rmdir(dir);
+}
+
 }  // namespace
 
 int main() {
+    {
+        const int fd = open_signal_fd();
+        assert(fd >= 0);
+        assert(!stop_requested());
+        assert(raise(SIGTERM) == 0);
+        assert(stop_requested());
+        drain_signal_fd(fd);
+        stopping = 0;
+        assert(!stop_requested());
+        close(fd);
+        unblock_daemon_signals();
+    }
+
     test_trim_and_intervals();
     test_controller_port_and_dashboard_yaml();
     test_selinux_mcs_netlink_priorities_and_abstract_socket();
     test_parse_profile_options();
+    test_event_loop_timeouts_and_inotify();
     std::puts("  caliboxd C++17 unit tests passed");
     return 0;
 }

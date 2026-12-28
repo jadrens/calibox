@@ -42,6 +42,7 @@ object ExtendedRegressionTests {
         coreApiAndControllerHttp()
         brandsAndRootQuoting()
         streamingParsersAndPerformanceRegressions()
+        powerOptimizations()
     }
 
     private fun historyMath() {
@@ -504,5 +505,55 @@ object ExtendedRegressionTests {
         check(Brands.icon("US GPT Pool") == R.drawable.ic_brand_openai && Brands.icon("US GPT Pool") == R.drawable.ic_brand_openai, "Brands.icon cache repeat lookup")
         check(Brands.geosite("geolocation-!cn") == 0 && Brands.geosite("geolocation-!cn") == 0, "Brands.geosite cache repeat lookup")
         println("  streaming & perf regressions: CoreApi array counter, chunked client, File YAML parser, QueryFilter, PendingLogs")
+    }
+
+    private fun powerOptimizations() {
+        // 1. TrafficChart animation gating & shortened glide duration
+        check(PowerLogic.TRAFFIC_GLIDE_MS in 100L..400L, "TrafficChart glide duration shortened well below 900ms")
+        val flatDown = longArrayOf(0L, 0L, 0L, 0L)
+        val flatUp = longArrayOf(0L, 0L, 0L, 0L)
+        check(!PowerLogic.shouldAnimateTraffic(flatDown, flatUp, 4, 0L, 0L), "unchanged all-zero traffic does not animate")
+        check(PowerLogic.shouldAnimateTraffic(flatDown, flatUp, 4, 1024L, 0L), "new non-zero traffic triggers animation")
+        val constantDown = longArrayOf(500L, 500L, 500L)
+        val constantUp = longArrayOf(200L, 200L, 200L)
+        check(!PowerLogic.shouldAnimateTraffic(constantDown, constantUp, 3, 500L, 200L), "flat constant traffic skips animation")
+        check(!PowerLogic.shouldAnimateTraffic(constantDown, constantUp, 0, 1L, 1L), "empty series does not animate")
+
+        // 2. HoursHeatmap flat index mapping
+        check(PowerLogic.heatmapCellIndex(0, 0, 7) == 0, "heatmap origin index")
+        check(PowerLogic.heatmapCellIndex(6, 23, 7) == 167, "heatmap last cell index")
+        check(PowerLogic.heatmapCellIndex(-1, 0, 7) == -1 && PowerLogic.heatmapCellIndex(7, 0, 7) == -1, "heatmap out-of-range day")
+        check(PowerLogic.heatmapCellIndex(0, -1, 7) == -1 && PowerLogic.heatmapCellIndex(0, 24, 7) == -1, "heatmap out-of-range hour")
+
+        // 3. HomePage root mode skips periodic su polling and refreshes only on core state transitions
+        check(!PowerLogic.shouldPollDeployerStatus(isVpn = false, busy = false, hasStatus = true), "root mode must not periodically poll Deployer.status")
+        check(PowerLogic.shouldPollDeployerStatus(isVpn = true, busy = false, hasStatus = true), "VPN mode keeps lightweight status sync")
+        check(!PowerLogic.shouldPollDeployerStatus(isVpn = true, busy = true, hasStatus = true), "busy skips status poll")
+        check(PowerLogic.shouldRefreshRootStatusOnCoreChange(isVpn = false, busy = false, previousCoreLoaded = false, nextCoreLoaded = true), "root mode refreshes when core becomes reachable")
+        check(PowerLogic.shouldRefreshRootStatusOnCoreChange(isVpn = false, busy = false, previousCoreLoaded = true, nextCoreLoaded = false), "root mode refreshes when core drops")
+        check(!PowerLogic.shouldRefreshRootStatusOnCoreChange(isVpn = false, busy = false, previousCoreLoaded = true, nextCoreLoaded = true), "root mode skips refresh when core state unchanged")
+        check(!PowerLogic.shouldRefreshRootStatusOnCoreChange(isVpn = true, busy = false, previousCoreLoaded = false, nextCoreLoaded = true), "VPN mode does not trigger root status refresh")
+
+        // 4. CapturePage & StatsPage idle/no-change gating
+        check(!PowerLogic.shouldFetchCaptureRequests(false), "capture off skips /capture/requests")
+        check(PowerLogic.shouldFetchCaptureRequests(true), "capture on fetches /capture/requests")
+        check(PowerLogic.capturePollDelayMs(false) > PowerLogic.capturePollDelayMs(true), "capture off slows status poll cadence")
+        check(PowerLogic.hasCaptureRequestsChanged(null, "{\"requests\":[]}"), "initial capture payload counts as changed")
+        check(!PowerLogic.hasCaptureRequestsChanged("{\"requests\":[]}", "{\"requests\":[]}"), "identical capture payload skips re-parse")
+        check(PowerLogic.hasCaptureRequestsChanged("{\"requests\":[]}", "{\"requests\":[{\"id\":1}]}"), "modified capture payload triggers refresh")
+        check(PowerLogic.hasStatsStateChanged(null, listOf("a")), "initial stats state counts as changed")
+        check(!PowerLogic.hasStatsStateChanged(listOf("a", 10L), listOf("a", 10L)), "identical stats state skips UI refresh")
+        check(PowerLogic.hasStatsStateChanged(listOf("a", 10L), listOf("a", 20L)), "changed stats state triggers UI refresh")
+
+        // 5. PanelActivity pre-load localStorage bootstrap & JS escaping
+        val secret = "s\"</script><tag>&'\\n"
+        val targetUrl = "http://127.0.0.1:9090/ui/"
+        val html = PowerLogic.buildPanelBootstrapHtml("http://127.0.0.1:9090", secret, targetUrl)
+        val setItemIdx = html.indexOf("localStorage.setItem(key")
+        val replaceIdx = html.indexOf("window.location.replace(")
+        check(setItemIdx > 0 && replaceIdx > setItemIdx, "bootstrap writes localStorage before navigating to panel URL")
+        check(!html.contains("</script><tag>"), "jsStringLiteral escapes </script> and HTML special chars")
+        check(html.contains("\\u003c/script\\u003e"), "script-closing sequence escaped with unicode")
+        println("  power optimizations: chart gating, heatmap indexing, root su gating, capture/stats dedupe, panel bootstrap")
     }
 }
