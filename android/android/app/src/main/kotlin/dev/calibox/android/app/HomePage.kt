@@ -515,6 +515,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
 
     override fun onEndpointChanged() {
         if (!activity.isActive(this)) return
+        if (!busy) refreshStatus()
         stopStreams()
         startStreams()
         loadCore()
@@ -547,7 +548,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     }
 
     private fun clearTraffic() {
+        val prevCoreLoaded = coreLoaded
         coreLoaded = false
+        if (lastStatus != null && PowerLogic.shouldRefreshRootStatusOnCoreChange(
+                lastStatus!!.vpn, busy, prevCoreLoaded, false
+            )
+        ) {
+            refreshStatus()
+        }
         for (view in arrayOf<TextView>(
             downRate!!,
             upRate!!,
@@ -596,8 +604,6 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         if (!coreLoaded && !coreLoading) loadCore()
     }
 
-    private var rootPollTick = 0
-
     internal fun onStatsFlagsChanged(flags: StatsControl.Flags) {
         connectionsStatsEnabled = flags.connections
         if (!coreLoaded) return
@@ -611,10 +617,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
 
     private fun pollConnections() {
         if (!activity.isActive(this)) return
-        if (!busy && lastStatus != null) {
-            if (lastStatus!!.vpn || !coreLoaded || ++rootPollTick % 2 == 0) {
-                refreshStatus()
-            }
+        if (PowerLogic.shouldPollDeployerStatus(lastStatus?.vpn == true, busy, lastStatus != null)) {
+            refreshStatus()
         }
         if (coreLoaded && !connectionsStatsEnabled) {
             connections?.setText(activity.getString(R.string.home_connections_off))
@@ -648,7 +652,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             Work { arrayOf<JSONObject>(api.json("/configs"), api.json("/version")) },
             Done { values: Array<JSONObject>? ->
                 coreLoading = false
+                val prevCoreLoaded = coreLoaded
                 coreLoaded = true
+                if (lastStatus != null && PowerLogic.shouldRefreshRootStatusOnCoreChange(
+                        lastStatus!!.vpn, busy, prevCoreLoaded, true
+                    )
+                ) {
+                    refreshStatus()
+                }
                 val config = values!![0]
                 val version = values[1]
                 bindConfig(config)
@@ -673,7 +684,14 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 Ui.setEnabled(checkNotNull(modes), true)
             }, Done { e: Exception ->
                 coreLoading = false
+                val prevCoreLoaded = coreLoaded
                 coreLoaded = false
+                if (lastStatus != null && PowerLogic.shouldRefreshRootStatusOnCoreChange(
+                        lastStatus!!.vpn, busy, prevCoreLoaded, false
+                    )
+                ) {
+                    refreshStatus()
+                }
                 bindWarnings(0)
                 coreKernel!!.set(
                     R.drawable.ic_error, R.color.app_error,

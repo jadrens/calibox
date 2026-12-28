@@ -79,9 +79,17 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
     private var capturedTotal = 0
     private var maxEntries = 1000
 
+    private data class PollResult(
+        val status: JSONObject,
+        val rawBody: String?,
+        val rows: ArrayList<CaptureRow>?,
+        val changed: Boolean
+    )
+
     private var bindingSwitches = false
     private var paused = false
     private var polling = false
+    private var lastRequestsBody: String? = null
 
     // Filter states
     private var searchQuery = ""
@@ -263,6 +271,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
     }
 
     override fun onEndpointChanged() {
+        lastRequestsBody = null
         if (activity.isActive(this)) pollNow()
     }
 
@@ -278,26 +287,70 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         activity.main.post(pollTask)
     }
 
+    private fun scheduleNextPoll() {
+        if (!activity.isActive(this)) return
+        activity.main.removeCallbacks(pollTask)
+        activity.main.postDelayed(pollTask, PowerLogic.capturePollDelayMs(captureEnabled))
+    }
+
     private fun poll() {
         if (!activity.isActive(this)) return
-        activity.main.postDelayed(pollTask, 1200)
-        if (paused || polling) return
+        if (paused || polling) {
+            scheduleNextPoll()
+            return
+        }
         polling = true
         val api = activity.api()
         val appCtx = activity.applicationContext
-        activity.async<Pair<JSONObject, ArrayList<CaptureRow>>>(
+        val prevBody = lastRequestsBody
+        val hadRows = allRows.isNotEmpty()
+        activity.async<PollResult>(
             Work {
                 val status = api.json("/capture/status")
-                val listObj = api.json("/capture/requests?limit=300")
-                val arr = listObj.optJSONArray("requests") ?: JSONArray()
-                status to parseRows(appCtx, arr)
+                val enabled = status.optBoolean("capture_enabled", false)
+                if (!PowerLogic.shouldFetchCaptureRequests(enabled)) {
+                    val shouldClear = hadRows && status.optInt("captured_count", 0) == 0
+                    PollResult(
+                        status = status,
+                        rawBody = if (shouldClear) null else prevBody,
+                        rows = if (shouldClear) ArrayList() else null,
+                        changed = shouldClear
+                    )
+                } else {
+                    val res = api.get("/capture/requests?limit=300")
+                    if (!res.ok()) throw java.io.IOException(res.error())
+                    val rawBody = res.body
+                    if (!PowerLogic.hasCaptureRequestsChanged(prevBody, rawBody)) {
+                        PollResult(status = status, rawBody = rawBody, rows = null, changed = false)
+                    } else {
+                        val arr = res.json().optJSONArray("requests") ?: JSONArray()
+                        PollResult(
+                            status = status,
+                            rawBody = rawBody,
+                            rows = parseRows(appCtx, arr),
+                            changed = true
+                        )
+                    }
+                }
             },
-            Done { (status, parsedRows) ->
+            Done { result ->
                 polling = false
-                bindStatus(status)
-                allRows.clear()
-                allRows.addAll(parsedRows)
-                applyFilters()
+                val prevEnabled = captureEnabled
+                val prevMitm = mitmEnabled
+                val prevTotal = capturedTotal
+                val prevMax = maxEntries
+                bindStatus(result.status)
+                lastRequestsBody = result.rawBody
+                if (result.changed && result.rows != null) {
+                    allRows.clear()
+                    allRows.addAll(result.rows)
+                    applyFilters()
+                } else if (prevEnabled != captureEnabled || prevMitm != mitmEnabled ||
+                    prevTotal != capturedTotal || prevMax != maxEntries
+                ) {
+                    updateSummaryAndEmpty()
+                }
+                scheduleNextPoll()
             },
             Done { _ ->
                 polling = false
@@ -305,6 +358,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                     emptyView?.text = activity.getString(R.string.stats_unreachable)
                     emptyView?.visibility = View.VISIBLE
                 }
+                scheduleNextPoll()
             }
         )
     }
@@ -529,6 +583,12 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
             visibleRows.add(r)
         }
 
+        updateSummaryAndEmpty()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun updateSummaryAndEmpty() {
+        val a = activity
         summaryText?.text = a.getString(
             R.string.capture_summary_line,
             visibleRows.size,
@@ -545,7 +605,6 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
         } else {
             emptyView?.visibility = View.GONE
         }
-        adapter.notifyDataSetChanged()
     }
 
     private fun patchCaptureStatus(nextCapture: Boolean?, nextMitm: Boolean?) {
@@ -582,6 +641,7 @@ internal class CapturePage(activity: MainActivity) : Page(activity) {
                 activity.async<Controller.Result>(
                     Work { api.send("DELETE", "/capture/requests", null) },
                     Done {
+                        lastRequestsBody = null
                         allRows.clear()
                         applyFilters()
                         pollNow()
