@@ -291,11 +291,41 @@ pub async fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     Ok(menu)
 }
 
+fn format_tray_tooltip(
+    language: Language,
+    run_state: &CoreRunState,
+    error: Option<&str>,
+) -> String {
+    let state_word = match run_state {
+        CoreRunState::Running => tr(language, "Running", &[]),
+        CoreRunState::Starting => tr(language, "Starting", &[]),
+        CoreRunState::Stopping => tr(language, "Stopping", &[]),
+        CoreRunState::Error => tr(language, "Failed", &[]),
+        CoreRunState::Stopped => tr(language, "Stopped", &[]),
+    };
+    match (run_state, error.map(str::trim).filter(|e| !e.is_empty())) {
+        (CoreRunState::Error, Some(detail)) => {
+            let first_line = detail.lines().next().unwrap_or(detail);
+            let clipped: String = first_line.chars().take(120).collect();
+            format!("Calibox — {state_word}: {clipped}")
+        }
+        _ => format!("Calibox — {state_word}"),
+    }
+}
+
+async fn current_tray_tooltip(app: &AppHandle) -> String {
+    let state = app.state::<AppState>();
+    let language = Language::from_setting(&state.settings.lock().await.language);
+    let status = state.core_status.lock().await.clone();
+    format_tray_tooltip(language, &status.state, status.error.as_deref())
+}
+
 pub async fn init_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = build_tray_menu(app).await?;
+    let tooltip = current_tray_tooltip(app).await;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("Calibox")
+        .tooltip(&tooltip)
         .on_menu_event(|app, event| {
             let id = event.id.0.clone();
             let handle = app.clone();
@@ -327,10 +357,12 @@ pub async fn rebuild_or_sync_tray(app: &AppHandle) {
         return;
     }
     let seq = TRAY_REBUILD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let tooltip = current_tray_tooltip(app).await;
     if let Ok(menu) = build_tray_menu(app).await {
         if TRAY_REBUILD_SEQ.load(Ordering::SeqCst) == seq {
             if let Some(tray) = app.tray_by_id(TRAY_ID) {
                 let _ = tray.set_menu(Some(menu));
+                let _ = tray.set_tooltip(Some(&tooltip));
             }
         }
     }
@@ -520,5 +552,23 @@ mod tests {
         assert!(seen
             .iter()
             .any(|e| e.starts_with("PUT /proxies/Proxy%20Group ")));
+    }
+
+    #[test]
+    fn format_tray_tooltip_reflects_localized_state_and_error_summary() {
+        let en = Language::from_setting("en-US");
+        assert_eq!(
+            format_tray_tooltip(en, &CoreRunState::Running, None),
+            "Calibox — Running"
+        );
+        assert_eq!(
+            format_tray_tooltip(en, &CoreRunState::Error, Some("bind failed\nextra line")),
+            "Calibox — Failed: bind failed"
+        );
+
+        let zh = Language::from_setting("zh-CN");
+        let zh_tip = format_tray_tooltip(zh, &CoreRunState::Stopped, None);
+        assert!(zh_tip.starts_with("Calibox — "));
+        assert_ne!(zh_tip, "Calibox — Stopped");
     }
 }

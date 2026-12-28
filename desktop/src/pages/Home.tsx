@@ -1,12 +1,11 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { ChevronRight, Copy, RefreshCw } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
-import { NodeSheet } from '~/components/NodeSheet';
 import { Button, Page, Select, Spinner } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
@@ -33,7 +32,15 @@ import {
   resolveDelay,
 } from '~/utils/format';
 import { parseGroupName } from '~/utils/relayNames';
-import { importFile } from './Profiles';
+
+let nodeSheetPromise: Promise<{ default: typeof import('~/components/NodeSheet').NodeSheet }> | null = null;
+
+export function preloadNodeSheet() {
+  nodeSheetPromise ??= import('~/components/NodeSheet').then((m) => ({ default: m.NodeSheet }));
+  return nodeSheetPromise;
+}
+
+const LazyNodeSheet = lazy(preloadNodeSheet);
 
 function ProfileSelect() {
   const { t } = useI18n();
@@ -112,7 +119,7 @@ function FirstRun() {
         </small>
       )}
       <div className="row">
-        <Button disabled={busy} onClick={() => void add(() => importFile(true))}>
+        <Button disabled={busy} onClick={() => void add(() => tauriApi.importLocalProfileFromDialog(true))}>
           {t('Open a file')}
         </Button>
         <Button kind="quiet" onClick={() => setTab('profiles')}>
@@ -245,6 +252,11 @@ function QuickGroups() {
   const nodes = useNodes();
   const [open, setOpen] = useState<string | null>(null);
   const proxies = nodes.proxies ?? {};
+  useEffect(() => {
+    if (nodes.groups.length === 0) return;
+    const timer = window.setTimeout(() => void preloadNodeSheet(), 120);
+    return () => window.clearTimeout(timer);
+  }, [nodes.groups.length]);
   return (
     <section className="card">
       <div className="subhead">{t('Groups')}</div>
@@ -257,6 +269,8 @@ function QuickGroups() {
             key={g.name}
             type="button"
             className="quick"
+            onPointerEnter={() => void preloadNodeSheet()}
+            onFocus={() => void preloadNodeSheet()}
             onClick={() => setOpen(g.name)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -274,7 +288,9 @@ function QuickGroups() {
           </button>
         );
       })}
-      <AnimatePresence>{open && <NodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>{open && <LazyNodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
+      </Suspense>
     </section>
   );
 }

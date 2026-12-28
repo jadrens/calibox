@@ -1,5 +1,8 @@
 import { plugin } from 'bun';
 import { readFileSync } from 'node:fs';
+import { ensureLanguage } from '~/i18n';
+
+await ensureLanguage('zh-CN');
 
 // Polyfill Vite's compile-time `import.meta.glob(...)` when running under `bun test`
 // without altering Vite's production AST transform in `NodeName.tsx`.

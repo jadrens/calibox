@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
 import { Button, CoreStopped, Empty, Page, SearchBox, Segmented, Tabs } from '~/components/ui';
@@ -7,7 +7,15 @@ import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
 import type { StatsBucket, StatsKind, StatsResponse, StatsScope, UserAccountStats } from '~/types/calibox';
 import { formatBytes, quotaBarColor } from '~/utils/format';
-import { StatsHistory } from './StatsHistory';
+
+let statsHistoryPromise: Promise<{ default: typeof import('./StatsHistory').StatsHistory }> | null = null;
+
+export function preloadStatsHistory() {
+  statsHistoryPromise ??= import('./StatsHistory').then((m) => ({ default: m.StatsHistory }));
+  return statsHistoryPromise;
+}
+
+const LazyStatsHistory = lazy(preloadStatsHistory);
 
 export function useKindOptions(): { value: StatsKind; label: string }[] {
   const { t } = useI18n();
@@ -42,6 +50,10 @@ export function StatsPage() {
     if (s) setStats(s);
     setUsers(u.users ?? {});
   }, [api, running, scope]);
+  useEffect(() => {
+    if (!running) return;
+    void preloadStatsHistory();
+  }, [running]);
   useEffect(() => {
     if (!running || !visible) return;
     void load();
@@ -126,7 +138,9 @@ export function StatsPage() {
         )}
       </div>
       {mode === 'history' ? (
-        <StatsHistory scope={scope} startedAt={stats?.startedAt} search={search} />
+        <Suspense fallback={null}>
+          <LazyStatsHistory scope={scope} startedAt={stats?.startedAt} search={search} />
+        </Suspense>
       ) : (
         <>
           <Tabs value={kind} onChange={setKind} options={kinds} />

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { preloadTab, shouldSurfaceRuntimeCoreFailure } from '~/app/AppShell';
 import { NAV } from '~/app/Sidebar';
+import { preloadNodeSheet } from '~/pages/Home';
+import { preloadStatsHistory } from '~/pages/Stats';
 import { computeThemeTokens } from '~/styles/palette';
 
 const DESKTOP_ROOT = resolve(import.meta.dir, '../..');
@@ -182,5 +185,80 @@ describe('Codebase architecture, dead-file, and CSS token contracts', () => {
       .filter((f) => conflictRe.test(readFileSync(f, 'utf8')))
       .map((f) => relative(DESKTOP_ROOT, f));
     expect(conflicted).toEqual([]);
+  });
+
+  it('keeps entry static import graph free of locale JSONs, lazy pages, and drawers while preloading cleanly', async () => {
+    const extractStaticImports = (src: string): string[] => {
+      const specs: string[] = [];
+      for (const match of src.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) specs.push(match[1]);
+      for (const match of src.matchAll(/\bimport\s+['"]([^'"]+)['"]/g)) specs.push(match[1]);
+      return specs;
+    };
+    const resolveWithJson = (fromFile: string, spec: string): string | null => {
+      const resolved = resolveModule(fromFile, spec);
+      if (resolved) return resolved;
+      const base = spec.startsWith('~/')
+        ? join(SRC_ROOT, spec.slice(2))
+        : spec.startsWith('.')
+          ? resolve(dirname(fromFile), spec)
+          : null;
+      return base && existsSync(`${base}.json`) ? `${base}.json` : base && existsSync(base) ? base : null;
+    };
+
+    const eager = new Set<string>();
+    const queue = [join(SRC_ROOT, 'main.tsx')];
+    while (queue.length > 0) {
+      const cur = queue.pop()!;
+      if (eager.has(cur)) continue;
+      eager.add(cur);
+      if (!cur.endsWith('.ts') && !cur.endsWith('.tsx')) continue;
+      for (const spec of extractStaticImports(readFileSync(cur, 'utf8'))) {
+        const next = resolveWithJson(cur, spec);
+        if (next && !eager.has(next)) queue.push(next);
+      }
+    }
+
+    const eagerRel = [...eager].map((f) => relative(SRC_ROOT, f));
+    expect(eagerRel.filter((f) => f.startsWith('locales/'))).toEqual([]);
+    expect(eagerRel).not.toContain('pages/Profiles.tsx');
+    expect(eagerRel).not.toContain('pages/Nodes.tsx');
+    expect(eagerRel).not.toContain('pages/Stats.tsx');
+    expect(eagerRel).not.toContain('pages/StatsHistory.tsx');
+    expect(eagerRel).not.toContain('components/NodeSheet.tsx');
+
+    for (const { id } of NAV) {
+      const first = preloadTab(id);
+      expect(preloadTab(id)).toBe(first);
+      const loaded = (await first) as { default?: unknown };
+      expect(typeof loaded.default).toBe('function');
+    }
+    expect(typeof (await preloadNodeSheet()).default).toBe('function');
+    expect(typeof (await preloadStatsHistory()).default).toBe('function');
+  });
+
+  it('surfaces runtime core crash alerts only after unexpected exit from a running session', () => {
+    // Cold-start failure: handled inline by the Start action, no duplicate runtime crash alert
+    let state = shouldSurfaceRuntimeCoreFailure(false, { state: 'starting', error: null });
+    expect(state).toEqual({ nextWasRunning: false, alertError: null });
+    state = shouldSurfaceRuntimeCoreFailure(state.nextWasRunning, { state: 'error', error: 'bad yaml' });
+    expect(state).toEqual({ nextWasRunning: false, alertError: null });
+
+    // Running session crashes, enters stepped backoff ('starting'), then exhausts retries ('error')
+    state = shouldSurfaceRuntimeCoreFailure(false, { state: 'running', error: null });
+    expect(state).toEqual({ nextWasRunning: true, alertError: null });
+    state = shouldSurfaceRuntimeCoreFailure(state.nextWasRunning, { state: 'starting', error: null });
+    expect(state).toEqual({ nextWasRunning: true, alertError: null });
+    state = shouldSurfaceRuntimeCoreFailure(state.nextWasRunning, {
+      state: 'error',
+      error: 'auto-restart failed after 3 attempts',
+    });
+    expect(state).toEqual({
+      nextWasRunning: false,
+      alertError: 'auto-restart failed after 3 attempts',
+    });
+
+    // Intentional stop clears wasRunning so subsequent manual start errors do not false-trigger
+    state = shouldSurfaceRuntimeCoreFailure(true, { state: 'stopping', error: null });
+    expect(state).toEqual({ nextWasRunning: false, alertError: null });
   });
 });

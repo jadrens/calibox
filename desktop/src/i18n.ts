@@ -1,9 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { useMemo } from 'react';
-import ja from '~/locales/ja.json';
-import ru from '~/locales/ru.json';
-import zhCN from '~/locales/zh-CN.json';
-import zhTW from '~/locales/zh-TW.json';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { appSettingsAtom } from '~/store/app';
 
 /** Translates an English text. `{0}`, `{1}`… stand for the arguments. */
@@ -19,8 +15,29 @@ export const LANGUAGES = [
 
 export type Language = (typeof LANGUAGES)[number]['id'];
 
+type Catalog = Record<string, string>;
+
+const LOADERS: Partial<Record<Language, () => Promise<{ default: Catalog }>>> = {
+  'zh-CN': () => import('~/locales/zh-CN.json'),
+  'zh-TW': () => import('~/locales/zh-TW.json'),
+  ja: () => import('~/locales/ja.json'),
+  ru: () => import('~/locales/ru.json'),
+};
+
 /** The desktop backend reads the same files. The keys are the English texts. */
-const CATALOGS: Partial<Record<Language, Record<string, string>>> = { 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ru };
+const CATALOGS: Partial<Record<Language, Catalog>> = {};
+const IN_FLIGHT = new Map<Language, Promise<void>>();
+const listeners = new Set<() => void>();
+let catalogRevision = 0;
+
+function subscribeCatalog(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getCatalogRevision(): number {
+  return catalogRevision;
+}
 
 /** Marks a text that is translated later. */
 export const msg = (text: string): string => text;
@@ -37,6 +54,30 @@ export function resolveLanguage(setting: string, system: readonly string[] = nav
 
 const translators = new Map<Language, Translate>();
 
+export function isLanguageLoaded(lang: Language): boolean {
+  return lang === 'en-US' || Boolean(CATALOGS[lang]);
+}
+
+export function ensureLanguage(lang: Language): Promise<void> {
+  if (isLanguageLoaded(lang)) return Promise.resolve();
+  const pending = IN_FLIGHT.get(lang);
+  if (pending) return pending;
+  const loader = LOADERS[lang];
+  if (!loader) return Promise.resolve();
+  const job = loader()
+    .then((mod) => {
+      CATALOGS[lang] = mod.default;
+      translators.delete(lang);
+      catalogRevision += 1;
+      for (const listener of listeners) listener();
+    })
+    .finally(() => {
+      IN_FLIGHT.delete(lang);
+    });
+  IN_FLIGHT.set(lang, job);
+  return job;
+}
+
 export function translator(lang: Language): Translate {
   const known = translators.get(lang);
   if (known) return known;
@@ -49,5 +90,12 @@ export function translator(lang: Language): Translate {
 
 export function useI18n(): { lang: Language; t: Translate } {
   const lang = resolveLanguage(useAtomValue(appSettingsAtom).language);
-  return useMemo(() => ({ lang, t: translator(lang) }), [lang]);
+  const revision = useSyncExternalStore(subscribeCatalog, getCatalogRevision, getCatalogRevision);
+  useEffect(() => {
+    void ensureLanguage(lang);
+  }, [lang]);
+  return useMemo(() => {
+    void revision;
+    return { lang, t: translator(lang) };
+  }, [lang, revision]);
 }
