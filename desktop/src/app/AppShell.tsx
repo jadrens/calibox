@@ -140,9 +140,11 @@ function useBackendState(selectTab: (tab: AppTab) => void) {
 
   const loadProfiles = () => tauriApi.listProfiles().then((list) => setProfiles(list ?? []), () => setProfiles((prev) => prev ?? []));
   const loadStatus = () => tauriApi.getCoreStatus().then(applyCoreStatus, () => {});
+  const loadGeodata = () => tauriApi.getGeodataDownload().then(setGeodata, () => {});
   useRefresh(() => {
     void loadProfiles();
     void loadStatus();
+    void loadGeodata();
   });
 
   useEffect(() => {
@@ -186,6 +188,7 @@ function useBackendState(selectTab: (tab: AppTab) => void) {
       if (!disposed) setSettings(next);
     }, () => {});
     void loadStatus();
+    void loadGeodata();
     void loadProfiles();
     void tauriApi.getSystemProxyStatus().then(setProxy, () => {});
     void tauriApi.getTunStatus().then(setTun, () => {});

@@ -321,6 +321,86 @@ void test_prepare_profile_stamp_cache() {
     rmdir(dir);
 }
 
+void test_geo_download_parsing_and_daemon_status() {
+    const auto dl0 = parse_geo_download_line(
+        "2026-12-28T00:00:00Z  INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=0 total=0\n");
+    assert(dl0.has_value());
+    assert(dl0->file == "geosite.dat");
+    assert(dl0->received == 0);
+    assert(dl0->total == 0);
+
+    const auto dl1 = parse_geo_download_line(
+        "2026-12-28T00:00:02Z INFO calibox::upgrade: downloading a missing database file=\"geoip.dat\" received=5242880 total=12582912\r\n");
+    assert(dl1.has_value());
+    assert(dl1->file == "geoip.dat");
+    assert(dl1->received == 5242880ULL);
+    assert(dl1->total == 12582912ULL);
+
+    assert(!parse_geo_download_line("INFO calibox::upgrade: database installed file=\"geosite.dat\"").has_value());
+    assert(!parse_geo_download_line("downloading a missing database received=10 total=20").has_value());
+
+    const auto inst = parse_geo_installed_line(
+        "2026-12-28T00:00:04Z INFO calibox::upgrade: database installed file=\"geosite.dat\"\n");
+    assert(inst.has_value() && *inst == "geosite.dat");
+    assert(!parse_geo_installed_line("unrelated log line").has_value());
+
+    // Stream chunk ingestion across partial lines and status JSON serialization
+    Daemon d;
+    std::string partial;
+    bool saw = false;
+    d.preparing = true;
+    d.ingest_geo_log_chunk(
+        partial,
+        "2026-12-28T00:00:01Z INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=1024",
+        &saw);
+    assert(!saw && !d.geo_download.has_value());
+
+    d.ingest_geo_log_chunk(partial, " total=4096\n", &saw);
+    assert(saw && d.geo_download.has_value());
+    assert(d.geo_download->file == "geosite.dat");
+    assert(d.geo_download->received == 1024);
+    assert(d.geo_download->total == 4096);
+
+    const Json st1 = Json::parse(d.status());
+    assert(st1["running"] == true);
+    assert(st1["core_running"] == false);
+    assert(st1["preparing"] == true);
+    assert(st1["geo_download"]["file"] == "geosite.dat");
+    assert(st1["geo_download"]["received"] == 1024);
+    assert(st1["geo_download"]["total"] == 4096);
+
+    // Completion line clears geo_download
+    d.ingest_geo_log_chunk(
+        partial,
+        "2026-12-28T00:00:02Z INFO calibox::upgrade: database installed file=\"geosite.dat\"\n");
+    assert(!d.geo_download.has_value());
+    d.preparing = false;
+    const Json st2 = Json::parse(d.status());
+    assert(st2["preparing"] == false);
+    assert(!st2.contains("geo_download"));
+
+    // Runtime core log tail scanning picks up post-fork geo downloads
+    const std::string log_path = write_temp_yaml("initial boot line\n");
+    struct stat lst {};
+    assert(stat(log_path.c_str(), &lst) == 0);
+    d.core_pid = 12345;
+    d.core_log_scan_offset = lst.st_size;
+    d.core_spawned_at = Clock::now();
+    {
+        std::ofstream out(log_path, std::ios::app);
+        out << "2026-12-28T00:00:03Z INFO calibox::upgrade: downloading a missing database file=\"ASN.mmdb\" received=2048 total=8192\n";
+    }
+    d.refresh_core_startup_geo(log_path.c_str());
+    assert(d.geo_download.has_value() && d.geo_download->file == "ASN.mmdb");
+    {
+        std::ofstream out(log_path, std::ios::app);
+        out << "2026-12-28T00:00:04Z INFO calibox::upgrade: database installed file=\"ASN.mmdb\"\n";
+    }
+    d.refresh_core_startup_geo(log_path.c_str());
+    assert(!d.geo_download.has_value());
+    unlink(log_path.c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -343,6 +423,7 @@ int main() {
     test_parse_profile_options();
     test_event_loop_timeouts_and_inotify();
     test_prepare_profile_stamp_cache();
+    test_geo_download_parsing_and_daemon_status();
     std::puts("  caliboxd C++17 unit tests passed");
     return 0;
 }

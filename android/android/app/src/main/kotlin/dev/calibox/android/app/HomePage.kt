@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.animation.OvershootInterpolator
 import android.widget.*
+import dev.calibox.android.GeoDownload
 import dev.calibox.android.Lang
 import dev.calibox.android.R
 import dev.calibox.android.VpnCore
@@ -864,14 +865,30 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
     fun onCoreStarting(vpn: kotlin.Boolean, withTun: kotlin.Boolean = false) {
         if (busy) return
         busy = true
+        val activeGeo = activity.currentDownload
         statusText!!.setText(R.string.status_starting)
-        statusDetail!!.setText("")
-        hero?.setStatus(activity.getString(R.string.home_status_starting_short), R.color.app_warn, null)
+        statusDetail!!.setText(activeGeo?.text() ?: "")
+        hero?.setStatus(activity.getString(R.string.home_status_starting_short), R.color.app_warn, activeGeo?.text())
         Ui.setEnabled(checkNotNull(tunSwitch), false)
         canStart = false
         bindFab()
         val action = if (vpn && !withTun) 2 else 0
         waitForState(reached(vpn, action), false, 0, fast = vpn)
+    }
+
+    internal fun onDownloadProgress(progress: GeoDownload?) {
+        val st = lastStatus
+        val startingState = busy || (st != null && (st.preparing || (st.daemonRunning && !st.coreRunning)))
+        if (!startingState) return
+        if (progress != null) {
+            val text = progress.text()
+            statusText?.setText(R.string.status_starting)
+            statusDetail?.setText(text)
+            hero?.setStatus(activity.getString(R.string.home_status_starting_short), R.color.app_warn, text)
+        } else if (busy) {
+            statusDetail?.setText("")
+            hero?.setStatus(activity.getString(R.string.home_status_starting_short), R.color.app_warn, null)
+        }
     }
 
     private fun applyCardStyle() {
@@ -919,11 +936,13 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             setupButton!!.setText(R.string.home_go_install)
             setupButton!!.setVisibility(View.VISIBLE)
         } else if (status.daemonRunning) {
+            if (status.geoDownload != null) activity.showDownload(status.geoDownload)
+            else if (activity.downloading) activity.showDownload(null)
             color = if (!status.coreRunning) R.color.app_warn
             else if (tunOn) R.color.app_good else R.color.app_on_surface_variant
             statusText!!.setText(
                 if (!status.coreRunning)
-                    R.string.status_kernel_down
+                    if (status.preparing || status.geoDownload != null) R.string.status_starting else R.string.status_kernel_down
                 else if (tunOn)
                     R.string.status_tun_on
                 else
@@ -932,8 +951,9 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             detail = if (status.coreRunning)
                 activity.getString(R.string.status_core_pid, status.corePid)
             else
-                activity.getString(R.string.status_waiting_kernel)
+                status.geoDownload?.text() ?: activity.getString(R.string.status_waiting_kernel)
         } else {
+            if (activity.downloading) activity.showDownload(null)
             color = R.color.app_on_surface_variant
             statusText!!.setText(R.string.status_stopped)
             detail = activity.getString(
@@ -979,6 +999,10 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
             statusText!!.setText(R.string.status_not_installed)
             detail = activity.getString(R.string.vpn_no_kernel)
         } else if (status.daemonRunning) {
+            if (status.coreRunning && activity.downloading) activity.showDownload(null)
+            else if (!status.coreRunning && status.geoDownload != null && !activity.downloading) {
+                activity.showDownload(status.geoDownload)
+            }
             color = if (!status.coreRunning) R.color.app_warn
             else if (status.vpnTun) R.color.app_good else R.color.app_on_surface_variant
             statusText!!.setText(
@@ -989,9 +1013,10 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 else
                     R.string.status_vpn_off
             )
-            detail = if (!status.coreRunning) ""
+            detail = if (!status.coreRunning) (status.geoDownload ?: activity.currentDownload)?.text() ?: ""
             else activity.getString(if (status.vpnTun) R.string.status_vpn_detail else R.string.status_vpn_off_detail)
         } else if (!status.vpnError.isEmpty()) {
+            if (activity.downloading) activity.showDownload(null)
             color = R.color.app_error
             statusText!!.setText(R.string.vpn_failed)
             detail = status.vpnError
@@ -1259,6 +1284,15 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
                 },
                 Done { snap: PollSnapshot? ->
                     val status = snap!!.status
+                    if (!status.vpn) {
+                        if (status.geoDownload != null || activity.downloading) {
+                            activity.showDownload(status.geoDownload)
+                        }
+                    } else if (status.geoDownload != null) {
+                        activity.showDownload(status.geoDownload)
+                    } else if (status.coreRunning && activity.downloading) {
+                        activity.showDownload(null)
+                    }
                     val stillDown = throughStop && status.daemonRunning && attempt < 10
                     val coreApiPending = !status.vpn && status.daemonRunning && status.coreRunning
                             && snap.config == null && attempt < maxAttempts - 3

@@ -13,7 +13,8 @@ internal object AndroidStartRegressionTests {
         profileCheckCacheTests()
         memoryTrimPolicyTests()
         dozePolicyTests()
-        println("  android-start regressions: StatusMonitorPolicy, ProfileCheckCache, MemoryTrimPolicy, DozePolicy")
+        geoDownloadStateTests()
+        println("  android-start regressions: StatusMonitorPolicy, ProfileCheckCache, MemoryTrimPolicy, DozePolicy, GeoDownloadState")
     }
 
     private fun statusMonitorPolicyTests() {
@@ -221,5 +222,75 @@ internal object AndroidStartRegressionTests {
         policy.onDeviceIdleChanged(nowIdle = true, nowElapsedMs = 25_000L, coreReady = false)
         val notReadyExit = policy.onDeviceIdleChanged(nowIdle = false, nowElapsedMs = 30_000L, coreReady = false)
         check(notReadyExit.exitedDoze && !notReadyExit.triggerNetworkRecovery, "exit with core not ready skips recovery")
+    }
+
+    private fun geoDownloadStateTests() {
+        val connecting = GeoDownloadState.parseDownloadLine(
+            "2026-12-28T00:00:00Z  INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=0 total=0"
+        )
+        check(
+            connecting == GeoDownloadState.Record("geosite.dat", 0L, 0L),
+            "parse connecting geosite.dat line"
+        )
+        check(
+            GeoDownloadState.formatDetail(0L, 0L, { "${it}B" }, "Connecting…") == "Connecting…",
+            "received=0 displays connecting hint"
+        )
+        check(
+            GeoDownloadState.formatDetail(5_000_000L, 10_000_000L, { "${it / 1_000_000}MB" }, "Connecting…") == "5MB / 10MB (50%)",
+            "determinate download displays bytes and percentage"
+        )
+        check(
+            GeoDownloadState.formatDetail(2_000_000L, 0L, { "${it / 1_000_000}MB" }, "Connecting…") == "2MB",
+            "unknown total displays received bytes without percentage"
+        )
+        check(
+            GeoDownloadState.parseInstalledLine(
+                "2026-12-28T00:00:04Z INFO calibox::upgrade: database installed file=\"geosite.dat\""
+            ) == "geosite.dat",
+            "parse database installed line"
+        )
+
+        // Daemon JSON status parsing
+        val parsedDaemon = GeoDownloadState.parseDaemonStatus(
+            """{"running":true,"core_running":false,"core_pid":0,"preparing":true,"geo_download":{"file":"geoip.dat","received":1048576,"total":4194304}}"""
+        )
+        check(
+            parsedDaemon.preparing && parsedDaemon.download == GeoDownloadState.Record("geoip.dat", 1048576L, 4194304L),
+            "parse caliboxd status geo_download payload"
+        )
+        val idleDaemon = GeoDownloadState.parseDaemonStatus("""{"running":true,"core_running":true,"core_pid":888,"preparing":false}""")
+        check(!idleDaemon.preparing && idleDaemon.download == null, "idle caliboxd status has no geo_download")
+
+        // Cross-process snapshot write/read/TTL expiry & incremental log tail scan
+        val tmp = Files.createTempDirectory("calibox-geo-state-").toFile()
+        try {
+            val snap = File(tmp, "geo_download.json")
+            val rec = GeoDownloadState.Record("geosite.dat", 2048L, 8192L)
+            GeoDownloadState.writeSnapshot(snap, rec, nowMs = 10_000L)
+            check(GeoDownloadState.readSnapshot(snap, nowMs = 50_000L) == rec, "fresh snapshot restores active download")
+            check(GeoDownloadState.readSnapshot(snap, nowMs = 150_000L) == null, "expired snapshot is ignored and cleaned up")
+            check(!snap.exists(), "expired snapshot file deleted")
+
+            val log = File(tmp, "calibox.log").apply { writeText("boot\n") }
+            var offset = log.length()
+            log.appendText("2026-12-28T00:00:01Z INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=1024")
+            val partialScan = GeoDownloadState.scanLogTail(log, offset)
+            check(!partialScan.hasUpdate && partialScan.nextOffset == offset, "partial line waits for newline")
+
+            log.appendText(" total=2048\n")
+            val dlScan = GeoDownloadState.scanLogTail(log, offset)
+            offset = dlScan.nextOffset
+            check(
+                dlScan.hasUpdate && dlScan.sawActivity && dlScan.latest == GeoDownloadState.Record("geosite.dat", 1024L, 2048L),
+                "completed line emits download record"
+            )
+
+            log.appendText("2026-12-28T00:00:02Z INFO calibox::upgrade: database installed file=\"geosite.dat\"\n")
+            val doneScan = GeoDownloadState.scanLogTail(log, offset)
+            check(doneScan.hasUpdate && doneScan.sawActivity && doneScan.latest == null, "installed line clears active download")
+        } finally {
+            tmp.deleteRecursively()
+        }
     }
 }

@@ -5,7 +5,16 @@ import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, ty
 import { createPortal } from 'react-dom';
 import { useCore } from '~/app/useCore';
 import { useI18n } from '~/i18n';
-import { confirmAtom, dismissToast, geodataDownloadAtom, toastsAtom } from '~/store/app';
+import {
+  activeTabAtom,
+  confirmAtom,
+  coreStatusAtom,
+  dismissToast,
+  geodataDownloadAtom,
+  profilesAtom,
+  toastsAtom,
+} from '~/store/app';
+import type { GeodataDownload } from '~/types/ipc';
 import { formatBytes } from '~/utils/format';
 
 const layers: Array<() => void> = [];
@@ -407,14 +416,55 @@ export function Menu({ menu, onClose }: { menu: MenuState | null; onClose: () =>
   return createPortal(<AnimatePresence>{menu && <MenuBox menu={menu} onClose={onClose} />}</AnimatePresence>, document.body);
 }
 
+export function GeodataProgressView({
+  geodata,
+  className = 'toast-download',
+}: {
+  geodata: GeodataDownload;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const percent =
+    geodata.total > 0 ? Math.min(100, Math.round((geodata.received / geodata.total) * 100)) : null;
+  return (
+    <div className={className}>
+      <div className="geodata-progress-head">
+        <span>{t('Downloading rule database {0}', geodata.name)}</span>
+        {percent !== null && <span className="num">{percent}%</span>}
+      </div>
+      <div
+        className="progress"
+        role="progressbar"
+        aria-label={geodata.name}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+      >
+        <i style={percent !== null ? { width: `${percent}%` } : undefined} />
+      </div>
+      <small>
+        {geodata.received > 0
+          ? formatBytes(geodata.received) + (geodata.total > 0 ? ` / ${formatBytes(geodata.total)}` : '')
+          : t('Connecting…')}
+      </small>
+    </div>
+  );
+}
+
 export function ToastHost() {
   const { t } = useI18n();
   const toasts = useAtomValue(toastsAtom);
   const geodata = useAtomValue(geodataDownloadAtom);
+  const tab = useAtomValue(activeTabAtom);
+  const coreState = useAtomValue(coreStatusAtom).state;
+  const profiles = useAtomValue(profilesAtom);
+  const inlineOnHome =
+    tab === 'overview' && coreState !== 'running' && coreState !== 'error' && (profiles?.length ?? 0) > 0;
+  const showGeodataToast = Boolean(geodata && !inlineOnHome);
   return (
     <div className="toasts" aria-live="polite">
       <AnimatePresence mode="popLayout">
-        {geodata && (
+        {showGeodataToast && geodata && (
           <motion.div
             key="geodata"
             layout
@@ -424,24 +474,7 @@ export function ToastHost() {
             exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
           >
             <Download size={17} />
-            <div className="toast-download">
-              <span>{t('Downloading rule database {0}', geodata.name)}</span>
-              <div
-                className="progress"
-                role="progressbar"
-                aria-label={geodata.name}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={geodata.total ? Math.round((geodata.received / geodata.total) * 100) : undefined}
-              >
-                <i style={geodata.total ? { width: `${Math.min(100, (geodata.received / geodata.total) * 100)}%` } : undefined} />
-              </div>
-              <small>
-                {geodata.received > 0
-                  ? formatBytes(geodata.received) + (geodata.total ? ` / ${formatBytes(geodata.total)}` : '')
-                  : t('Connecting…')}
-              </small>
-            </div>
+            <GeodataProgressView geodata={geodata} />
           </motion.div>
         )}
         {toasts.map((toast) => (

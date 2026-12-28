@@ -279,6 +279,8 @@ class MainActivity : Activity() {
     /** While the core downloads a database for the rules, starting it takes longer. */
     var downloading: Boolean = false
         private set
+    internal var currentDownload: GeoDownload? = null
+        private set
     private var downloadBar: View? = null
     private var downloadText: TextView? = null
     private var downloadProgress: ProgressBar? = null
@@ -303,13 +305,17 @@ class MainActivity : Activity() {
         return bar
     }
 
-    private fun showDownload(progress: GeoDownload?) {
+    internal fun showDownload(progress: GeoDownload?) {
+        currentDownload = progress
         downloading = progress != null
         downloadBar?.visibility = if (progress != null) View.VISIBLE else View.GONE
-        if (progress == null) return
-        downloadText?.text = progress.text()
-        downloadProgress?.isIndeterminate = progress.total <= 0
-        if (progress.total > 0) downloadProgress?.progress = (progress.received * 1000 / progress.total).toInt()
+        if (progress != null) {
+            downloadText?.text = progress.text()
+            val permille = progress.permille()
+            downloadProgress?.isIndeterminate = permille == null
+            if (permille != null) downloadProgress?.progress = permille
+        }
+        home?.onDownloadProgress(progress)
     }
 
     @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -319,6 +325,10 @@ class MainActivity : Activity() {
         val filter = android.content.IntentFilter(GeoDownload.ACTION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloads, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(downloads, filter)
+        async<GeoDownload?>(
+            Work { GeoDownload.current(this) ?: Deployer.currentStatus(this).geoDownload },
+            Done { initial -> if (resumed && initial != null) showDownload(initial) }
+        )
         if (current >= 0) pages[current].onShow()
         main.removeCallbacks(statusPoll)
         main.post(statusPoll)
@@ -743,8 +753,24 @@ class MainActivity : Activity() {
             val api = api()
             async<Array<JSONObject>?>(
                 Work { arrayOf<JSONObject>(api.json("/version"), api.json("/configs")) },
-                Done { values: Array<JSONObject>? -> showCore(values!![0], values[1]) },
-                Done { e: Exception -> setControllerSubtitle(false, getString(R.string.home_subtitle_disconnected)) })
+                Done { values: Array<JSONObject>? ->
+                    if (downloading && !VpnCore.vpnMode(this)) showDownload(null)
+                    showCore(values!![0], values[1])
+                },
+                Done { _: Exception ->
+                    async<GeoDownload?>(
+                        Work { Deployer.currentStatus(this).geoDownload },
+                        Done { geo ->
+                            if (geo != null) {
+                                showDownload(geo)
+                                setControllerSubtitle(false, geo.text(), R.color.app_warn)
+                            } else {
+                                if (!VpnCore.vpnMode(this) && downloading) showDownload(null)
+                                setControllerSubtitle(false, getString(R.string.home_subtitle_disconnected))
+                            }
+                        }
+                    )
+                })
         })
         main.postDelayed(statusPoll, 5000)
     }

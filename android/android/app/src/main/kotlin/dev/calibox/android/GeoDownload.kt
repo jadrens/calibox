@@ -3,13 +3,38 @@ package dev.calibox.android
 import android.content.Context
 import android.content.Intent
 import dev.calibox.android.app.Ui
+import java.io.File
 
-/** How far the core is with a database that the rules need, read from its log. */
+/** How far the core is with a database that the rules need, read from its log or daemon status. */
 class GeoDownload(val file: String, val received: Long, val total: Long) {
+    fun percent(): Int? = GeoDownloadState.percent(received, total)
+
+    fun permille(): Int? = GeoDownloadState.permille(received, total)
+
     fun text(): String {
-        val size = if (total > 0) " / " + Ui.bytes(total) else ""
-        val bytes = if (received > 0) Ui.bytes(received) + size else ""
-        return Lang.text(R.string.geo_downloading, file, bytes).trim()
+        val detail = GeoDownloadState.formatDetail(
+            received,
+            total,
+            { Ui.bytes(it) },
+            Lang.text(R.string.profile_stage_connecting)
+        )
+        return Lang.text(R.string.geo_downloading, file, detail).trim()
+    }
+
+    internal fun toRecord(): GeoDownloadState.Record =
+        GeoDownloadState.Record(file, received, total)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is GeoDownload) return false
+        return file == other.file && received == other.received && total == other.total
+    }
+
+    override fun hashCode(): Int {
+        var result = file.hashCode()
+        result = 31 * result + received.hashCode()
+        result = 31 * result + total.hashCode()
+        return result
     }
 
     companion object {
@@ -17,29 +42,43 @@ class GeoDownload(val file: String, val received: Long, val total: Long) {
         private const val FILE = "file"
         private const val RECEIVED = "received"
         private const val TOTAL = "total"
+        private const val SNAPSHOT_NAME = "geo_download.json"
 
         /** For the VPN service, which prepares the profile in a process of its own. */
         @Volatile
         var listener: ((GeoDownload?) -> Unit)? = null
 
-        fun parse(line: String): GeoDownload? {
-            val fields = line.substringAfter("downloading a missing database ", "").trim().split(' ')
-            fun field(name: String): String? =
-                fields.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')?.trim('"')
-            return GeoDownload(
-                field(FILE) ?: return null,
-                field(RECEIVED)?.toLongOrNull() ?: 0,
-                field(TOTAL)?.toLongOrNull() ?: 0
-            )
+        internal fun fromRecord(record: GeoDownloadState.Record?): GeoDownload? =
+            record?.let { GeoDownload(it.file, it.received, it.total) }
+
+        fun parse(line: String): GeoDownload? =
+            fromRecord(GeoDownloadState.parseDownloadLine(line))
+
+        fun parseInstalled(line: String): String? =
+            GeoDownloadState.parseInstalledLine(line)
+
+        fun snapshotFile(context: Context): File =
+            File(VpnCore.dir(context), SNAPSHOT_NAME)
+
+        /** Active VPN-mode download recorded across `:service` and UI processes, if fresh. */
+        fun current(context: Context): GeoDownload? {
+            val file = snapshotFile(context)
+            if (!VpnCore.running(context)) {
+                file.delete()
+                return null
+            }
+            return fromRecord(GeoDownloadState.readSnapshot(file))
         }
 
         /** Tells the app window, whichever process this is. `null`: no download is running. */
         fun report(context: Context, progress: GeoDownload?) {
+            GeoDownloadState.writeSnapshot(snapshotFile(context), progress?.toRecord())
             listener?.invoke(progress)
             val intent = Intent(ACTION).setPackage(context.packageName)
             if (progress != null) {
                 intent.putExtra(FILE, progress.file)
-                    .putExtra(RECEIVED, progress.received).putExtra(TOTAL, progress.total)
+                    .putExtra(RECEIVED, progress.received)
+                    .putExtra(TOTAL, progress.total)
             }
             context.sendBroadcast(intent)
         }

@@ -1043,9 +1043,13 @@ object VpnCore {
                                 if (line.size() < 4096) line.write(buffer[i].toInt())
                                 continue
                             }
-                            GeoDownload.parse(line.toString("UTF-8"))?.let {
+                            val textLine = line.toString("UTF-8")
+                            val parsed = GeoDownload.parse(textLine)
+                            if (parsed != null) {
                                 downloading = true
-                                GeoDownload.report(context, it)
+                                GeoDownload.report(context, parsed)
+                            } else if (downloading && GeoDownload.parseInstalled(textLine) != null) {
+                                GeoDownload.report(context, null)
                             }
                             line.reset()
                         }

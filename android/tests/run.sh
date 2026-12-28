@@ -14,6 +14,7 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/CoreApi.kt" \
         "$sources/CoreReadiness.kt" \
         "$sources/DozePolicy.kt" \
+        "$sources/GeoDownloadState.kt" \
         "$sources/MemoryTrimPolicy.kt" \
         "$sources/ProfileCheckCache.kt" \
         "$sources/Routes.kt" \
