@@ -243,6 +243,84 @@ void test_event_loop_timeouts_and_inotify() {
     rmdir(dir);
 }
 
+void write_file(const std::string& path, const std::string& content) {
+    std::ofstream out(path, std::ios::trunc);
+    assert(static_cast<bool>(out));
+    out << content;
+    out.flush();
+    assert(static_cast<bool>(out));
+}
+
+void test_prepare_profile_stamp_cache() {
+    char dir_tmpl[] = "/tmp/caliboxd-prepstamp-XXXXXX";
+    char* dir = mkdtemp(dir_tmpl);
+    assert(dir != nullptr);
+    const std::string root(dir);
+    const std::string workdir = root + "/work";
+    assert(mkdir(workdir.c_str(), 0700) == 0);
+
+    const std::string profile = root + "/profile.yaml";
+    const std::string runtime = root + "/profile.yaml.runtime.yaml";
+    const std::string override_path = root + "/profile-override.yaml";
+    const std::string options_path = root + "/profile-options.json";
+    const std::string helper = root + "/profile-helper";
+    const std::string binary = root + "/calibox-core";
+    const std::string geoip = workdir + "/GeoIP.dat";
+    const std::string stamp_file = root + "/profile_prepare.stamp";
+
+    write_file(profile, "port: 7890\n");
+    write_file(runtime, "port: 7890\n");
+    write_file(options_path, "{}");
+    write_file(helper, "helper-v1");
+    write_file(binary, "core-v1");
+    write_file(geoip, "geoip-v1");
+
+    const std::string stamp1 = build_prepare_profile_stamp(
+            profile, override_path, options_path, helper, binary, workdir);
+    assert(!prepare_profile_cache_hit(stamp_file, runtime, stamp1));
+
+    assert(write_prepare_profile_stamp(stamp_file, runtime, stamp1));
+    assert(prepare_profile_cache_hit(stamp_file, runtime, stamp1));
+
+    // Missing or empty runtime file must invalidate cache hit even when stamp matches.
+    write_file(runtime, "");
+    assert(!prepare_profile_cache_hit(stamp_file, runtime, stamp1));
+    // The app writes the same file for VPN mode.
+    write_file(runtime, "port: 7890\ntun: {enable: true}\n");
+    assert(!prepare_profile_cache_hit(stamp_file, runtime, stamp1));
+    assert(write_prepare_profile_stamp(stamp_file, runtime, stamp1));
+    assert(prepare_profile_cache_hit(stamp_file, runtime, stamp1));
+
+    // Changing profile content (e.g. broken config) changes stamp -> cache miss.
+    write_file(profile, "port: broken_config_longer\n");
+    const std::string stamp_bad = build_prepare_profile_stamp(
+            profile, override_path, options_path, helper, binary, workdir);
+    assert(stamp_bad != stamp1);
+    assert(!prepare_profile_cache_hit(stamp_file, runtime, stamp_bad));
+
+    // Updating GEO data invalidates stamp.
+    write_file(geoip, "geoip-v2-updated-payload");
+    const std::string stamp_geo = build_prepare_profile_stamp(
+            profile, override_path, options_path, helper, binary, workdir);
+    assert(stamp_geo != stamp_bad);
+
+    // Updating kernel binary invalidates stamp.
+    write_file(binary, "core-v2-upgraded");
+    const std::string stamp_bin = build_prepare_profile_stamp(
+            profile, override_path, options_path, helper, binary, workdir);
+    assert(stamp_bin != stamp_geo);
+
+    unlink(stamp_file.c_str());
+    unlink(geoip.c_str());
+    unlink(binary.c_str());
+    unlink(helper.c_str());
+    unlink(options_path.c_str());
+    unlink(runtime.c_str());
+    unlink(profile.c_str());
+    rmdir(workdir.c_str());
+    rmdir(dir);
+}
+
 }  // namespace
 
 int main() {
@@ -264,6 +342,7 @@ int main() {
     test_selinux_mcs_netlink_priorities_and_abstract_socket();
     test_parse_profile_options();
     test_event_loop_timeouts_and_inotify();
+    test_prepare_profile_stamp_cache();
     std::puts("  caliboxd C++17 unit tests passed");
     return 0;
 }

@@ -86,7 +86,21 @@ class StatusService : Service() {
     private var screenInteractive = true
 
     @Volatile
+    private var deviceIdle = false
+
+    @Volatile
     private var forcePanelReload = false
+
+    @Volatile
+    private var forceConfigSync = true
+
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val monitorLock = java.lang.Object()
+
+    private var connsStatsEnabled = true
+    private var lastConfigFetchMs: Long = -1L
+    private var lastConnectionsFetchMs: Long = -1L
+    private var idleTicks: Int = 0
     private var screenReceiverRegistered = false
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -94,9 +108,25 @@ class StatusService : Service() {
                 Intent.ACTION_SCREEN_OFF -> screenInteractive = false
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractive = true
-                    if (running) worker?.interrupt()
+                    forceConfigSync = true
+                    if (running) wakeMonitor()
+                }
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                    val nowIdle = context?.getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+                    val wasIdle = deviceIdle
+                    deviceIdle = nowIdle
+                    if (wasIdle && !nowIdle && running) {
+                        forceConfigSync = true
+                        wakeMonitor()
+                    }
                 }
             }
+        }
+    }
+
+    private fun wakeMonitor() {
+        synchronized(monitorLock) {
+            monitorLock.notifyAll()
         }
     }
 
@@ -133,11 +163,15 @@ class StatusService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification())
         }
+        lastNotificationKey = notificationKey()
         running = true
-        screenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val power = getSystemService(PowerManager::class.java)
+        screenInteractive = power?.isInteractive ?: true
+        deviceIdle = power?.isDeviceIdleMode ?: false
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, screenFilter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenReceiver, screenFilter)
@@ -155,7 +189,8 @@ class StatusService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         forcePanelReload = true
-        if (running) worker?.interrupt()
+        forceConfigSync = true
+        if (running) wakeMonitor()
         return START_NOT_STICKY
     }
 
@@ -204,6 +239,7 @@ class StatusService : Service() {
         }
         lastTileSnapshot = null
         TunTileService.publishUnavailable(this)
+        wakeMonitor()
         if (worker != null) worker!!.interrupt()
         if (aliveSocket != null) {
             try {
@@ -378,47 +414,117 @@ class StatusService : Service() {
         return getColor(if (tun == true) R.color.status_enabled else R.color.status_disabled)
     }
 
+    private fun notificationsVisible(): Boolean {
+        val nm = notifications ?: return true
+        if (!nm.areNotificationsEnabled()) return false
+        val ch = nm.getNotificationChannel(CHANNEL)
+        return ch == null || ch.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun refresh() {
         val revision: Long
         val reqPort: Int
         val reqSecret: String
+        val knownTun: Boolean?
+        val cachedConnsEnabled: Boolean
+        val shouldForceConfigs: Boolean
         synchronized(stateLock) {
+            shouldForceConfigs = forceConfigSync
+            forceConfigSync = false
             reloadPanelIfChangedLocked(force = false)
             if (phase == R.string.notif_invalid) return
             revision = stateRevision
             reqPort = port
             reqSecret = secret
+            knownTun = tun
+            cachedConnsEnabled = connsStatsEnabled
         }
 
-        val config = CoreApi.request(reqPort, reqSecret, "/configs", "GET", "")
-        if (config.code != 200 || config.json == null) {
+        val now = SystemClock.elapsedRealtime()
+        val notifVisible = notificationsVisible()
+        val plan = StatusMonitorPolicy.planPoll(
+            screenInteractive = screenInteractive,
+            deviceIdle = deviceIdle,
+            notificationsVisible = notifVisible,
+            knownTun = knownTun,
+            connsStatsEnabled = cachedConnsEnabled,
+            forceConfigSync = shouldForceConfigs,
+            nowElapsedMs = now,
+            lastConfigFetchMs = lastConfigFetchMs,
+            lastConnectionsFetchMs = lastConnectionsFetchMs,
+            idleTicks = idleTicks,
+        )
+        if (!plan.shouldPoll) return
+
+        var observedTun: Boolean? = knownTun
+        var observedConnsEnabled = cachedConnsEnabled
+        if (plan.fetchConfigs) {
+            val config = CoreApi.request(reqPort, reqSecret, "/configs", "GET", "")
+            if (config.code != 200 || config.json == null) {
+                synchronized(stateLock) {
+                    if (!running || revision != stateRevision) return
+                    if (reloadPanelIfChangedLocked(force = true)) return
+                    lastConfigFetchMs = -1L
+                    lastConnectionsFetchMs = -1L
+                    idleTicks = 0
+                    phase = R.string.notif_unknown
+                    body = getString(R.string.notif_unreachable)
+                    tun = null
+                    downloadRate = "—"
+                    uploadRate = "—"
+                    connectionCount = -1
+                    downloadTotal = "—"
+                    uploadTotal = "—"
+                    updateNotification()
+                }
+                return
+            }
+            observedTun = tunState(config.json)
+            observedConnsEnabled = config.json.optJSONObject("stats")?.optBoolean("connections", true) ?: true
+            lastConfigFetchMs = now
+        }
+
+        val wantTraffic = notifVisible && observedTun == true && plan.fetchTraffic
+        if (!wantTraffic) {
             synchronized(stateLock) {
                 if (!running || revision != stateRevision) return
-                if (reloadPanelIfChangedLocked(force = true)) return
-                phase = R.string.notif_unknown
-                body = getString(R.string.notif_unreachable)
-                tun = null
-                downloadRate = "—"
-                uploadRate = "—"
-                connectionCount = -1
-                downloadTotal = "—"
-                uploadTotal = "—"
+                connsStatsEnabled = observedConnsEnabled
+                if (true == observedTun && tunEnabledSinceElapsed < 0) tunEnabledSinceElapsed =
+                    SystemClock.elapsedRealtime()
+                else if (false == observedTun) tunEnabledSinceElapsed = -1
+                tun = observedTun
+                phase = when (observedTun) {
+                    null -> R.string.notif_unknown
+                    true -> R.string.notif_enabled
+                    false -> R.string.notif_disabled
+                }
+                idleTicks = 0
                 updateNotification()
             }
             return
         }
-        val observedTun: Boolean? = tunState(config.json)
+
         val traffic = CoreApi.request(reqPort, reqSecret, "/traffic", "GET", "")
-        val connsStatsEnabled = config.json.optJSONObject("stats")?.optBoolean("connections", true) ?: true
-        val activeConnections: Int? = if (traffic.code == 200 && traffic.json != null && connsStatsEnabled) {
-            CoreApi.countConnections(reqPort, reqSecret)
+        val needConnections = observedConnsEnabled && (plan.fetchConnections || lastConnectionsFetchMs < 0L)
+        val activeConnections: Int? = if (traffic.code == 200 && traffic.json != null && observedConnsEnabled) {
+            if (needConnections) {
+                val counted = CoreApi.countConnections(reqPort, reqSecret)
+                lastConnectionsFetchMs = now
+                counted
+            } else {
+                connectionCount.takeIf { it >= 0 }
+            }
         } else {
             null
         }
         synchronized(stateLock) {
             if (!running || revision != stateRevision) return
+            connsStatsEnabled = observedConnsEnabled
             if (traffic.code != 200 || traffic.json == null) {
                 if (reloadPanelIfChangedLocked(force = true)) return
+                lastConfigFetchMs = -1L
+                lastConnectionsFetchMs = -1L
+                idleTicks = 0
                 phase = R.string.notif_unknown
                 body = getString(R.string.notif_unreachable)
                 tun = null
@@ -439,11 +545,14 @@ class StatusService : Service() {
                 true -> R.string.notif_enabled
                 false -> R.string.notif_disabled
             }
-            downloadRate = human(traffic.json.optLong("down"))
-            uploadRate = human(traffic.json.optLong("up"))
+            val downBytes = traffic.json.optLong("down")
+            val upBytes = traffic.json.optLong("up")
+            downloadRate = human(downBytes)
+            uploadRate = human(upBytes)
             connectionCount = activeConnections ?: 0
             downloadTotal = human(traffic.json.optLong("downTotal"))
             uploadTotal = human(traffic.json.optLong("upTotal"))
+            idleTicks = StatusMonitorPolicy.nextIdleTicks(idleTicks, downBytes, upBytes, connectionCount)
             val details = StringBuilder()
             details.append("↓ ").append(downloadRate)
                 .append("/s ↑ ").append(uploadRate).append("/s")
@@ -533,8 +642,11 @@ class StatusService : Service() {
                 else
                     if (wanted) R.string.notif_enabled else R.string.notif_disabled
                 if (!succeeded) body = getString(R.string.notif_rejected)
+                forceConfigSync = true
+                idleTicks = 0
                 updateNotification()
             }
+            wakeMonitor()
             return succeeded
         }
     }
@@ -584,13 +696,31 @@ class StatusService : Service() {
                     reloadPanelIfChangedLocked(force = true)
                 }
             }
-            if (screenInteractive) {
+            if (!StatusMonitorPolicy.shouldPark(screenInteractive, deviceIdle)) {
                 refresh()
             }
-            try {
-                Thread.sleep(if (screenInteractive) interval else 3600_000L)
-            } catch (ignored: InterruptedException) {
+            val delayMs = StatusMonitorPolicy.nextDelayMs(
+                baseIntervalMs = interval,
+                screenInteractive = screenInteractive,
+                deviceIdle = deviceIdle,
+                notificationsVisible = notificationsVisible(),
+                knownTun = tun,
+                idleTicks = idleTicks,
+            )
+            synchronized(monitorLock) {
                 if (!running) break
+                if (forcePanelReload || (forceConfigSync && !StatusMonitorPolicy.shouldPark(screenInteractive, deviceIdle))) {
+                    continue
+                }
+                try {
+                    if (delayMs < 0L) {
+                        monitorLock.wait()
+                    } else {
+                        monitorLock.wait(delayMs)
+                    }
+                } catch (_: InterruptedException) {
+                    if (!running) break
+                }
             }
         }
     }
