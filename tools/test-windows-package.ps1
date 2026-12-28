@@ -97,17 +97,12 @@ $customDir = "$env:SystemDrive\CaliboxCustomTest"
 $customLog = Join-Path $work 'custom-dir.log'
 $code = (Start-Process $small "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$customDir`" /LOG=`"$customLog`"" -Wait -PassThru).ExitCode
 if ($code) { Get-Content $customLog -Tail 60; throw "custom dir install exited with $code" }
-$forbiddenRights = [Security.AccessControl.FileSystemRights]::Write `
-    -bor [Security.AccessControl.FileSystemRights]::Modify `
-    -bor [Security.AccessControl.FileSystemRights]::FullControl `
-    -bor [Security.AccessControl.FileSystemRights]::CreateFiles `
-    -bor [Security.AccessControl.FileSystemRights]::AppendData `
-    -bor [Security.AccessControl.FileSystemRights]::ChangePermissions `
-    -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
+# Modify and FullControl contain the rights to read, and 0x50000000 is GENERIC_ALL and GENERIC_WRITE.
+$forbiddenRights = 0x50000000 -bor [int][Security.AccessControl.FileSystemRights]'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
 $badRules = (Get-Acl $customDir).Access | Where-Object {
     $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
     ($_.IdentityReference.Value -in @('BUILTIN\Users', 'NT AUTHORITY\Authenticated Users', 'Everyone')) -and
-    (($_.FileSystemRights -band $forbiddenRights) -ne 0)
+    (([int]$_.FileSystemRights -band $forbiddenRights) -ne 0)
 }
 if ($badRules) { throw "custom dir grants non-admin write access: $($badRules | Out-String)" }
 Start-Process "$customDir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
