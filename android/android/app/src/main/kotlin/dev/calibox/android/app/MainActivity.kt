@@ -202,7 +202,7 @@ class MainActivity : Activity() {
             StartupResult(status, started, outdated)
         }, Done { result: StartupResult ->
             home!!.applyStatus(result.status)
-            if (result.started == true) VpnCoreService.start(this, false)
+            if (result.started == true) VpnCoreService.startStandby(this)
             if (result.started != null) home!!.onCoreStarting(result.started)
             if (result.outdatedRootCore) showOutdatedRootCoreDialog()
         }, Done { e: Exception -> showErrorOrToast(message(e)) })
@@ -226,7 +226,7 @@ class MainActivity : Activity() {
                 false
             } else null
         }, Done { started: Boolean? ->
-            if (started == true) VpnCoreService.start(this, false)
+            if (started == true) VpnCoreService.startStandby(this)
             if (started != null) home!!.onCoreStarting(started)
         }, Done { e: Exception -> showErrorOrToast(message(e)) })
     }

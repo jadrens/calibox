@@ -190,13 +190,14 @@
     <string name="mode_root">Root (caliboxd)</string>
     <string name="mode_vpn">VPN (no root)</string>
     <string name="mode_root_hint">caliboxd runs the kernel from /data/adb/calibox as root.</string>
-    <string name="mode_vpn_hint">The app runs the bundled kernel itself through Android\'s VPN. Process rules, auto-route and boot start via Magisk are unavailable; use the system\'s Always-on VPN instead.</string>
+    <string name="mode_vpn_hint">The app runs the bundled kernel itself through Android\'s VPN. Process rules and auto-route are unavailable; start on boot and system Always-on VPN are supported.</string>
     <string name="mode_stop_first">Stop the running service before switching modes</string>
     <string name="err_sync_selections">Could not transfer proxy selections: %1$s</string>
     <string name="mode_switched">Switched to %s</string>
     <string name="deploy_vpn_summary">VPN mode · profile %1$s%2$s</string>
     <string name="deploy_install">Install / update kernel and daemon</string>
     <string name="deploy_boot">Start on boot (if the service was on)</string>
+    <string name="deploy_boot_vpn_hint">Restarts VPN after boot or app update if VPN was left on and permission is still granted. System Always-on VPN can also be enabled in Android settings.</string>
     <string name="deploy_no_root">No root access. Allow this app in Magisk / KernelSU, then tap Install to retry.</string>
     <string name="deploy_dir">Directory: %s</string>
     <string name="deploy_daemon">Daemon: %s</string>
@@ -457,7 +458,6 @@
     <string name="notif_session_total">This session   ↓ %1$s   ↑ %2$s</string>
     <!-- Chronometer format, %s is the running time. -->
     <string name="notif_uptime">On for %s</string>
-    <string name="notif_duration_days">%1$dd %2$02d:%3$02d:%4$02d</string>
     <string name="notif_toggle">Toggle TUN</string>
     <string name="notif_turn_off">Turn TUN off</string>
     <string name="notif_turn_on">Turn TUN on</string>

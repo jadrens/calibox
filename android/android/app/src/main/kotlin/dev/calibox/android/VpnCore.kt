@@ -143,7 +143,29 @@ object VpnCore {
     fun markTun(context: Context, on: Boolean) {
         val file = tunFile(context)
         val changed = if (on) file.createNewFile() else file.delete()
-        if (changed) ServiceWidget.refresh(context)
+        if (changed) {
+            ServiceWidget.refresh(context)
+            TunTileService.requestRefresh(context)
+        }
+    }
+
+    private fun desiredFile(context: Context): File = File(dir(context), "vpn-desired")
+
+    // No preference yet permits the first system Always-on start.
+    fun vpnDesired(context: Context): Boolean? {
+        val file = desiredFile(context)
+        if (!file.exists()) return null
+        return try { file.readText().trim() == "1" } catch (_: IOException) { false }
+    }
+
+    @Synchronized
+    fun setVpnDesired(context: Context, desired: Boolean) {
+        if (vpnDesired(context) == desired) return
+        try {
+            write(desiredFile(context), if (desired) "1" else "0")
+        } catch (e: IOException) {
+            Log.w("CaliboxVpn", "updating vpn desired state failed", e)
+        }
     }
 
     fun clearReady(context: Context) {
@@ -257,6 +279,9 @@ object VpnCore {
 
     /** IPv6 is routed into the VPN; off, the VPN has no IPv6 and apps use IPv4.  */
     fun vpnIpv6(context: Context): Boolean = options(context).optBoolean("vpn-ipv6", true)
+
+    /** Non-root VPN auto-start on boot and package upgrade; off by default. */
+    fun vpnBootStart(context: Context): Boolean = options(context).optBoolean("vpn-boot-start", false)
 
     /** Where GEO data is downloaded from: a preset name, "custom", or "profile" for no override.  */
     fun geoProvider(context: Context): String {
@@ -501,6 +526,7 @@ object VpnCore {
             cachedModeValue = vpn
         }
         ServiceWidget.refresh(context)
+        TunTileService.requestRefresh(context)
     }
 
     /** VpnCoreService holds an exclusive lock on vpn.lock while running.  */

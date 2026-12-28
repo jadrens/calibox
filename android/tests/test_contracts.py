@@ -174,11 +174,14 @@ class AndroidContractTests(unittest.TestCase):
         # Application class + all internal activities, services, and receivers must exist
         self.assertTrue(resolve_kt_class(app_elem.attrib[f"{ANDROID_NS}name"]).is_file())
         services_by_name: dict[str, ET.Element] = {}
+        receivers_by_name: dict[str, ET.Element] = {}
         for tag in ("activity", "service", "receiver", "provider"):
             for comp in app_elem.findall(tag):
                 cname = comp.attrib[f"{ANDROID_NS}name"]
                 if tag == "service":
                     services_by_name[cname] = comp
+                elif tag == "receiver":
+                    receivers_by_name[cname] = comp
                 if cname.startswith(".") or cname.startswith(namespace):
                     self.assertTrue(
                         resolve_kt_class(cname).is_file(),
@@ -198,6 +201,33 @@ class AndroidContractTests(unittest.TestCase):
         self.assertEqual(
             vpn_svc.attrib.get(f"{ANDROID_NS}permission"),
             "android.permission.BIND_VPN_SERVICE",
+        )
+        vpn_meta = {
+            m.attrib.get(f"{ANDROID_NS}name"): m.attrib.get(f"{ANDROID_NS}value")
+            for m in vpn_svc.findall("meta-data")
+        }
+        self.assertEqual(
+            vpn_meta.get("android.net.VpnService.SUPPORTS_ALWAYS_ON"),
+            "true",
+        )
+
+        self.assertIn(
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            {item.attrib.get(f"{ANDROID_NS}name") for item in manifest.findall("uses-permission")},
+        )
+        boot_rx = receivers_by_name[".VpnBootReceiver"]
+        self.assertEqual(boot_rx.attrib.get(f"{ANDROID_NS}exported"), "false")
+        self.assertEqual(boot_rx.attrib.get(f"{ANDROID_NS}process"), ":service")
+        boot_actions = {
+            a.attrib.get(f"{ANDROID_NS}name")
+            for a in boot_rx.findall("./intent-filter/action")
+        }
+        self.assertEqual(
+            boot_actions,
+            {
+                "android.intent.action.BOOT_COMPLETED",
+                "android.intent.action.MY_PACKAGE_REPLACED",
+            },
         )
 
         tile_svc = services_by_name[".TunTileService"]

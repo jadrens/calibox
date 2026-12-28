@@ -125,12 +125,15 @@ Root 模式更新订阅时，通过控制器 API 直接提交生成的运行配�
 - 使用上面的共享配置。下文的 `files/vpn/` 同样位于设备加密存储（`/data/user_de/0/dev.calibox.tsu/files/vpn/`）。GEO 数据首次使用时从 APK 复制到 `files/vpn/work-dir/`。
 - 启动时 `VpnCoreService`（`:service` 进程）通过内置内核的配置编译器生成运行副本，替换为接收 fd 3 的 TUN、关闭核心自动路由和进程查找。非 Root 可在“设置 → 内核 → 核心设置 → TUN 协议栈”选择 **System / gVisor / Mixed**；切换时重启内核。
 - **分应用代理**：“设置 → 服务 → 分应用代理”可选“全部应用 / 仅代理所选 / 所选绕过”，并在应用列表（可搜索，可显示系统应用，只列出申请了网络权限的应用）中勾选。由于免 root 时内核无法把包名映射到 uid，过滤由 `VpnService.Builder` 的 `addAllowedApplication` / `addDisallowedApplication` 实现，而不是配置里的 `tun.include-package` / `exclude-package`（那些只在 Root 模式生效）。“仅代理所选”时本 App 始终留在 VPN 内，否则 system/mixed 协议栈的回包无法返回 TUN；已卸载的包名保留在选择中，建 VPN 时跳过；“仅代理所选”却没有任何已安装的所选应用时按全部应用代理，避免 VPN 显示已连接却什么都不代理。设置保存在 `files/profile-options.json`（`vpn-apps-mode`、`vpn-apps`），VPN 运行中修改会重建 VPN 接口并重启内核。列出全部应用需要 `QUERY_ALL_PACKAGES` 权限。
-- `VpnService` 建立 VPN（`172.19.0.1/30`、`fdfe:dcba:9876::1/126`，IPv4/IPv6 全路由，DNS `172.19.0.2`，MTU 9000）。App 自身也留在 VPN 中，system/mixed 的 TCP 回包因此能返回 TUN。只有内核的出站 socket 经同 UID 的 abstract Unix socket 传递给服务，在连接前逐个调用 `VpnService.protect`；保护失败会使连接失败，不回退到不受保护的拨号。这参考 [FlClash 的逐 socket 保护](https://github.com/chen08209/FlClash/blob/be84736605527034689c95bf27828ff27d912c5e/android/service/src/main/java/com/follow/clash/service/VpnService.kt#L163)。
+- `VpnService` 建立 VPN（`172.19.0.1/30`、`fdfe:dcba:9876::1/126`，IPv4/IPv6 全路由，DNS `172.19.0.2`，MTU 1500）。App 自身也留在 VPN 中，system/mixed 的 TCP 回包因此能返回 TUN。只有内核的出站 socket 经同 UID 的 abstract Unix socket 传递给服务，在连接前逐个调用 `VpnService.protect`；`protect` 瞬态失败时会在有界后台线程池短暂重试而不阻塞接收循环，重试仍失败则直接失败，不回退到不受保护的拨号。
+- 物理网络监控拆分全物理网络回调与默认物理网络回调（Android 12+ 使用 `registerBestMatchingNetworkCallback`，旧版系统在 VPN 遮蔽默认网络时按验证状态、以太网、Wi-Fi、蜂窝网的优先顺序估算）：`setUnderlyingNetworks` 随活跃物理网络更新，全部物理网络断开后去抖 2.5 秒再通过空数组标为离线；备用网络变化不触发 `/network/changed`，仅默认物理网络真正切换时触发一次。
+- `VpnCoreService` 声明 `android.net.VpnService.SUPPORTS_ALWAYS_ON=true`，在设备加密存储中记录用户期望开启状态（`files/vpn/vpn-desired`），并在开启 VPN 时返回 `START_STICKY` 以便被系统回收后自动恢复；用户主动关闭、关闭 TUN、授权被撤销（`onRevoke`）或反复崩溃熔断时都会清除该状态，不再自动拉起。此后需手动开启 VPN，才能恢复自动启动，包括系统的“始终开启的 VPN”。打开应用启动待机代理会保留这一选择。
+- 非 Root 开机自启由“设置 → 服务 → 开机自启”开关控制（默认关闭，保存为 `files/profile-options.json` 中的 `vpn-boot-start`）。非导出的 `VpnBootReceiver` 接收 `BOOT_COMPLETED` 和 `MY_PACKAGE_REPLACED`，仅在开关打开、上次未手动关闭且 VPN 授权仍有效时启动 VPN。
 - Android 的 `ProcessBuilder` 会关闭子进程里 stderr 以外的所有描述符，所以由 `libvpnexec.so`（`daemon/src/vpn_exec.cpp`）中转：它监听一个随机命名的 abstract socket，只接受同 uid 的连接，经 `SCM_RIGHTS` 收到 TUN 后放到 fd 3，再 exec 内核。它设置了 `PR_SET_PDEATHSIG`，内核不会比启动它的服务线程活得更久。
 - 启动时即显示前台通知。内核 API 确认 TUN 已启用后，概览才显示 VPN 运行中。通知或快捷设置磁贴上的“关闭 TUN”会停止 VPN，停止后点按磁贴可重新启动，需要时会先打开 App 申请 VPN 权限。
-- 内核异常退出时沿用同一个 TUN 在 1 秒后重启，60 秒内崩溃 5 次则放弃。启动失败的原因写入 `files/vpn/last_error`，在“概览”页和通知里显示；内核输出见 `files/vpn/calibox.log`。
+- 内核异常退出时沿用同一个 TUN 在 1 秒后重启，60 秒内崩溃 5 次则放弃并清除期望开启状态。启动失败的原因写入 `files/vpn/last_error`，在“概览”页和通知里显示；内核输出见 `files/vpn/calibox.log`。
 
-协议栈变更、重载配置和分应用代理变更会重启内核。服务按当前分应用设置重建 VPN 接口，再交付新的 TUN 描述符；内核意外崩溃后的自动重启沿用原 TUN。VPN 模式运行时不能替换 APK 内的只读内核，进程规则不可用。开机自启使用系统的“始终开启的 VPN”。Root 模式在线升级内核时，单独部署的 `profile-helper` 会保留。
+协议栈变更、重载配置和分应用代理变更会重启内核。服务按当前分应用设置重建 VPN 接口，再交付新的 TUN 描述符；内核意外崩溃后的自动重启沿用原 TUN。VPN 模式运行时不能替换 APK 内的只读内核，进程规则不可用。开机自启可通过设置中的开关或系统的“始终开启的 VPN”实现。Root 模式在线升级内核时，单独部署的 `profile-helper` 会保留。
 
 ## 工作流程
 
@@ -152,7 +155,7 @@ App 的前台 Service 在运行期间独占名为 `dev.calibox.tsu.7f3c91.alive`
 
 在 Android 桌面的小部件列表中添加 **calibox 开关**。如果桌面支持固定小部件，也可从“设置 → 界面”添加。这个 2 × 1 小部件显示服务状态，点按即可启停当前选择的运行模式。首次使用 VPN 时会弹出 Android 的授权对话框。如果 HyperOS 拒绝从设置固定小部件，请在 calibox 的应用权限里允许「桌面快捷方式」。
 
-APK 还提供 `Calibox TUN` 快捷设置磁贴。用户从系统的快捷设置编辑页面添加后，可以直接开关 TUN；磁贴会同步显示已启用、已关闭、切换中和服务未运行状态。
+APK 还提供 `Calibox TUN` 快捷设置磁贴（`ACTIVE_TILE=true`）。用户从系统的快捷设置编辑页面添加后，可以直接开关 TUN；磁贴会同步显示已启用、已关闭、切换中和服务未运行状态。离散状态变化时会主动调用 `TileService.requestListeningState()` 刷新（不随流量或计时器每秒刷新），锁屏状态下点击会先要求解锁（`unlockAndRun`）。
 
 calibox-core 异常退出时，只要 `.enabled` 存在，守护进程会在 `core_restart_delay_ms` 后重新启动它。
 

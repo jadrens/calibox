@@ -49,6 +49,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
     private var deployState: TextView? = null
     private var installButton: TextView? = null
     private var bootSwitch: Switch? = null
+    private var bootHint: TextView? = null
     private var deployLog: TextView? = null
     private var deploying = false
     private var bindingDeploy = false
@@ -264,6 +265,10 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             if (!bindingDeploy) setBoot(checked)
         })
         card.addView(bootSwitch, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        bootHint = Ui.text(a, a.getString(R.string.deploy_boot_vpn_hint), 12f, R.color.app_on_surface_variant)
+        bootHint!!.setPadding(0, Ui.dp(a, 2f), 0, 0)
+        bootHint!!.setVisibility(if (vpn) View.VISIBLE else View.GONE)
+        card.addView(bootHint)
         deployLog = Ui.logView(a)
         card.addView(deployLog, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
         return card
@@ -320,7 +325,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         runMode!!.select(if (vpn) "vpn" else "root")
         bindingDeploy = false
         runModeHint!!.setText(if (vpn) R.string.mode_vpn_hint else R.string.mode_root_hint)
-        bootSwitch!!.setVisibility(if (vpn) View.GONE else View.VISIBLE)
+        bootSwitch!!.setVisibility(View.VISIBLE)
+        bootHint!!.setVisibility(if (vpn) View.VISIBLE else View.GONE)
         appsCard!!.setVisibility(if (vpn) View.VISIBLE else View.GONE)
         if (vpn) {
             bindVpnDeploy(status)
@@ -423,6 +429,10 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 )
         )
         bindDeployDetails()
+        bindingDeploy = true
+        bootSwitch!!.setChecked(VpnCore.vpnBootStart(activity))
+        bindingDeploy = false
+        Ui.setEnabled(checkNotNull(bootSwitch), !deploying)
     }
 
     private fun bindDeployDetails() {
@@ -500,8 +510,10 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun setBoot(enabled: Boolean) {
+        val isVpn = vpn
         activity.async<Boolean?>(Work {
-            Deployer.setBootScript(enabled)
+            if (isVpn) VpnCore.setProfileOption(activity, "vpn-boot-start", enabled)
+            else Deployer.setBootScript(enabled)
             true
         }, Done { ok: Boolean? ->
             activity.toast(

@@ -183,13 +183,14 @@
     <string name="mode_root">Root（caliboxd）</string>
     <string name="mode_vpn">VPN（免 root）</string>
     <string name="mode_root_hint">由 caliboxd 以 root 身份运行 /data/adb/calibox 中的内核。</string>
-    <string name="mode_vpn_hint">App 通过 Android VPN 自行运行内置内核。进程规则、auto-route 和 Magisk 开机自启不可用；开机自启请用系统的“始终开启的 VPN”。</string>
+    <string name="mode_vpn_hint">App 通过 Android VPN 自行运行内置内核。进程规则和 auto-route 不可用；支持开机自启与系统的“始终开启的 VPN”。</string>
     <string name="mode_stop_first">请先停止正在运行的服务再切换</string>
     <string name="err_sync_selections">无法迁移代理组选择：%1$s</string>
     <string name="mode_switched">已切换为 %s</string>
     <string name="deploy_vpn_summary">VPN 模式 · 配置%1$s%2$s</string>
     <string name="deploy_install">安装 / 更新内核与守护进程</string>
     <string name="deploy_boot">开机自启（服务开启时）</string>
+    <string name="deploy_boot_vpn_hint">开机或覆盖升级后，若上次未手动关闭且 VPN 授权仍有效则自动拉起。也可在系统设置中开启“始终开启的 VPN”。</string>
     <string name="deploy_no_root">未获得 root 权限。请在 Magisk / KernelSU 中允许本应用，然后点“安装”重试。</string>
     <string name="deploy_dir">目录：%s</string>
     <string name="deploy_daemon">守护进程：%s</string>
@@ -446,7 +447,6 @@
     <string name="notif_session">本次 ↓ %1$s ↑ %2$s</string>
     <string name="notif_session_total">本次流量   ↓ %1$s   ↑ %2$s</string>
     <string name="notif_uptime">已开启 %s</string>
-    <string name="notif_duration_days">%1$d天 %2$02d:%3$02d:%4$02d</string>
     <string name="notif_toggle">切换 TUN</string>
     <string name="notif_turn_off">关闭 TUN</string>
     <string name="notif_turn_on">开启 TUN</string>

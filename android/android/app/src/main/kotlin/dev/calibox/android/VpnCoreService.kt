@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.NameNotFoundException
 import android.net.ConnectivityManager
-import android.net.LinkProperties
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.net.Network
@@ -52,11 +51,14 @@ class VpnCoreService : VpnService() {
     private var protector: SocketProtector? = null
     private var ownerResolver: OwnerResolver? = null
     private var activeController: VpnCore.ControllerInfo? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var lastPhysicalNetSig: String? = null
+    private var allPhysicalCallback: ConnectivityManager.NetworkCallback? = null
+    private var defaultPhysicalCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkTracker: UnderlyingNetworkTracker? = null
+    private val knownPhysicalNetworks = HashMap<Long, Network>()
     private var netNotifyThread: HandlerThread? = null
     private var netNotifyHandler: Handler? = null
     private val dispatchNetChanged = Runnable { notifyCoreNetworkChanged() }
+    private val applyOfflineUnderlying = Runnable { onOfflineDebounceFired() }
     private var restartRequested = false
     private var startAfterStop = false
 
@@ -81,32 +83,70 @@ class VpnCoreService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Always-on VPN starts the service with the VpnService action and no ACTION_START.
-        val action = if (intent == null) null else intent.getAction()
-        if (ACTION_RESTART == action) {
-            synchronized(lock) {
-                pendingCoreTunWanted = null
-                main.removeCallbacks(deferredCoreTun)
-                if (supervisor == null) {
+        val currentlyRunning: Boolean
+        val currentlyTun: Boolean
+        synchronized(lock) {
+            currentlyRunning = supervisor != null && !stopping
+            currentlyTun = tunWanted
+        }
+        val vpnMode = VpnCore.vpnMode(this)
+        val decision = VpnLifecyclePolicy.decideStartCommand(
+            action = intent?.action,
+            hasIntent = intent != null,
+            extraTun = intent?.getBooleanExtra(EXTRA_TUN, true) ?: true,
+            vpnMode = vpnMode,
+            desiredRunning = if (intent?.action == VpnLifecyclePolicy.ACTION_RESTORE && !VpnCore.vpnBootStart(this))
+                false else VpnCore.vpnDesired(this),
+            vpnPermissionGranted = vpnMode && intent?.action != VpnLifecyclePolicy.ACTION_STANDBY &&
+                intent?.action != ACTION_STOP && VpnService.prepare(this) == null,
+            currentlyRunning = currentlyRunning,
+            currentlyTunWanted = currentlyTun
+        )
+        decision.desiredStateUpdate?.let { VpnCore.setVpnDesired(this, it) }
+
+        return when (decision.action) {
+            VpnLifecyclePolicy.ServiceAction.RESTART_KERNEL -> {
+                synchronized(lock) {
+                    pendingCoreTunWanted = null
+                    main.removeCallbacks(deferredCoreTun)
+                    if (supervisor == null) {
+                        stopIdle(startId)
+                        return START_NOT_STICKY
+                    } else if (!stopping && !restartRequested) {
+                        // Also while starting or between kernels: the supervisor picks it up.
+                        restartRequested = true
+                        VpnCore.clearReady(this)
+                        if (kernel != null) Companion.terminate(kernel!!, kernelPid)
+                    }
+                }
+                if (decision.sticky) START_STICKY else START_NOT_STICKY
+            }
+
+            VpnLifecyclePolicy.ServiceAction.STOP_SERVICE -> {
+                if (intent?.action == ACTION_STOP) {
+                    requestStop()
+                } else {
+                    val idle = synchronized(lock) { supervisor == null }
+                    if (idle) stopIdle(startId)
+                }
+                START_NOT_STICKY
+            }
+
+            VpnLifecyclePolicy.ServiceAction.START_OR_SWITCH_TUN -> {
+                if (intent?.action == VpnLifecyclePolicy.ACTION_STANDBY && currentlyRunning) {
+                    return if (decision.sticky) START_STICKY else START_NOT_STICKY
+                }
+                val wanted = decision.tunWanted ?: true
+                if (requestTun(wanted)) {
+                    if (decision.sticky) START_STICKY else START_NOT_STICKY
+                } else if (begin()) {
+                    if (decision.sticky) START_STICKY else START_NOT_STICKY
+                } else {
                     stopSelf(startId)
-                } else if (!stopping && !restartRequested) {
-                    // Also while starting or between kernels: the supervisor picks it up.
-                    restartRequested = true
-                    VpnCore.clearReady(this)
-                    if (kernel != null) Companion.terminate(kernel!!, kernelPid)
+                    START_NOT_STICKY
                 }
             }
-            return START_NOT_STICKY
         }
-        if (ACTION_STOP == action) {
-            requestStop()
-            return START_NOT_STICKY
-        }
-        // Always-on VPN starts the service without the extra: it wants the VPN.
-        val wanted = intent == null || intent.getBooleanExtra(EXTRA_TUN, true)
-        if (requestTun(wanted)) return START_NOT_STICKY
-        begin()
-        return START_NOT_STICKY
     }
 
     /** Switches a running service's VPN on or off; false when the service has to begin first.  */
@@ -140,9 +180,13 @@ class VpnCoreService : VpnService() {
      * Returns 1 = accepted, 2 = VPN permission required, 0 = service unavailable.
      */
     private fun handleCoreTunRequest(wanted: Boolean): Int {
-        if (wanted && VpnService.prepare(this) != null) return 2
+        if (wanted && VpnService.prepare(this) != null) {
+            VpnCore.setVpnDesired(this, false)
+            return 2
+        }
         synchronized(lock) {
             if (stopping || supervisor == null) return 0
+            VpnCore.setVpnDesired(this, wanted)
             if (pendingCoreTunWanted == null && tunWanted == wanted && (tun != null) == wanted && !restartRequested) {
                 return 1
             }
@@ -153,8 +197,8 @@ class VpnCoreService : VpnService() {
         }
     }
 
-    private fun begin() {
-        synchronized(lock) {
+    private fun enterForeground(): Boolean {
+        try {
             if (android.os.Build.VERSION.SDK_INT >= 34) {
                 startForeground(
                     StatusService.NOTIFICATION_ID,
@@ -164,6 +208,25 @@ class VpnCoreService : VpnService() {
             } else {
                 startForeground(StatusService.NOTIFICATION_ID, startingNotification())
             }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "foreground start denied", e)
+            return false
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "foreground start blocked by system policy", e)
+            return false
+        }
+        return true
+    }
+
+    /** Android kills the app if a service started for the foreground stops without having been there. */
+    private fun stopIdle(startId: Int) {
+        if (enterForeground()) stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
+    private fun begin(): Boolean {
+        synchronized(lock) {
+            if (!enterForeground()) return false
             getSystemService<NotificationManager?>(NotificationManager::class.java)!!
                 .cancel(StatusService.NOTIFICATION_ID + 1)
             stopping = false
@@ -171,11 +234,13 @@ class VpnCoreService : VpnService() {
             supervisor = Thread(Runnable { this.supervise() }, "calibox-vpn-core")
             startStatusService()
             supervisor!!.start()
+            return true
         }
     }
 
     override fun onRevoke() {
-        // Another VPN took over or the user disconnected this one: the core keeps running.
+        // Another VPN took over or the user disconnected this one: never auto-restart VPN.
+        VpnCore.setVpnDesired(this, false)
         main.post(Runnable { requestTun(false) })
     }
 
@@ -229,7 +294,7 @@ class VpnCoreService : VpnService() {
      * so the kernel can never outlive the service that holds its TUN.
      */
     private fun supervise() {
-        val crashes: MutableList<Long?> = ArrayList<Long?>()
+        val crashes: MutableList<Long> = ArrayList<Long>()
         var error: String? = null
         try {
             synchronized(lock) {
@@ -288,15 +353,19 @@ class VpnCoreService : VpnService() {
                 }
                 Log.w(TAG, "kernel exited with " + code)
                 val now = SystemClock.elapsedRealtime()
-                crashes.add(now)
-                crashes.removeIf { time: Long? -> now - time!! > CRASH_WINDOW_MS }
                 // A kernel that never answered will not do better on the next try.
-                if (crashes.size >= CRASH_LIMIT || now - started < 2000 && !answered) throw IOException(
-                    getString(
-                        R.string.vpn_kernel_exited,
-                        VpnCore.tail(readLog(), 4)
+                if (VpnLifecyclePolicy.recordCrashAndTripCircuitBreaker(
+                        crashes, now, started, answered, CRASH_LIMIT, CRASH_WINDOW_MS
                     )
-                )
+                ) {
+                    VpnCore.setVpnDesired(this, false)
+                    throw IOException(
+                        getString(
+                            R.string.vpn_kernel_exited,
+                            VpnCore.tail(readLog(), 4)
+                        )
+                    )
+                }
                 // Same TUN, new kernel: apps keep their VPN while the kernel comes back.
                 Thread.sleep(1000)
             }
@@ -336,6 +405,7 @@ class VpnCoreService : VpnService() {
     }
 
     private fun requestStop() {
+        VpnCore.setVpnDesired(this, false)
         synchronized(lock) {
             pendingCoreTunWanted = null
             main.removeCallbacks(deferredCoreTun)
@@ -415,99 +485,177 @@ class VpnCoreService : VpnService() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         val thread = HandlerThread("calibox-vpn-netwatch").apply { start() }
         val handler = Handler(thread.looper)
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                onPhysicalTopologyEvent(cm, network, cm.getLinkProperties(network), false)
-            }
-
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                onPhysicalTopologyEvent(cm, network, linkProperties, false)
-            }
-
-            override fun onLost(network: Network) {
-                onPhysicalTopologyEvent(cm, network, null, true)
-            }
-        }
-        val req = NetworkRequest.Builder()
+        val useBestMatching = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val tracker = UnderlyingNetworkTracker(useSystemBestMatching = useBestMatching)
+        val physicalReq = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        try {
-            val active = cm.activeNetwork
-            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
-            val initialPhysical = if (active != null && activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true) {
-                active
-            } else {
-                null
+
+        val allCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val info = buildPhysicalNetInfo(network, caps) ?: return
+                val update = synchronized(lock) {
+                    if (stopping || networkTracker !== tracker) return
+                    knownPhysicalNetworks[network.networkHandle] = network
+                    tracker.onPhysicalAvailable(info)
+                }
+                applyNetworkUpdate(update, handler)
             }
-            val initialSig = computePhysicalNetSig(
-                cm,
-                initialPhysical,
-                if (initialPhysical != null) cm.getLinkProperties(initialPhysical) else null
-            )
-            synchronized(lock) {
+
+            override fun onLost(network: Network) {
+                val update = synchronized(lock) {
+                    if (stopping || networkTracker !== tracker) return
+                    knownPhysicalNetworks.remove(network.networkHandle)
+                    tracker.onPhysicalLost(network.networkHandle)
+                }
+                applyNetworkUpdate(update, handler)
+            }
+        }
+
+        val defaultCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val info = buildPhysicalNetInfo(network, caps)
+                val update = synchronized(lock) {
+                    if (stopping || networkTracker !== tracker) return
+                    if (info == null) {
+                        tracker.onDefaultHidden()
+                    } else {
+                        knownPhysicalNetworks[network.networkHandle] = network
+                        tracker.onDefaultChanged(info)
+                    }
+                }
+                applyNetworkUpdate(update, handler)
+            }
+
+            override fun onLost(network: Network) {
+                val update = synchronized(lock) {
+                    if (stopping || networkTracker !== tracker) return
+                    tracker.onDefaultLost(network.networkHandle)
+                }
+                applyNetworkUpdate(update, handler)
+            }
+        }
+
+        var registeredAll = false
+        var registeredDefault = false
+        try {
+            val initialUpdate = synchronized(lock) {
                 if (!activeWorker()) {
                     thread.quitSafely()
                     return
                 }
                 netNotifyThread = thread
                 netNotifyHandler = handler
-                networkCallback = callback
-                lastPhysicalNetSig = initialSig
+                allPhysicalCallback = allCallback
+                defaultPhysicalCallback = defaultCallback
+                networkTracker = tracker
+                knownPhysicalNetworks.clear()
+                tracker.initialize()
             }
-            cm.registerNetworkCallback(req, callback, handler)
+            applyNetworkUpdate(initialUpdate, handler)
+
+            cm.registerNetworkCallback(physicalReq, allCallback, handler)
+            registeredAll = true
+            if (useBestMatching) {
+                cm.registerBestMatchingNetworkCallback(physicalReq, defaultCallback, handler)
+            } else {
+                cm.registerDefaultNetworkCallback(defaultCallback, handler)
+            }
+            registeredDefault = true
+
             // The service may have stopped before there was anything to unregister.
-            if (synchronized(lock) { networkCallback !== callback }) cm.unregisterNetworkCallback(callback)
+            if (synchronized(lock) { allPhysicalCallback !== allCallback }) {
+                try { cm.unregisterNetworkCallback(allCallback) } catch (_: Exception) {}
+                try { cm.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) {}
+            }
         } catch (e: Exception) {
             Log.w(TAG, "physical network watcher unavailable", e)
+            if (registeredAll) {
+                try { cm.unregisterNetworkCallback(allCallback) } catch (_: Exception) {}
+            }
+            if (registeredDefault) {
+                try { cm.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) {}
+            }
             synchronized(lock) {
-                if (networkCallback === callback) {
-                    networkCallback = null
+                if (allPhysicalCallback === allCallback) {
+                    allPhysicalCallback = null
+                    defaultPhysicalCallback = null
+                    networkTracker = null
+                    knownPhysicalNetworks.clear()
                     netNotifyThread = null
                     netNotifyHandler = null
-                    lastPhysicalNetSig = null
                 }
             }
             thread.quitSafely()
         }
     }
 
-    private fun computePhysicalNetSig(
-        cm: ConnectivityManager,
-        network: Network?,
-        lp: LinkProperties?
-    ): String {
-        if (network == null) return "none"
-        val addrs = lp?.linkAddresses?.map { it.toString() }?.sorted()?.joinToString(",") ?: ""
-        val iface = lp?.interfaceName ?: ""
-        val caps = cm.getNetworkCapabilities(network)
-        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        val cell = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        val eth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
-        return "${network.networkHandle}:$iface:$wifi:$cell:$eth:$addrs"
+    private fun buildPhysicalNetInfo(network: Network, caps: NetworkCapabilities): UnderlyingNetworkTracker.NetInfo? {
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return null
+        val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val eth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val rank = when {
+            eth -> UnderlyingNetworkTracker.TRANSPORT_ETHERNET
+            wifi -> UnderlyingNetworkTracker.TRANSPORT_WIFI
+            cell -> UnderlyingNetworkTracker.TRANSPORT_CELLULAR
+            else -> UnderlyingNetworkTracker.TRANSPORT_OTHER
+        }
+        return UnderlyingNetworkTracker.NetInfo(
+            handle = network.networkHandle,
+            validated = validated,
+            transportRank = rank
+        )
     }
 
-    private fun onPhysicalTopologyEvent(
-        cm: ConnectivityManager,
-        network: Network,
-        lp: LinkProperties?,
-        lost: Boolean
-    ) {
-        val sig = if (lost) {
-            "lost:${network.networkHandle}"
-        } else {
-            computePhysicalNetSig(cm, network, lp)
+    private fun applyNetworkUpdate(update: UnderlyingNetworkTracker.Update, handler: Handler) {
+        if (update.cancelOfflineDebounce) {
+            handler.removeCallbacks(applyOfflineUnderlying)
         }
-        val h: Handler
-        synchronized(lock) {
+        if (update.scheduleOfflineDebounce) {
+            handler.removeCallbacks(applyOfflineUnderlying)
+            val delay = synchronized(lock) { networkTracker?.offlineDebounceMs }
+                ?: UnderlyingNetworkTracker.DEFAULT_OFFLINE_DEBOUNCE_MS
+            handler.postDelayed(applyOfflineUnderlying, delay)
+        }
+        if (update.underlyingChanged) {
+            applyUnderlyingTarget(update.underlyingTarget)
+        }
+        if (update.notifyCoreNetworkChanged) {
+            handler.post(dispatchNetChanged)
+        }
+    }
+
+    private fun onOfflineDebounceFired() {
+        val update = synchronized(lock) {
             if (stopping || supervisor == null) return
-            val prev = lastPhysicalNetSig
-            if (prev == sig) return
-            lastPhysicalNetSig = sig
-            h = netNotifyHandler ?: return
+            networkTracker?.onOfflineDebounceFired() ?: return
         }
-        h.removeCallbacks(dispatchNetChanged)
-        h.postDelayed(dispatchNetChanged, 250L)
+        if (update.underlyingChanged) {
+            applyUnderlyingTarget(update.underlyingTarget)
+        }
+    }
+
+    private fun applyUnderlyingTarget(target: UnderlyingNetworkTracker.UnderlyingTarget) {
+        val networks: Array<Network>? = synchronized(lock) {
+            if (stopping || tun == null || networkTracker?.currentTarget() != target) return
+            when (target) {
+                is UnderlyingNetworkTracker.UnderlyingTarget.Offline -> emptyArray()
+                is UnderlyingNetworkTracker.UnderlyingTarget.FollowSystemDefault -> null
+                is UnderlyingNetworkTracker.UnderlyingTarget.Explicit -> {
+                    val net = knownPhysicalNetworks[target.handle]
+                    if (net != null) arrayOf(net) else null
+                }
+            }
+        }
+        try {
+            setUnderlyingNetworks(networks)
+        } catch (e: Exception) {
+            Log.w(TAG, "setUnderlyingNetworks failed", e)
+        }
     }
 
     private fun notifyCoreNetworkChanged() {
@@ -558,13 +706,19 @@ class VpnCoreService : VpnService() {
         applyAppFilter(builder)
         // A revoke or stop meanwhile: do not take the VPN back from whoever has it now.
         val previous: ParcelFileDescriptor?
+        val target: UnderlyingNetworkTracker.UnderlyingTarget?
         synchronized(lock) {
             if (!alive()) return
             val established = builder.establish()
-                ?: throw IOException(getString(R.string.vpn_permission_denied))
+            if (established == null) {
+                VpnCore.setVpnDesired(this, false)
+                throw IOException(getString(R.string.vpn_permission_denied))
+            }
             previous = tun
             tun = established
+            target = networkTracker?.currentTarget()
         }
+        if (target != null) applyUnderlyingTarget(target)
         closeQuietly(previous)
     }
 
@@ -785,6 +939,7 @@ class VpnCoreService : VpnService() {
     }
 
     private fun fail(message: String) {
+        VpnCore.setVpnDesired(this, false)
         VpnCore.setLastError(this, message)
         StatusService.createChannel(this)
         val open = PendingIntent.getActivity(
@@ -816,7 +971,8 @@ class VpnCoreService : VpnService() {
         val worker: Thread?
         val protection: SocketProtector?
         val ownerLookup: OwnerResolver?
-        val netCb: ConnectivityManager.NetworkCallback?
+        val allNetCb: ConnectivityManager.NetworkCallback?
+        val defaultNetCb: ConnectivityManager.NetworkCallback?
         val netThread: HandlerThread?
         val netHandler: Handler?
         synchronized(lock) {
@@ -836,7 +992,8 @@ class VpnCoreService : VpnService() {
             worker = supervisor
             protection = protector
             ownerLookup = ownerResolver
-            netCb = networkCallback
+            allNetCb = allPhysicalCallback
+            defaultNetCb = defaultPhysicalCallback
             netThread = netNotifyThread
             netHandler = netNotifyHandler
             kernel = null
@@ -849,25 +1006,35 @@ class VpnCoreService : VpnService() {
             supervisor = null
             protector = null
             ownerResolver = null
-            networkCallback = null
+            allPhysicalCallback = null
+            defaultPhysicalCallback = null
+            networkTracker = null
+            knownPhysicalNetworks.clear()
             netNotifyThread = null
             netNotifyHandler = null
-            lastPhysicalNetSig = null
             restartRequested = false
             startAfterStop = false
             if (instance == this) instance = null
         }
         netHandler?.removeCallbacks(dispatchNetChanged)
-        if (netCb != null) {
+        netHandler?.removeCallbacks(applyOfflineUnderlying)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        if (allNetCb != null) {
             try {
-                getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(netCb)
+                cm?.unregisterNetworkCallback(allNetCb)
+            } catch (_: Exception) {
+            }
+        }
+        if (defaultNetCb != null) {
+            try {
+                cm?.unregisterNetworkCallback(defaultNetCb)
             } catch (_: Exception) {
             }
         }
         netThread?.quitSafely()
         if (!keepService && worker != null) {
             stopService(Intent(this, StatusService::class.java))
-            TunTileService.publishUnavailable()
+            TunTileService.publishUnavailable(this)
         }
         if (protection != null) {
             try {
@@ -902,9 +1069,9 @@ class VpnCoreService : VpnService() {
 
     companion object {
         private const val TAG = "CaliboxVpn"
-        const val ACTION_START: String = "dev.calibox.tsu.VPN_START"
-        const val ACTION_STOP: String = "dev.calibox.tsu.VPN_STOP"
-        private const val ACTION_RESTART = "dev.calibox.tsu.VPN_RESTART"
+        private const val ACTION_START = VpnLifecyclePolicy.ACTION_START
+        private const val ACTION_STOP = VpnLifecyclePolicy.ACTION_STOP
+        private const val ACTION_RESTART = VpnLifecyclePolicy.ACTION_RESTART
         private const val EXTRA_TUN = "tun"
 
         /** Kernel crashes allowed within [.CRASH_WINDOW_MS] before VPN mode gives up.  */
@@ -927,6 +1094,13 @@ class VpnCoreService : VpnService() {
             // A running service would not call startForeground() again for a foreground start.
             if (VpnCore.running(context)) context.startService(intent)
             else context.startForegroundService(intent)
+        }
+
+        fun startStandby(context: Context) {
+            if (VpnCore.running(context)) return
+            context.startForegroundService(
+                Intent(context, VpnCoreService::class.java).setAction(VpnLifecyclePolicy.ACTION_STANDBY)
+            )
         }
 
         fun stop(context: Context) {
