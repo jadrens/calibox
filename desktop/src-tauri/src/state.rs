@@ -2,10 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::process::Child;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -79,6 +79,10 @@ impl AppPaths {
 
     pub fn core_pid_file(&self) -> PathBuf {
         self.work_dir.join("calibox-core.pid")
+    }
+
+    pub fn core_check_cache_file(&self) -> PathBuf {
+        self.work_dir.join("calibox-core.check.json")
     }
 }
 
@@ -581,6 +585,19 @@ pub enum TunPrivilegeRequest {
     Enable,
 }
 
+pub struct CoreMaintenanceGuard<'a> {
+    state: &'a AppState,
+}
+
+impl Drop for CoreMaintenanceGuard<'_> {
+    fn drop(&mut self) {
+        self.state
+            .core_maintenance_depth
+            .fetch_sub(1, Ordering::SeqCst);
+        self.state.lifecycle_notify.notify_waiters();
+    }
+}
+
 pub struct AppState {
     pub paths: AppPaths,
     pub settings: Mutex<AppSettings>,
@@ -600,6 +617,11 @@ pub struct AppState {
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
     pub pending_tun_privilege: Mutex<Option<TunPrivilegeRequest>>,
     pub close_action: std::sync::Mutex<CloseAction>,
+    pub core_lifecycle_gen: AtomicU64,
+    pub core_maintenance_depth: AtomicUsize,
+    pub auto_restart_failures: AtomicU32,
+    pub lifecycle_notify: Notify,
+    pub initial_placement_pending: AtomicBool,
     pub detached: AtomicBool,
     pub quitting_flag: Arc<AtomicBool>,
 }
@@ -640,9 +662,30 @@ impl AppState {
             pending_deep_links: Mutex::new(Vec::new()),
             pending_tun_privilege: Mutex::new(None),
             close_action: std::sync::Mutex::new(close_action),
+            core_lifecycle_gen: AtomicU64::new(0),
+            core_maintenance_depth: AtomicUsize::new(0),
+            auto_restart_failures: AtomicU32::new(0),
+            lifecycle_notify: Notify::new(),
+            initial_placement_pending: AtomicBool::new(false),
             detached: AtomicBool::new(false),
             quitting_flag: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn bump_core_lifecycle(&self) -> u64 {
+        let next = self.core_lifecycle_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.lifecycle_notify.notify_waiters();
+        next
+    }
+
+    pub fn enter_core_maintenance(&self) -> CoreMaintenanceGuard<'_> {
+        self.core_maintenance_depth.fetch_add(1, Ordering::SeqCst);
+        self.lifecycle_notify.notify_waiters();
+        CoreMaintenanceGuard { state: self }
+    }
+
+    pub fn is_in_core_maintenance(&self) -> bool {
+        self.core_maintenance_depth.load(Ordering::SeqCst) > 0
     }
 }
 
@@ -702,6 +745,10 @@ mod tests {
         assert_eq!(
             paths.core_pid_file(),
             paths.work_dir.join("calibox-core.pid")
+        );
+        assert_eq!(
+            paths.core_check_cache_file(),
+            paths.work_dir.join("calibox-core.check.json")
         );
         assert_eq!(
             paths.sysproxy_backup_file(),

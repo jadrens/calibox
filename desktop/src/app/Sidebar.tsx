@@ -22,7 +22,7 @@ import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
-import { LANGUAGES, msg, useI18n } from '~/i18n';
+import { ensureLanguage, LANGUAGES, msg, resolveLanguage, useI18n } from '~/i18n';
 import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, darkThemeAtom, type AppTab } from '~/store/app';
 import { formatDuration } from '~/utils/format';
 import { useCore, useDocumentVisible } from './useCore';
@@ -75,7 +75,13 @@ function Tile({ on, icon, label, hint, disabled, onChange }: {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({
+  onPreloadTab,
+  onSelectTab,
+}: {
+  onPreloadTab?: (tab: AppTab) => void;
+  onSelectTab?: (tab: AppTab) => void;
+} = {}) {
   const { t, lang } = useI18n();
   const core = useCore();
   const { status, running, busy, proxy, tun } = core;
@@ -96,7 +102,12 @@ export function Sidebar() {
   const action = running ? t('Stop') : status.state === 'error' ? t('Click to retry') : t('Click to start');
 
   const save = (change: Partial<typeof settings>) =>
-    void attempt(async () => setSettings(await tauriApi.updateAppSettings({ ...settings, ...change })));
+    void attempt(async () => {
+      if (change.language !== undefined) {
+        await ensureLanguage(resolveLanguage(change.language));
+      }
+      setSettings(await tauriApi.updateAppSettings({ ...settings, ...change }));
+    });
   const openLanguageMenu = (e: React.MouseEvent) =>
     setMenu({
       x: e.clientX,
@@ -193,7 +204,9 @@ export function Sidebar() {
             className={`app-nav-item ${tab === id ? 'active' : ''} ${GROUP_STARTS.has(id) ? 'group-start' : ''}`}
             title={`${t(name)} (${mac ? '⌘' : 'Ctrl+'}${i + 1})`}
             aria-current={tab === id ? 'page' : undefined}
-            onClick={() => setTab(id)}
+            onPointerEnter={() => onPreloadTab?.(id)}
+            onFocus={() => onPreloadTab?.(id)}
+            onClick={() => (onSelectTab ?? setTab)(id)}
           >
             {tab === id && <motion.i layoutId="nav" className="nav-pill" />}
             <Icon size={18} />

@@ -1,8 +1,9 @@
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +30,15 @@ use crate::state::{
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
+const ROTATE_KEEP_BYTES: u64 = 512 * 1024;
+const GEO_SAMPLE_EDGE_BYTES: usize = 8 * 1024;
+const CHECK_CACHE_CAP: usize = 16;
+pub(crate) const AUTO_RESTART_BACKOFFS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const AUTO_RESTART_STABLE_RESET_SECS: i64 = 60;
 
 pub fn resolve_binary_for_state(custom_path: Option<&str>) -> Result<PathBuf, String> {
     let exe_dir = std::env::current_exe()
@@ -106,6 +116,7 @@ pub async fn change_core(
     state: &AppState,
     download: bool,
 ) -> AppResult<CoreStatus> {
+    let _maintenance = state.enter_core_maintenance();
     let ready = crate::tun::get_tun_status(state).await.privilege_ready;
     if download {
         let mut last = 0;
@@ -130,6 +141,7 @@ pub async fn change_core(
 }
 
 pub async fn update_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    let _maintenance = state.enter_core_maintenance();
     if core_update(state).await.is_some_and(|u| u.needs_password) {
         crate::tun::prepare_tun_privilege(app, state).await?;
     }
@@ -148,13 +160,134 @@ fn emit_core_status(app: &AppHandle, status: &CoreStatus) {
     );
 }
 
-fn rotate_log_if_needed(path: &Path) {
-    if let Ok(meta) = std::fs::metadata(path) {
-        if meta.len() > MAX_LOG_SIZE_BYTES {
-            let backup = path.with_extension("log.old");
-            let _ = std::fs::rename(path, backup);
+fn log_rotate_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn open_core_log_for_append(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
         }
     }
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    opts.open(path)
+}
+
+fn open_shared_read_write(
+    path: &Path,
+    create: bool,
+    truncate: bool,
+) -> std::io::Result<std::fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.read(!truncate)
+        .write(true)
+        .create(create)
+        .truncate(truncate);
+    #[cfg(unix)]
+    if create {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    opts.open(path)
+}
+
+fn write_archive_backup(backup_path: &Path, bytes: &[u8]) {
+    if write_private_file_sync(backup_path, bytes).is_ok() {
+        return;
+    }
+    if let Ok(mut backup) = open_shared_read_write(backup_path, true, true) {
+        let _ = backup.write_all(bytes);
+        let _ = backup.flush();
+    }
+}
+
+fn align_tail_split(buf: &[u8], keep_target: usize) -> usize {
+    if buf.len() <= keep_target {
+        return 0;
+    }
+    let raw = buf.len() - keep_target;
+    match buf[raw..].iter().position(|&b| b == b'\n') {
+        Some(rel) if raw + rel + 1 < buf.len() => raw + rel + 1,
+        _ => raw,
+    }
+}
+
+fn rotate_log_with_limits(path: &Path, max_bytes: u64, keep_bytes: u64) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() <= max_bytes {
+        return;
+    }
+
+    let _guard = log_rotate_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let backup = path.with_extension("log.old");
+    let Ok(mut file) = open_shared_read_write(path, false, false) else {
+        let _ = std::fs::rename(path, backup);
+        return;
+    };
+    let len1 = match file.metadata() {
+        Ok(m) if m.len() > max_bytes => m.len(),
+        _ => return,
+    };
+
+    let keep_target = (keep_bytes.min(max_bytes / 2).max(1)) as usize;
+    let window_len = len1.min(max_bytes) as usize;
+    let window_start = len1 - (window_len as u64);
+    if file.seek(SeekFrom::Start(window_start)).is_err() {
+        return;
+    }
+    let mut window = vec![0u8; window_len];
+    if file.read_exact(&mut window).is_err() {
+        return;
+    }
+
+    let split = align_tail_split(&window, keep_target);
+    write_archive_backup(&backup, &window[..split]);
+
+    let mut kept = window[split..].to_vec();
+    if let Ok(meta2) = file.metadata() {
+        if meta2.len() > len1 {
+            let added = (meta2.len() - len1).min(keep_target as u64) as usize;
+            let read_from = meta2.len() - (added as u64);
+            let mut extra = vec![0u8; added];
+            if file.seek(SeekFrom::Start(read_from)).is_ok() && file.read_exact(&mut extra).is_ok()
+            {
+                kept.extend_from_slice(&extra);
+                if kept.len() > max_bytes as usize {
+                    let trim = align_tail_split(&kept, keep_target);
+                    kept.drain(..trim);
+                }
+            }
+        }
+    }
+
+    if file.seek(SeekFrom::Start(0)).is_ok() && file.write_all(&kept).is_ok() {
+        let _ = file.set_len(kept.len() as u64);
+        let _ = file.flush();
+    }
+}
+
+fn rotate_log_if_needed(path: &Path) {
+    rotate_log_with_limits(path, MAX_LOG_SIZE_BYTES, ROTATE_KEEP_BYTES);
 }
 
 type CoreVersionCache = HashMap<PathBuf, (u64, Option<SystemTime>, String)>;
@@ -332,8 +465,177 @@ fn geodata_download(line: &str) -> Option<GeodataDownload> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeoFileStamp {
+    slot: String,
+    exists: bool,
+    len: u64,
+    mtime_nanos: Option<u128>,
+    sample_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CoreCheckStamp {
+    work_dir: String,
+    extra_data_dir: Option<String>,
+    config_sha256: String,
+    binary_path: String,
+    binary_sha256: String,
+    geo_files: Vec<GeoFileStamp>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CoreCheckCacheFile {
+    entries: Vec<CoreCheckStamp>,
+}
+
+fn check_cache_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn canonical_or_lossy(path: &Path) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string()
+}
+
+fn sample_file_edge_sha256(path: &Path, len: u64) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let head_len = (len.min(GEO_SAMPLE_EDGE_BYTES as u64)) as usize;
+    let mut sample = vec![0u8; head_len];
+    file.read_exact(&mut sample).ok()?;
+    if len > GEO_SAMPLE_EDGE_BYTES as u64 {
+        let tail_start = len.saturating_sub(GEO_SAMPLE_EDGE_BYTES as u64);
+        let tail_len = (len - tail_start) as usize;
+        let mut tail = vec![0u8; tail_len];
+        file.seek(SeekFrom::Start(tail_start)).ok()?;
+        file.read_exact(&mut tail).ok()?;
+        sample.extend_from_slice(&tail);
+    }
+    Some(platform::sha256_bytes(&sample))
+}
+
+fn fingerprint_geo_slot(slot: String, path: &Path) -> GeoFileStamp {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let len = meta.len();
+            let mtime_nanos = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos());
+            GeoFileStamp {
+                slot,
+                exists: true,
+                len,
+                mtime_nanos,
+                sample_sha256: sample_file_edge_sha256(path, len),
+            }
+        }
+        _ => GeoFileStamp {
+            slot,
+            exists: false,
+            len: 0,
+            mtime_nanos: None,
+            sample_sha256: None,
+        },
+    }
+}
+
+fn compute_core_check_stamp(
+    work_dir: &Path,
+    extra_data_dir: Option<&Path>,
+    binary: &Path,
+    compiled_yaml: &str,
+) -> Result<CoreCheckStamp, String> {
+    let binary_sha256 = platform::sha256_file_cached(binary)?;
+    let extra_distinct = extra_data_dir.filter(|d| *d != work_dir);
+    let bin_parent = binary
+        .parent()
+        .filter(|d| *d != work_dir && Some(*d) != extra_distinct);
+
+    let mut geo_files = Vec::with_capacity(platform::RULE_DATABASES.len() * 3);
+    for name in platform::RULE_DATABASES {
+        geo_files.push(fingerprint_geo_slot(
+            format!("work/{name}"),
+            &work_dir.join(name),
+        ));
+        if let Some(extra) = extra_distinct {
+            geo_files.push(fingerprint_geo_slot(
+                format!("service/{name}"),
+                &extra.join(name),
+            ));
+        }
+        if let Some(bin_dir) = bin_parent {
+            geo_files.push(fingerprint_geo_slot(
+                format!("bin/{name}"),
+                &bin_dir.join(name),
+            ));
+        }
+    }
+
+    Ok(CoreCheckStamp {
+        work_dir: canonical_or_lossy(work_dir),
+        extra_data_dir: extra_distinct.map(canonical_or_lossy),
+        config_sha256: platform::sha256_bytes(compiled_yaml.as_bytes()),
+        binary_path: canonical_or_lossy(binary),
+        binary_sha256,
+        geo_files,
+    })
+}
+
+fn load_check_cache_unlocked(cache_file: &Path) -> CoreCheckCacheFile {
+    std::fs::read_to_string(cache_file)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CoreCheckCacheFile>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_check_cache_unlocked(cache_file: &Path, cache: &CoreCheckCacheFile) {
+    if let Ok(json) = serde_json::to_vec(cache) {
+        let _ = write_private_file_sync(cache_file, &json);
+    }
+}
+
+fn check_cache_contains(cache_file: &Path, stamp: &CoreCheckStamp) -> bool {
+    let _guard = check_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    load_check_cache_unlocked(cache_file)
+        .entries
+        .iter()
+        .any(|entry| entry == stamp)
+}
+
+fn record_check_cache_stamp(cache_file: &Path, stamp: CoreCheckStamp) {
+    let _guard = check_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_check_cache_unlocked(cache_file);
+    cache.entries.retain(|entry| entry != &stamp);
+    cache.entries.insert(0, stamp);
+    cache.entries.truncate(CHECK_CACHE_CAP);
+    save_check_cache_unlocked(cache_file, &cache);
+}
+
+fn evict_check_cache_config(cache_file: &Path, config_sha256: &str) {
+    let _guard = check_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_check_cache_unlocked(cache_file);
+    let before = cache.entries.len();
+    cache
+        .entries
+        .retain(|entry| entry.config_sha256 != config_sha256);
+    if cache.entries.len() != before {
+        save_check_cache_unlocked(cache_file, &cache);
+    }
+}
+
 /// Collects the output and tells the window how far the core is with a database for the rules.
-async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>) -> String {
+async fn read_check_output<F>(pipe: Option<impl AsyncRead + Unpin>, on_progress: &F) -> String
+where
+    F: Fn(Option<GeodataDownload>),
+{
     let mut text = String::new();
     let Some(pipe) = pipe else {
         return text;
@@ -347,7 +649,7 @@ async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>
     {
         let part = String::from_utf8_lossy(&line);
         if let Some(progress) = geodata_download(&part) {
-            let _ = app.emit("geodata-download", Some(progress));
+            on_progress(Some(progress));
         }
         text.push_str(&part);
         line.clear();
@@ -356,12 +658,15 @@ async fn read_check_output(app: &AppHandle, pipe: Option<impl AsyncRead + Unpin>
 }
 
 /// Runs `calibox-core --check`. The core downloads the databases that the rules need.
-async fn check_config(
-    app: &AppHandle,
+async fn run_core_check_command<F>(
     state: &AppState,
     binary: &Path,
     config_path: &Path,
-) -> AppResult<()> {
+    on_progress: F,
+) -> AppResult<()>
+where
+    F: Fn(Option<GeodataDownload>),
+{
     let language = Language::from_setting(&state.settings.lock().await.language);
     let failed = |e| AppError::Core(format!("Failed to execute calibox-core --check: {e}"));
     let mut cmd = AsyncCommand::new(binary);
@@ -379,11 +684,11 @@ async fn check_config(
     let mut child = cmd.spawn().map_err(failed)?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let (stdout, stderr, status) = tokio::join!(
-        read_check_output(app, stdout),
-        read_check_output(app, stderr),
+        read_check_output(stdout, &on_progress),
+        read_check_output(stderr, &on_progress),
         child.wait()
     );
-    let _ = app.emit("geodata-download", None::<GeodataDownload>);
+    on_progress(None);
     if status.map_err(failed)?.success() {
         return Ok(());
     }
@@ -393,6 +698,105 @@ async fn check_config(
         "Configuration check failed: {0}",
         &[&detail],
     )))
+}
+
+async fn check_config_with_cache<F>(
+    state: &AppState,
+    binary: &Path,
+    existing_config_path: Option<&Path>,
+    compiled_yaml: &str,
+    extra_data_dir: Option<&Path>,
+    on_progress: F,
+) -> AppResult<bool>
+where
+    F: Fn(Option<GeodataDownload>),
+{
+    let cache_file = state.paths.core_check_cache_file();
+    let work_dir = state.paths.work_dir.clone();
+    let extra_owned = extra_data_dir.map(Path::to_path_buf);
+    let bin_owned = binary.to_path_buf();
+    let yaml_owned = compiled_yaml.to_string();
+    let existing_owned = existing_config_path.map(Path::to_path_buf);
+
+    let prep = tokio::task::spawn_blocking(move || -> AppResult<Option<(PathBuf, bool)>> {
+        if let Ok(pre_stamp) =
+            compute_core_check_stamp(&work_dir, extra_owned.as_deref(), &bin_owned, &yaml_owned)
+        {
+            if check_cache_contains(&cache_file, &pre_stamp) {
+                return Ok(None);
+            }
+        }
+        if let Some(existing) = existing_owned {
+            return Ok(Some((existing, false)));
+        }
+        let tmp_dir = work_dir.join("tmp");
+        std::fs::create_dir_all(&tmp_dir)?;
+        let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
+        write_private_file_sync(&tmp_yaml, yaml_owned.as_bytes())?;
+        Ok(Some((tmp_yaml, true)))
+    })
+    .await
+    .map_err(|e| AppError::Core(format!("Config check preparation failed: {e}")))??;
+
+    let Some((check_path, is_temp)) = prep else {
+        return Ok(false);
+    };
+
+    let check_res = run_core_check_command(state, binary, &check_path, on_progress).await;
+    if is_temp {
+        let _ = tokio::fs::remove_file(&check_path).await;
+    }
+
+    let cache_file = state.paths.core_check_cache_file();
+    let work_dir = state.paths.work_dir.clone();
+    let extra_owned = extra_data_dir.map(Path::to_path_buf);
+    let bin_owned = binary.to_path_buf();
+    let yaml_owned = compiled_yaml.to_string();
+    match check_res {
+        Ok(()) => {
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(post_stamp) = compute_core_check_stamp(
+                    &work_dir,
+                    extra_owned.as_deref(),
+                    &bin_owned,
+                    &yaml_owned,
+                ) {
+                    record_check_cache_stamp(&cache_file, post_stamp);
+                }
+            })
+            .await;
+            Ok(true)
+        }
+        Err(err) => {
+            let cfg_hash = platform::sha256_bytes(yaml_owned.as_bytes());
+            let _ = tokio::task::spawn_blocking(move || {
+                evict_check_cache_config(&cache_file, &cfg_hash)
+            })
+            .await;
+            Err(err)
+        }
+    }
+}
+
+async fn check_config_if_needed(
+    app: &AppHandle,
+    state: &AppState,
+    binary: &Path,
+    existing_config_path: Option<&Path>,
+    compiled_yaml: &str,
+    extra_data_dir: Option<&Path>,
+) -> AppResult<bool> {
+    check_config_with_cache(
+        state,
+        binary,
+        existing_config_path,
+        compiled_yaml,
+        extra_data_dir,
+        |progress| {
+            let _ = app.emit("geodata-download", progress);
+        },
+    )
+    .await
 }
 
 /// Missing privileges are not a mistake in the profile. The app asks for them when the core starts.
@@ -426,23 +830,18 @@ pub async fn validate_profile_yaml(
     let work_dir = state.paths.work_dir.clone();
     let raw_owned = raw_yaml.to_string();
 
-    let (binary, tmp_yaml) =
-        tokio::task::spawn_blocking(move || -> AppResult<(PathBuf, PathBuf)> {
+    let (binary, config_yaml) =
+        tokio::task::spawn_blocking(move || -> AppResult<(PathBuf, String)> {
             let config = compile_validation_yaml(&raw_owned, &settings, &work_dir)?;
             let binary = resolve_binary_for_state(settings.core_binary_path.as_deref())
                 .map_err(AppError::Core)?;
-            let tmp_dir = work_dir.join("tmp");
-            std::fs::create_dir_all(&tmp_dir)?;
-            let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
-            write_private_file_sync(&tmp_yaml, config.as_bytes())?;
-            Ok((binary, tmp_yaml))
+            Ok((binary, config))
         })
         .await
         .map_err(|e| AppError::Core(format!("Profile validation task failed: {e}")))??;
 
-    let result = check_config(app, state, &binary, &tmp_yaml).await;
-    let _ = tokio::fs::remove_file(&tmp_yaml).await;
-    result
+    let _ = check_config_if_needed(app, state, &binary, None, &config_yaml, None).await?;
+    Ok(())
 }
 
 async fn tun_needs_privilege_with_yaml(
@@ -607,39 +1006,294 @@ async fn core_exit(state: &AppState, watched_pid: u32) -> Option<String> {
     (alive != Some(watched_pid)).then(|| "calibox-core exited unexpectedly".to_string())
 }
 
-fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
-    tokio::spawn(async move {
+pub(crate) fn format_auto_restart_exhausted_message(
+    language: Language,
+    attempts: u32,
+    detail: &str,
+    system_proxy_was_enabled: bool,
+) -> String {
+    let count = attempts.to_string();
+    let clean_detail = detail.trim();
+    if system_proxy_was_enabled {
+        tr(
+            language,
+            "The core stopped unexpectedly and could not restart after {0} attempts ({1}). System proxy was turned off so your network stays reachable.",
+            &[&count, clean_detail],
+        )
+    } else {
+        tr(
+            language,
+            "The core stopped unexpectedly and could not restart after {0} attempts: {1}",
+            &[&count, clean_detail],
+        )
+    }
+}
+
+fn recent_crash_detail(
+    log_path: &Path,
+    runtime_path: &Path,
+    language: Language,
+    fallback: &str,
+) -> String {
+    let tail_lines = read_last_lines_with_chunk(log_path, 40, LOG_TAIL_CHUNK_BYTES);
+    if tail_lines
+        .iter()
+        .any(|line| line.trim_start().starts_with("Error: "))
+    {
+        let tail_blob = tail_lines.join("\n");
+        let cfg = std::fs::read_to_string(runtime_path).unwrap_or_default();
+        let detail = check_error_detail(&tail_blob, "");
+        if detail.contains("os error 98") || detail.contains("os error 10048") {
+            let busy: Vec<String> = listen_addresses(&cfg)
+                .into_iter()
+                .filter(|address| {
+                    std::net::TcpListener::bind(address.as_str())
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+                })
+                .collect();
+            let busy = if busy.is_empty() {
+                detail
+            } else {
+                busy.join(", ")
+            };
+            return tr(
+                language,
+                "Another program is using: {0}. Quit it first (it may be another calibox), or change the port in the profile",
+                &[&busy],
+            );
+        }
+        if !detail.is_empty() {
+            return detail;
+        }
+    }
+    fallback.to_string()
+}
+
+/// Waits for upgrades and approvals to end. `None` means that somebody else took over the core.
+async fn lock_for_recovery(
+    state: &AppState,
+    watched_gen: u64,
+) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    loop {
+        let guard = state.core_lock.lock().await;
+        if state.quitting_flag.load(Ordering::SeqCst)
+            || state.core_lifecycle_gen.load(Ordering::SeqCst) != watched_gen
+        {
+            return None;
+        }
+        if !state.is_in_core_maintenance() {
+            return Some(guard);
+        }
+        drop(guard);
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(250)) => {}
+            () = state.lifecycle_notify.notified() => {}
+        }
+    }
+}
+
+async fn handle_unexpected_core_exit<P, PFut, L, LFut, E, EFut>(
+    state: &AppState,
+    watched_gen: u64,
+    initial_reason: String,
+    backoffs: &[Duration],
+    mut on_prepare_recovery: P,
+    mut try_launch: L,
+    mut on_exhausted: E,
+) where
+    P: FnMut(CoreStatus) -> PFut,
+    PFut: std::future::Future<Output = ()>,
+    L: FnMut() -> LFut,
+    LFut: std::future::Future<Output = AppResult<CoreStatus>>,
+    E: FnMut(String) -> EFut,
+    EFut: std::future::Future<Output = ()>,
+{
+    let max_attempts = backoffs.len() as u32;
+    let mut last_detail = initial_reason;
+
+    let exhausted_immediately = {
+        let Some(_guard) = lock_for_recovery(state, watched_gen).await else {
+            return;
+        };
+        let ran_stably =
+            state.core_started_at.lock().await.is_some_and(|at| {
+                (Utc::now() - at).num_seconds() >= AUTO_RESTART_STABLE_RESET_SECS
+            });
+        if ran_stably {
+            state.auto_restart_failures.store(0, Ordering::SeqCst);
+        }
+        *state.core_started_at.lock().await = None;
+        let _ = tokio::fs::remove_file(state.paths.core_session_file()).await;
+
+        if state.auto_restart_failures.load(Ordering::SeqCst) >= max_attempts {
+            true
+        } else {
+            let snap = {
+                let mut status = state.core_status.lock().await;
+                status.state = CoreRunState::Starting;
+                status.pid = None;
+                status.started_at = None;
+                status.uptime_secs = 0;
+                status.error = None;
+                status.clone()
+            };
+            on_prepare_recovery(snap).await;
+            false
+        }
+    };
+
+    if !exhausted_immediately {
         loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            let attempt_idx = state.auto_restart_failures.fetch_add(1, Ordering::SeqCst);
+            if attempt_idx >= max_attempts {
+                break;
+            }
+            let delay = backoffs[attempt_idx as usize];
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                () = state.lifecycle_notify.notified() => {}
+            }
+
+            let Some(_guard) = lock_for_recovery(state, watched_gen).await else {
+                return;
+            };
+
+            match try_launch().await {
+                Ok(_) => return,
+                Err(err) => {
+                    last_detail = err.to_string();
+                    if attempt_idx + 1 >= max_attempts {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(_guard) = lock_for_recovery(state, watched_gen).await else {
+        return;
+    };
+    let (language, sysproxy_pref) = {
+        let s = state.settings.lock().await;
+        (Language::from_setting(&s.language), s.system_proxy_enabled)
+    };
+    let message =
+        format_auto_restart_exhausted_message(language, max_attempts, &last_detail, sysproxy_pref);
+    on_exhausted(message).await;
+}
+
+async fn recover_unexpected_exit(
+    app: &AppHandle,
+    state: &AppState,
+    watched_gen: u64,
+    initial_reason: String,
+) {
+    handle_unexpected_core_exit(
+        state,
+        watched_gen,
+        initial_reason,
+        &AUTO_RESTART_BACKOFFS,
+        |snap| async move {
+            emit_core_status(app, &snap);
+            crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
+            crate::tray::rebuild_or_sync_tray(app).await;
+        },
+        || launch_core(app, state),
+        |message| async move {
+            fail(app, state, message).await;
+            if !state.quitting_flag.load(Ordering::SeqCst) {
+                crate::show_or_recreate_main_window(app);
+            }
+        },
+    )
+    .await;
+}
+
+fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32, watched_gen: u64) {
+    tokio::spawn(async move {
+        let mut ticks: u64 = 0;
+        loop {
             let state = app.state::<AppState>();
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                () = state.lifecycle_notify.notified() => {}
+            }
+            if state.quitting_flag.load(Ordering::SeqCst)
+                || state.core_lifecycle_gen.load(Ordering::SeqCst) != watched_gen
+            {
+                break;
+            }
+            if state.is_in_core_maintenance() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
             {
                 let status = state.core_status.lock().await;
                 if status.state != CoreRunState::Running || status.pid != Some(watched_pid) {
                     break;
                 }
             }
+
+            ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(2) {
+                let log_path = state.paths.core_log_file();
+                let _ = tokio::task::spawn_blocking(move || rotate_log_if_needed(&log_path)).await;
+            }
+            if state.auto_restart_failures.load(Ordering::SeqCst) > 0 {
+                let stable = state.core_started_at.lock().await.is_some_and(|at| {
+                    (Utc::now() - at).num_seconds() >= AUTO_RESTART_STABLE_RESET_SECS
+                });
+                if stable {
+                    state.auto_restart_failures.store(0, Ordering::SeqCst);
+                }
+            }
+
             let Some(reason) = core_exit(&state, watched_pid).await else {
                 continue;
             };
-            let _guard = state.core_lock.lock().await;
+            if state.is_in_core_maintenance() {
+                continue;
+            }
+            if state.quitting_flag.load(Ordering::SeqCst)
+                || state.core_lifecycle_gen.load(Ordering::SeqCst) != watched_gen
             {
-                let status = state.core_status.lock().await;
-                if status.state != CoreRunState::Running || status.pid != Some(watched_pid) {
-                    break;
-                }
+                break;
             }
             let _ = std::fs::remove_file(state.paths.core_pid_file());
-            fail(&app, &state, reason).await;
+            let language = Language::from_setting(&state.settings.lock().await.language);
+            let log_path = state.paths.core_log_file();
+            let runtime_path = state.paths.runtime_config_file();
+            let reason_for_log = reason.clone();
+            let detail = tokio::task::spawn_blocking(move || {
+                recent_crash_detail(&log_path, &runtime_path, language, &reason_for_log)
+            })
+            .await
+            .unwrap_or(reason);
+
+            recover_unexpected_exit(&app, &state, watched_gen, detail).await;
             break;
         }
     });
 }
 
-fn spawn_windows_service_exit_watcher(app: AppHandle) {
+fn spawn_windows_service_exit_watcher(app: AppHandle, watched_gen: u64) {
     tokio::spawn(async move {
+        let mut ticks: u64 = 0;
         loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
             let state = app.state::<AppState>();
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(2)) => {}
+                () = state.lifecycle_notify.notified() => {}
+            }
+            if state.quitting_flag.load(Ordering::SeqCst)
+                || state.core_lifecycle_gen.load(Ordering::SeqCst) != watched_gen
+            {
+                break;
+            }
+            if state.is_in_core_maintenance() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
             {
                 let status = state.core_status.lock().await;
                 if status.state != CoreRunState::Running || status.pid.is_some() {
@@ -649,18 +1303,33 @@ fn spawn_windows_service_exit_watcher(app: AppHandle) {
             if !*state.windows_service_managed.lock().await {
                 break;
             }
+
+            ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(2) {
+                let log_path = state.paths.core_log_file();
+                let _ = tokio::task::spawn_blocking(move || rotate_log_if_needed(&log_path)).await;
+            }
+            if state.auto_restart_failures.load(Ordering::SeqCst) > 0 {
+                let stable = state.core_started_at.lock().await.is_some_and(|at| {
+                    (Utc::now() - at).num_seconds() >= AUTO_RESTART_STABLE_RESET_SECS
+                });
+                if stable {
+                    state.auto_restart_failures.store(0, Ordering::SeqCst);
+                }
+            }
+
             let alive = tokio::task::spawn_blocking(platform::is_core_service_running)
                 .await
                 .unwrap_or(true);
             if alive {
                 continue;
             }
-            let _guard = state.core_lock.lock().await;
-            let still_service_mode = {
-                let status = state.core_status.lock().await;
-                status.state == CoreRunState::Running && status.pid.is_none()
-            } && *state.windows_service_managed.lock().await;
-            if !still_service_mode {
+            if state.is_in_core_maintenance() {
+                continue;
+            }
+            if state.quitting_flag.load(Ordering::SeqCst)
+                || state.core_lifecycle_gen.load(Ordering::SeqCst) != watched_gen
+            {
                 break;
             }
             let recheck = tokio::task::spawn_blocking(platform::is_core_service_running)
@@ -668,9 +1337,10 @@ fn spawn_windows_service_exit_watcher(app: AppHandle) {
                 .unwrap_or(true);
             if !recheck {
                 *state.windows_service_managed.lock().await = false;
-                fail(
+                recover_unexpected_exit(
                     &app,
                     &state,
+                    watched_gen,
                     "calibox-core Windows service exited unexpectedly".to_string(),
                 )
                 .await;
@@ -693,6 +1363,7 @@ async fn fail(app: &AppHandle, state: &AppState, reason: String) {
         emit_core_status(app, &status);
     }
     crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
+    crate::sysproxy::disarm_crash_guard_if_idle(state).await;
     crate::tray::rebuild_or_sync_tray(app).await;
 }
 
@@ -741,6 +1412,7 @@ pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
         return false;
     };
     status.state = CoreRunState::Running;
+    state.auto_restart_failures.store(0, Ordering::SeqCst);
     *state.active_proxy_port.lock().await = status.proxy_port;
     *state.windows_service_managed.lock().await = status.pid.is_none();
     *state.core_started_at.lock().await = status
@@ -749,10 +1421,12 @@ pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
         .and_then(|at| at.parse::<chrono::DateTime<Utc>>().ok());
     *state.core_status.lock().await = status.clone();
     emit_core_status(app, &status);
+    let watched_gen = state.bump_core_lifecycle();
     if let Some(pid) = status.pid {
-        spawn_unexpected_exit_watcher(app.clone(), pid);
+        crate::sysproxy::ensure_crash_guard(state).await;
+        spawn_unexpected_exit_watcher(app.clone(), pid, watched_gen);
     } else {
-        spawn_windows_service_exit_watcher(app.clone());
+        spawn_windows_service_exit_watcher(app.clone(), watched_gen);
     }
     crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
     crate::tray::rebuild_or_sync_tray(app).await;
@@ -840,6 +1514,7 @@ async fn start_service_with_profile(
 }
 
 pub async fn start_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    state.auto_restart_failures.store(0, Ordering::SeqCst);
     let _guard = state.core_lock.lock().await;
     let status = state.core_status.lock().await.clone();
     if status.state != CoreRunState::Running && tun_needs_privilege(app, state).await? {
@@ -882,7 +1557,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     let settings_for_compile = settings.clone();
     let runtime_for_compile = runtime_path.clone();
 
-    let (binary, use_windows_service, compiled, check_tmp_path) =
+    let (binary, use_windows_service, target_work_dir, compiled, check_yaml) =
         tokio::task::spawn_blocking(move || -> AppResult<_> {
             let binary = resolve_binary_for_state(settings_for_compile.core_binary_path.as_deref())
                 .map_err(AppError::Core)?;
@@ -909,17 +1584,13 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
             std::fs::create_dir_all(&work_dir)?;
             write_private_file_sync(&runtime_for_compile, compiled.yaml.as_bytes())?;
 
-            let check_tmp_path = if let Some(cfg) = check_yaml {
-                let tmp_dir = work_dir.join("tmp");
-                std::fs::create_dir_all(&tmp_dir)?;
-                let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
-                write_private_file_sync(&tmp_yaml, cfg.as_bytes())?;
-                Some(tmp_yaml)
-            } else {
-                None
-            };
-
-            Ok((binary, use_windows_service, compiled, check_tmp_path))
+            Ok((
+                binary,
+                use_windows_service,
+                target_work_dir,
+                compiled,
+                check_yaml,
+            ))
         })
         .await
         .map_err(|e| AppError::Core(format!("Core compile task failed: {e}")))??;
@@ -933,12 +1604,19 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         None => compiled.controller.clone(),
     };
 
-    if let Some(ref tmp_yaml) = check_tmp_path {
-        let check_res = check_config(app, state, &binary, tmp_yaml).await;
-        let _ = tokio::fs::remove_file(tmp_yaml).await;
-        check_res?;
+    if let Some(ref cfg) = check_yaml {
+        let _ =
+            check_config_if_needed(app, state, &binary, None, cfg, Some(&target_work_dir)).await?;
     } else {
-        check_config(app, state, &binary, &runtime_path).await?;
+        let _ = check_config_if_needed(
+            app,
+            state,
+            &binary,
+            Some(&runtime_path),
+            &compiled.yaml,
+            Some(&target_work_dir),
+        )
+        .await?;
     }
 
     let pid_file_for_clean = state.paths.core_pid_file();
@@ -978,10 +1656,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
             pid = None;
         }
     } else {
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)?;
+        let log = open_core_log_for_append(&log_path)?;
         let mut spawn_cmd = AsyncCommand::new(platform::detached_core_binary(&binary)?);
         spawn_cmd
             .arg("-d")
@@ -1007,6 +1682,20 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         }
         *state.core_child.lock().await = Some(child);
         *state.windows_service_managed.lock().await = false;
+
+        if state.quitting_flag.load(Ordering::SeqCst) {
+            if let Some(mut c) = state.core_child.lock().await.take() {
+                let p = c.id().unwrap_or(0);
+                if p > 0 {
+                    platform::stop_process_gracefully(&mut c, p).await;
+                } else {
+                    let _ = c.kill().await;
+                    let _ = c.wait().await;
+                }
+            }
+            let _ = std::fs::remove_file(state.paths.core_pid_file());
+            return Ok(state.core_status.lock().await.clone());
+        }
     }
 
     *state.active_proxy_port.lock().await = compiled.proxy_port;
@@ -1032,6 +1721,12 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         };
 
         if let Some(fallback) = exited {
+            let cache_file = state.paths.core_check_cache_file();
+            let cfg_hash = platform::sha256_bytes(compiled.yaml.as_bytes());
+            let _ = tokio::task::spawn_blocking(move || {
+                evict_check_cache_config(&cache_file, &cfg_hash)
+            })
+            .await;
             let err_msg = exit_reason(
                 &log_path,
                 log_start,
@@ -1045,11 +1740,13 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         }
     }
 
+    let watched_gen = state.bump_core_lifecycle();
     if let Some(watched_pid) = pid {
         platform::write_verified_pid_file(&state.paths.core_pid_file(), watched_pid);
-        spawn_unexpected_exit_watcher(app.clone(), watched_pid);
+        crate::sysproxy::ensure_crash_guard(state).await;
+        spawn_unexpected_exit_watcher(app.clone(), watched_pid, watched_gen);
     } else if use_windows_service {
-        spawn_windows_service_exit_watcher(app.clone());
+        spawn_windows_service_exit_watcher(app.clone(), watched_gen);
     }
 
     *state.core_started_at.lock().await = Some(started_at);
@@ -1073,17 +1770,21 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
 }
 
 pub async fn stop_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    state.bump_core_lifecycle();
+    state.auto_restart_failures.store(0, Ordering::SeqCst);
     let _guard = state.core_lock.lock().await;
     stop_core_locked(app, state).await
 }
 
 async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    state.bump_core_lifecycle();
     // Withdraw OS system proxy BEFORE stopping calibox-core so applications never hit a closed proxy port
     crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
 
     {
         let mut status = state.core_status.lock().await;
         if status.state == CoreRunState::Stopped {
+            crate::sysproxy::disarm_crash_guard_if_idle(state).await;
             return Ok(status.clone());
         }
         status.state = CoreRunState::Stopping;
@@ -1110,7 +1811,8 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
                     status.state = CoreRunState::Running;
                     status.error = Some(err.clone());
                     emit_core_status(app, &status);
-                    spawn_windows_service_exit_watcher(app.clone());
+                    let gen = state.bump_core_lifecycle();
+                    spawn_windows_service_exit_watcher(app.clone(), gen);
                     return Err(AppError::Core(err));
                 }
             }
@@ -1132,6 +1834,7 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
     let _ = tokio::task::spawn_blocking(move || cleanup_stale_pid(&pid_file)).await;
     let _ = tokio::fs::remove_file(state.paths.core_session_file()).await;
     *state.core_started_at.lock().await = None;
+    crate::sysproxy::disarm_crash_guard_if_idle(state).await;
 
     let final_status = {
         let mut status = state.core_status.lock().await;
@@ -1150,6 +1853,7 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
 }
 
 pub async fn restart_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    state.auto_restart_failures.store(0, Ordering::SeqCst);
     let _guard = state.core_lock.lock().await;
     if tun_needs_privilege(app, state).await? {
         return Ok(state.core_status.lock().await.clone());
@@ -1171,6 +1875,7 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
     if !is_running {
         return Ok(());
     }
+    let _maintenance = state.enter_core_maintenance();
 
     let settings = state.settings.lock().await.clone();
     let (active_meta, raw_yaml) = {
@@ -1197,14 +1902,14 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
     #[cfg(not(target_os = "windows"))]
     let target_work_dir = state.paths.work_dir.clone();
 
-    let work_dir = state.paths.work_dir.clone();
+    let target_for_compile = target_work_dir.clone();
     let settings_for_compile = settings.clone();
     let raw_for_compile = raw_yaml.clone();
     let (compiled, check_pair) = tokio::task::spawn_blocking(move || -> AppResult<_> {
         let (compiled, check_yaml) = compile_profile_and_check_yaml_for_os(
             &raw_for_compile,
             &settings_for_compile,
-            &target_work_dir,
+            &target_for_compile,
             cfg!(target_os = "windows"),
             svc_managed,
             !svc_managed,
@@ -1212,11 +1917,7 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
         let check_pair = if let Some(cfg) = check_yaml {
             let binary = resolve_binary_for_state(settings_for_compile.core_binary_path.as_deref())
                 .map_err(AppError::Core)?;
-            let tmp_dir = work_dir.join("tmp");
-            std::fs::create_dir_all(&tmp_dir)?;
-            let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
-            write_private_file_sync(&tmp_yaml, cfg.as_bytes())?;
-            Some((binary, tmp_yaml))
+            Some((binary, cfg))
         } else {
             None
         };
@@ -1225,10 +1926,9 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
     .await
     .map_err(|e| AppError::Core(format!("Reload compile task failed: {e}")))??;
 
-    if let Some((binary, tmp_yaml)) = check_pair {
-        let check_res = check_config(app, state, &binary, &tmp_yaml).await;
-        let _ = tokio::fs::remove_file(&tmp_yaml).await;
-        check_res?;
+    if let Some((ref binary, ref check_cfg)) = check_pair {
+        let _ = check_config_if_needed(app, state, binary, None, check_cfg, Some(&target_work_dir))
+            .await?;
     }
 
     let runtime_path = state.paths.runtime_config_file();
@@ -1259,6 +1959,23 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
     };
 
     if reload_ok {
+        if let Some((binary, _)) = check_pair {
+            let cache_file = state.paths.core_check_cache_file();
+            let work_dir = state.paths.work_dir.clone();
+            let yaml_for_stamp = compiled.yaml.clone();
+            let target_for_stamp = target_work_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(stamp) = compute_core_check_stamp(
+                    &work_dir,
+                    Some(&target_for_stamp),
+                    &binary,
+                    &yaml_for_stamp,
+                ) {
+                    record_check_cache_stamp(&cache_file, stamp);
+                }
+            })
+            .await;
+        }
         *state.active_proxy_port.lock().await = compiled.proxy_port;
         let snap = {
             let mut status = state.core_status.lock().await;
@@ -1368,10 +2085,31 @@ fn read_last_lines_with_chunk(path: &Path, max_lines: usize, chunk_size: usize) 
         .collect()
 }
 
+fn read_rotated_log_tail_lines(
+    log_path: &Path,
+    max_lines: usize,
+    chunk_size: usize,
+) -> Vec<String> {
+    rotate_log_if_needed(log_path);
+    let _guard = log_rotate_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let cap = max_lines.clamp(1, 5000);
+    let mut current = read_last_lines_with_chunk(log_path, cap, chunk_size);
+    if current.len() < cap {
+        let backup = log_path.with_extension("log.old");
+        if backup.is_file() {
+            let needed = cap - current.len();
+            let mut older = read_last_lines_with_chunk(&backup, needed, chunk_size);
+            older.append(&mut current);
+            return older;
+        }
+    }
+    current
+}
+
 pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult<LogTailResult> {
     let log_path = state.paths.core_log_file();
     let path_str = log_path.to_string_lossy().to_string();
-    if !log_path.is_file() {
+    if !log_path.is_file() && !log_path.with_extension("log.old").is_file() {
         return Ok(LogTailResult {
             path: path_str,
             lines: Vec::new(),
@@ -1379,7 +2117,7 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
     }
     let secret = state.core_status.lock().await.controller.secret.clone();
     let lines = tokio::task::spawn_blocking(move || -> Vec<String> {
-        read_last_lines_with_chunk(&log_path, max_lines, LOG_TAIL_CHUNK_BYTES)
+        read_rotated_log_tail_lines(&log_path, max_lines, LOG_TAIL_CHUNK_BYTES)
             .into_iter()
             .map(|line| redact_line(&line, &secret))
             .collect()
@@ -1399,6 +2137,10 @@ mod check_tests {
         check_error_detail, exit_reason, geodata_download, without_privilege_errors,
         GeodataDownload, Language,
     };
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
 
     #[test]
     fn import_check_ignores_missing_privileges() {
@@ -1469,25 +2211,74 @@ mod check_tests {
         assert_eq!(custom_dns, vec!["127.0.0.1:5353".to_string()]);
     }
 
-    #[test]
-    fn rotates_oversized_core_log_and_preserves_small_log() {
-        let dir = std::env::temp_dir().join(format!("calibox-log-rot-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log_path = dir.join("calibox-core.log");
+    #[tokio::test]
+    async fn rotates_oversized_core_log_in_place_while_open_and_stitches_tail() {
+        let root = std::env::temp_dir().join(format!("calibox-log-rot-{}", uuid::Uuid::new_v4()));
+        let paths = crate::state::AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        let state = crate::state::AppState::new(paths, crate::state::AppSettings::default());
+        state.core_status.lock().await.controller.secret = "s3cr3t-token".to_string();
+        let log_path = state.paths.core_log_file();
+        let backup_path = log_path.with_extension("log.old");
 
         std::fs::write(&log_path, b"small log\n").unwrap();
         super::rotate_log_if_needed(&log_path);
         assert!(log_path.is_file());
-        assert!(!dir.join("calibox-core.log.old").exists());
+        assert!(!backup_path.exists());
+        std::fs::remove_file(&log_path).unwrap();
 
-        let f = std::fs::File::create(&log_path).unwrap();
-        f.set_len(super::MAX_LOG_SIZE_BYTES + 1).unwrap();
-        drop(f);
-        super::rotate_log_if_needed(&log_path);
-        assert!(!log_path.exists());
-        assert!(dir.join("calibox-core.log.old").is_file());
+        // Keep an active append handle open across rotation (simulates running calibox-core on Linux & Windows)
+        let mut writer = super::open_core_log_for_append(&log_path).unwrap();
+        for i in 1..=80 {
+            writeln!(
+                writer,
+                "2026-12-28T00:00:00Z INFO line-{i:04} auth=s3cr3t-token payload-padding-0123456789"
+            )
+            .unwrap();
+        }
+        writer.flush().unwrap();
+        let size_before = std::fs::metadata(&log_path).unwrap().len();
+        assert!(size_before > 4096);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        super::rotate_log_with_limits(&log_path, 4096, 900);
+        assert!(log_path.is_file(), "active log file must remain in place");
+        assert!(backup_path.is_file(), "older log window must be archived");
+        let size_after = std::fs::metadata(&log_path).unwrap().len();
+        assert!(
+            size_after > 0 && size_after <= 900,
+            "size_after={size_after}"
+        );
+
+        // Continue writing through the same open handle without reopening
+        writeln!(writer, "2026-12-28T00:00:01Z INFO line-0081 post-rotate").unwrap();
+        writeln!(
+            writer,
+            "2026-12-28T00:00:02Z INFO line-0082 auth=s3cr3t-token"
+        )
+        .unwrap();
+        writer.flush().unwrap();
+
+        let raw_active = std::fs::read(&log_path).unwrap();
+        assert!(
+            !raw_active.contains(&0),
+            "append handle must write at truncated EOF without sparse NUL hole"
+        );
+
+        let stitched = super::read_core_log_tail(&state, 30).await.unwrap();
+        assert_eq!(stitched.lines.len(), 30);
+        assert!(stitched.lines[0].contains("line-0053"));
+        assert!(stitched.lines[27].contains("line-0080"));
+        assert!(stitched.lines[28].contains("line-0081 post-rotate"));
+        assert!(stitched.lines[29].contains("line-0082 auth=<redacted>"));
+        assert!(stitched.lines.iter().all(|l| !l.contains("s3cr3t-token")));
+
+        drop(writer);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -1544,6 +2335,327 @@ mod check_tests {
                 ]
             );
         }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_config_with_cache_skips_repeat_runs_and_rechecks_on_changes() {
+        let root =
+            std::env::temp_dir().join(format!("calibox-check-cache-{}", uuid::Uuid::new_v4()));
+        let paths = crate::state::AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        let mut settings = crate::state::AppSettings::default();
+        settings.language = "en-US".to_string();
+        let state = crate::state::AppState::new(paths, settings);
+
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let count_file = root.join("check-count.log");
+
+        #[cfg(unix)]
+        let fake_core = {
+            use std::os::unix::fs::PermissionsExt;
+            let script_path = bin_dir.join("fake-calibox-core.sh");
+            let script = format!(
+                "#!/bin/sh\necho x >> \"{}\"\nwork=\"$2\"\ncfg=\"$4\"\nif [ ! -f \"$work/geosite.dat\" ]; then\n  echo '2026-12-28T00:00:00Z INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=512 total=512' >&2\n  printf 'geodata-v1' > \"$work/geosite.dat\"\nfi\nif grep -q 'INVALID_OUTBOUND' \"$cfg\"; then\n  echo 'WARN ignored warning' >&2\n  echo 'Error: unknown outbound type INVALID_OUTBOUND' >&2\n  exit 1\nfi\nexit 0\n",
+                count_file.display()
+            );
+            std::fs::write(&script_path, script).unwrap();
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            script_path
+        };
+
+        #[cfg(windows)]
+        let fake_core = {
+            let script_path = bin_dir.join("fake-calibox-core.cmd");
+            let script = format!(
+                "@echo off\r\necho x>>\"{}\"\r\nset \"WORK=%~2\"\r\nset \"CFG=%~4\"\r\nif not exist \"%WORK%\\geosite.dat\" (\r\n  echo 2026-12-28T00:00:00Z INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=512 total=512>&2\r\n  <nul set /p =geodata-v1>\"%WORK%\\geosite.dat\"\r\n)\r\nfindstr /C:\"INVALID_OUTBOUND\" \"%CFG%\" >NUL\r\nif %ERRORLEVEL% EQU 0 (\r\n  echo Error: unknown outbound type INVALID_OUTBOUND>&2\r\n  exit /b 1\r\n)\r\nexit /b 0\r\n",
+                count_file.display()
+            );
+            std::fs::write(&script_path, script).unwrap();
+            script_path
+        };
+
+        let invocations = || -> usize {
+            std::fs::read_to_string(&count_file)
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        };
+
+        let valid_yaml = "config:\n  mode: rule\noutbounds:\n  - name: DIRECT\n    type: direct\n";
+        let saw_geo = Arc::new(AtomicUsize::new(0));
+        let saw_geo_cb = Arc::clone(&saw_geo);
+
+        // 1. First check runs subprocess, downloads geosite.dat, and caches post-check stamp
+        let ran1 =
+            super::check_config_with_cache(&state, &fake_core, None, valid_yaml, None, move |p| {
+                if p.is_some() {
+                    saw_geo_cb.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+            .await
+            .unwrap();
+        assert!(ran1);
+        assert_eq!(invocations(), 1);
+        assert_eq!(saw_geo.load(Ordering::SeqCst), 1);
+        assert!(state.paths.work_dir.join("geosite.dat").is_file());
+
+        // 2. Identical config + binary + GEO data skips --check
+        let ran2 =
+            super::check_config_with_cache(&state, &fake_core, None, valid_yaml, None, |_| {})
+                .await
+                .unwrap();
+        assert!(!ran2);
+        assert_eq!(invocations(), 1);
+
+        // 3. Changing GEO file content invalidates stamp and re-runs --check
+        std::fs::write(state.paths.work_dir.join("geosite.dat"), b"geodata-v2-new").unwrap();
+        let ran3 =
+            super::check_config_with_cache(&state, &fake_core, None, valid_yaml, None, |_| {})
+                .await
+                .unwrap();
+        assert!(ran3);
+        assert_eq!(invocations(), 2);
+
+        // 4. Changing core binary bytes invalidates stamp and re-runs --check
+        {
+            let mut bin_append = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&fake_core)
+                .unwrap();
+            writeln!(bin_append).unwrap();
+        }
+        let ran4 =
+            super::check_config_with_cache(&state, &fake_core, None, valid_yaml, None, |_| {})
+                .await
+                .unwrap();
+        assert!(ran4);
+        assert_eq!(invocations(), 3);
+
+        // 5. Bad config fails with exact user-facing error and is never cached
+        let bad_yaml =
+            "config:\n  mode: rule\noutbounds:\n  - name: bad\n    type: INVALID_OUTBOUND\n";
+        let err1 = super::check_config_with_cache(&state, &fake_core, None, bad_yaml, None, |_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err1.contains("Configuration check failed: unknown outbound type INVALID_OUTBOUND"),
+            "err1={err1}"
+        );
+        assert_eq!(invocations(), 4);
+
+        let err2 = super::check_config_with_cache(&state, &fake_core, None, bad_yaml, None, |_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err1, err2);
+        assert_eq!(invocations(), 5);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn handle_unexpected_core_exit_enforces_backoff_cap_proxy_withdrawal_stop_and_maintenance(
+    ) {
+        let root =
+            std::env::temp_dir().join(format!("calibox-autorestart-{}", uuid::Uuid::new_v4()));
+        let paths = crate::state::AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        let mut settings = crate::state::AppSettings::default();
+        settings.language = "en-US".to_string();
+        settings.system_proxy_enabled = true;
+        let state = crate::state::AppState::new(paths, settings);
+
+        let backoffs = [
+            Duration::from_millis(5),
+            Duration::from_millis(10),
+            Duration::from_millis(15),
+        ];
+
+        // Case 1: 3 consecutive failures -> immediate proxy withdrawal before attempts, capped at 3 retries, clear error
+        let gen1 = state.bump_core_lifecycle();
+        state.core_status.lock().await.state = crate::state::CoreRunState::Running;
+        let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let exhausted_msg = Arc::new(std::sync::Mutex::new(None::<String>));
+
+        super::handle_unexpected_core_exit(
+            &state,
+            gen1,
+            "exit status 1".to_string(),
+            &backoffs,
+            {
+                let events = Arc::clone(&events);
+                move |snap| {
+                    let events = Arc::clone(&events);
+                    async move {
+                        assert_eq!(snap.state, crate::state::CoreRunState::Starting);
+                        events.lock().unwrap().push("withdraw_proxy".to_string());
+                    }
+                }
+            },
+            {
+                let events = Arc::clone(&events);
+                let attempts = Arc::clone(&attempts);
+                move || {
+                    let n = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                    events.lock().unwrap().push(format!("attempt_{n}"));
+                    async move {
+                        Err(crate::error::AppError::Core(
+                            "bind 127.0.0.1:7890 failed".to_string(),
+                        ))
+                    }
+                }
+            },
+            {
+                let events = Arc::clone(&events);
+                let exhausted_msg = Arc::clone(&exhausted_msg);
+                move |msg| {
+                    events.lock().unwrap().push("exhausted".to_string());
+                    *exhausted_msg.lock().unwrap() = Some(msg);
+                    async {}
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "withdraw_proxy",
+                "attempt_1",
+                "attempt_2",
+                "attempt_3",
+                "exhausted"
+            ]
+        );
+        let msg = exhausted_msg.lock().unwrap().clone().unwrap();
+        assert!(msg.contains("3 attempts"), "msg={msg}");
+        assert!(msg.contains("bind 127.0.0.1:7890 failed"), "msg={msg}");
+        assert!(msg.contains("System proxy was turned off"), "msg={msg}");
+
+        // Case 2: Succeeds on 2nd attempt -> stops retrying and never fires exhausted
+        state.auto_restart_failures.store(0, Ordering::SeqCst);
+        let gen2 = state.bump_core_lifecycle();
+        let attempts2 = Arc::new(AtomicUsize::new(0));
+        let exhausted2 = Arc::new(AtomicUsize::new(0));
+        super::handle_unexpected_core_exit(
+            &state,
+            gen2,
+            "crash".to_string(),
+            &backoffs,
+            |_| async {},
+            {
+                let attempts2 = Arc::clone(&attempts2);
+                move || {
+                    let n = attempts2.fetch_add(1, Ordering::SeqCst) + 1;
+                    async move {
+                        if n < 2 {
+                            Err(crate::error::AppError::Core("transient".to_string()))
+                        } else {
+                            Ok(crate::state::CoreStatus::default())
+                        }
+                    }
+                }
+            },
+            {
+                let exhausted2 = Arc::clone(&exhausted2);
+                move |_| {
+                    exhausted2.fetch_add(1, Ordering::SeqCst);
+                    async {}
+                }
+            },
+        )
+        .await;
+        assert_eq!(attempts2.load(Ordering::SeqCst), 2);
+        assert_eq!(exhausted2.load(Ordering::SeqCst), 0);
+
+        // Case 3: Intentional user stop during backoff wakes and aborts immediately
+        state.auto_restart_failures.store(0, Ordering::SeqCst);
+        let gen3 = state.bump_core_lifecycle();
+        let attempts3 = Arc::new(AtomicUsize::new(0));
+        let exhausted3 = Arc::new(AtomicUsize::new(0));
+        let long_backoffs = [
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        ];
+        let started = tokio::time::Instant::now();
+        tokio::join!(
+            super::handle_unexpected_core_exit(
+                &state,
+                gen3,
+                "crash".to_string(),
+                &long_backoffs,
+                |_| async {},
+                {
+                    let attempts3 = Arc::clone(&attempts3);
+                    move || {
+                        attempts3.fetch_add(1, Ordering::SeqCst);
+                        async { Ok(crate::state::CoreStatus::default()) }
+                    }
+                },
+                {
+                    let exhausted3 = Arc::clone(&exhausted3);
+                    move |_| {
+                        exhausted3.fetch_add(1, Ordering::SeqCst);
+                        async {}
+                    }
+                },
+            ),
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                state.bump_core_lifecycle();
+            }
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(attempts3.load(Ordering::SeqCst), 0);
+        assert_eq!(exhausted3.load(Ordering::SeqCst), 0);
+
+        // Case 4: during an upgrade nothing happens, afterwards the core is started again
+        state.auto_restart_failures.store(0, Ordering::SeqCst);
+        let gen4 = state.bump_core_lifecycle();
+        let maintenance = state.enter_core_maintenance();
+        let prepared4 = AtomicUsize::new(0);
+        let attempts4 = AtomicUsize::new(0);
+        tokio::join!(
+            super::handle_unexpected_core_exit(
+                &state,
+                gen4,
+                "crash".to_string(),
+                &backoffs,
+                |_| {
+                    prepared4.fetch_add(1, Ordering::SeqCst);
+                    async {}
+                },
+                || {
+                    attempts4.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(crate::state::CoreStatus::default()) }
+                },
+                |_| async {},
+            ),
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                assert_eq!(prepared4.load(Ordering::SeqCst), 0);
+                assert_eq!(attempts4.load(Ordering::SeqCst), 0);
+                drop(maintenance);
+            }
+        );
+        assert_eq!(prepared4.load(Ordering::SeqCst), 1);
+        assert_eq!(attempts4.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }

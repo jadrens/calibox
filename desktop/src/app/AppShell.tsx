@@ -1,11 +1,11 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { AnimatePresence, MotionConfig } from 'motion/react';
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { Button, ConfirmHost, Field, Modal, Spinner, ToastHost } from '~/components/ui';
 import { useCoreReleaseCheck } from '~/app/useCoreRelease';
-import { useI18n } from '~/i18n';
+import { ensureLanguage, resolveLanguage, useI18n } from '~/i18n';
 import { HomePage } from '~/pages/Home';
 import {
   activeTabAtom,
@@ -37,7 +37,7 @@ import {
 } from '~/store/app';
 import { applyThemePalette } from '~/styles/palette';
 import type { LogEntry } from '~/types/calibox';
-import type { DeepLinkImportPayload } from '~/types/ipc';
+import type { CoreStatus, DeepLinkImportPayload } from '~/types/ipc';
 import { isPlaintextHttpUrl } from '~/utils/format';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV, Sidebar } from './Sidebar';
@@ -49,14 +49,36 @@ export const TRAFFIC_SAMPLES = 90;
 const LOG_CAP = 600;
 const LOG_FLUSH_MS = 120;
 
-const NodesPage = lazy(() => import('~/pages/Nodes').then((m) => ({ default: m.NodesPage })));
-const ProfilesPage = lazy(() => import('~/pages/Profiles').then((m) => ({ default: m.ProfilesPage })));
-const ConnectionsPage = lazy(() => import('~/pages/Connections').then((m) => ({ default: m.ConnectionsPage })));
-const RulesPage = lazy(() => import('~/pages/Rules').then((m) => ({ default: m.RulesPage })));
-const LogsPage = lazy(() => import('~/pages/Logs').then((m) => ({ default: m.LogsPage })));
-const StatsPage = lazy(() => import('~/pages/Stats').then((m) => ({ default: m.StatsPage })));
-const CapturePage = lazy(() => import('~/pages/Capture').then((m) => ({ default: m.CapturePage })));
-const SettingsPage = lazy(() => import('~/pages/Settings').then((m) => ({ default: m.SettingsPage })));
+const PAGE_LOADERS: Partial<Record<AppTab, () => Promise<{ default: ComponentType }>>> = {
+  proxies: () => import('~/pages/Nodes').then((m) => ({ default: m.NodesPage })),
+  profiles: () => import('~/pages/Profiles').then((m) => ({ default: m.ProfilesPage })),
+  connections: () => import('~/pages/Connections').then((m) => ({ default: m.ConnectionsPage })),
+  rules: () => import('~/pages/Rules').then((m) => ({ default: m.RulesPage })),
+  logs: () => import('~/pages/Logs').then((m) => ({ default: m.LogsPage })),
+  stats: () => import('~/pages/Stats').then((m) => ({ default: m.StatsPage })),
+  capture: () => import('~/pages/Capture').then((m) => ({ default: m.CapturePage })),
+  settings: () => import('~/pages/Settings').then((m) => ({ default: m.SettingsPage })),
+};
+
+const PRELOADED_TABS = new Map<AppTab, Promise<unknown>>();
+
+export function preloadTab(tab: AppTab): Promise<unknown> {
+  const existing = PRELOADED_TABS.get(tab);
+  if (existing) return existing;
+  const loader = PAGE_LOADERS[tab];
+  const job = loader ? loader() : Promise.resolve({ default: HomePage });
+  PRELOADED_TABS.set(tab, job);
+  return job;
+}
+
+const NodesPage = lazy(PAGE_LOADERS.proxies!);
+const ProfilesPage = lazy(PAGE_LOADERS.profiles!);
+const ConnectionsPage = lazy(PAGE_LOADERS.connections!);
+const RulesPage = lazy(PAGE_LOADERS.rules!);
+const LogsPage = lazy(PAGE_LOADERS.logs!);
+const StatsPage = lazy(PAGE_LOADERS.stats!);
+const CapturePage = lazy(PAGE_LOADERS.capture!);
+const SettingsPage = lazy(PAGE_LOADERS.settings!);
 
 const PAGES: Record<AppTab, ComponentType> = {
   overview: HomePage,
@@ -72,7 +94,26 @@ const PAGES: Record<AppTab, ComponentType> = {
 
 const isMode = (value: string): value is OutboundMode => ['rule', 'global', 'direct'].includes(value);
 
-function useBackendState() {
+export function shouldSurfaceRuntimeCoreFailure(
+  wasRunning: boolean,
+  status: Pick<CoreStatus, 'state' | 'error'>,
+): { nextWasRunning: boolean; alertError: string | null } {
+  if (status.state === 'running') {
+    return { nextWasRunning: true, alertError: null };
+  }
+  if (status.state === 'stopped' || status.state === 'stopping') {
+    return { nextWasRunning: false, alertError: null };
+  }
+  if (status.state === 'error') {
+    return {
+      nextWasRunning: false,
+      alertError: wasRunning && status.error ? status.error : null,
+    };
+  }
+  return { nextWasRunning: wasRunning, alertError: null };
+}
+
+function useBackendState(selectTab: (tab: AppTab) => void) {
   const { t } = useI18n();
   const setSettings = useSetAtom(appSettingsAtom);
   const setStatus = useSetAtom(coreStatusAtom);
@@ -85,9 +126,20 @@ function useBackendState() {
   const setGeodata = useSetAtom(geodataDownloadAtom);
   const text = useRef(t);
   text.current = t;
+  const wasRunning = useRef(false);
+
+  const applyCoreStatus = (status: CoreStatus) => {
+    const { nextWasRunning, alertError } = shouldSurfaceRuntimeCoreFailure(wasRunning.current, status);
+    wasRunning.current = nextWasRunning;
+    setStatus(status);
+    if (alertError) {
+      notify(alertError, 'error', 10000);
+      selectTab('overview');
+    }
+  };
 
   const loadProfiles = () => tauriApi.listProfiles().then((list) => setProfiles(list ?? []), () => setProfiles((prev) => prev ?? []));
-  const loadStatus = () => tauriApi.getCoreStatus().then(setStatus, () => {});
+  const loadStatus = () => tauriApi.getCoreStatus().then(applyCoreStatus, () => {});
   useRefresh(() => {
     void loadProfiles();
     void loadStatus();
@@ -104,7 +156,7 @@ function useBackendState() {
 
     track(
       tauriApi.onCoreStatusChanged(({ status }) => {
-        setStatus(status);
+        applyCoreStatus(status);
         setTun((prev) => ({ ...prev, enabled: status.state === 'running' ? status.tunEnabled : prev.enabled }));
       }),
     );
@@ -129,7 +181,10 @@ function useBackendState() {
       }),
     );
 
-    void tauriApi.getAppSettings().then(setSettings, () => {});
+    void tauriApi.getAppSettings().then(async (next) => {
+      await ensureLanguage(resolveLanguage(next.language));
+      if (!disposed) setSettings(next);
+    }, () => {});
     void loadStatus();
     void loadProfiles();
     void tauriApi.getSystemProxyStatus().then(setProxy, () => {});
@@ -283,8 +338,7 @@ function useTheme() {
   }, [themeMode, accentPreset, pureBlack, customAccentHex, setDarkTheme]);
 }
 
-function useShortcuts() {
-  const setTab = useSetAtom(activeTabAtom);
+function useShortcuts(selectTab: (tab: AppTab) => void) {
   useEffect(() => {
     const focusSearch = (e: KeyboardEvent) => {
       const box = document.querySelector<HTMLElement>('[data-search-input="true"]');
@@ -304,12 +358,12 @@ function useShortcuts() {
         refreshAll();
       } else if (/^[1-9]$/.test(key)) {
         e.preventDefault();
-        setTab(NAV[Number(key) - 1].id);
+        selectTab(NAV[Number(key) - 1].id);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setTab]);
+  }, [selectTab]);
 }
 
 function DeepLinkDialog() {
@@ -377,26 +431,44 @@ function DeepLinkDialog() {
 }
 
 export function AppShell() {
-  useBackendState();
+  const [tab, setTab] = useAtom(activeTabAtom);
+  const selectTab = useCallback(
+    (next: AppTab) => {
+      void preloadTab(next);
+      startTransition(() => setTab(next));
+    },
+    [setTab],
+  );
+  useBackendState(selectTab);
   useLiveData();
   useDnsLeakNotice();
   useTheme();
-  useShortcuts();
+  useShortcuts(selectTab);
   useCoreReleaseCheck();
-  const tab = useAtomValue(activeTabAtom);
+  useEffect(() => {
+    const warm = () => {
+      for (const { id } of NAV) void preloadTab(id);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(warm, { timeout: 1200 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(warm, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
   const Current = PAGES[tab];
   return (
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', bounce: 0.14, visualDuration: 0.32 }}>
     <div className="app">
-      <Sidebar />
+      <Sidebar onPreloadTab={(id) => void preloadTab(id)} onSelectTab={selectTab} />
       <main className="app-content">
-        <div key={tab} className="page page-in">
-          <ErrorBoundary>
-            <Suspense fallback={<div className="empty"><Spinner /></div>}>
+        <Suspense fallback={<div className="empty"><Spinner /></div>}>
+          <div key={tab} className="page page-in">
+            <ErrorBoundary>
               <Current />
-            </Suspense>
-          </ErrorBoundary>
-        </div>
+            </ErrorBoundary>
+          </div>
+        </Suspense>
       </main>
       <DeepLinkDialog />
       <TunDialog />

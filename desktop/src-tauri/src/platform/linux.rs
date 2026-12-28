@@ -306,16 +306,52 @@ pub fn elevate_core_privileges(
     Ok(check_core_privileges(binary_path))
 }
 
-/// Ensures `~/.config/autostart/*.desktop` uses `$APPIMAGE` rather than transient `/tmp/.mount_*`
-/// when running inside an AppImage.
-pub fn fix_appimage_autostart_entry() {
-    let Ok(appimage) = std::env::var("APPIMAGE") else {
-        return;
-    };
-    let appimage_trimmed = appimage.trim();
-    if appimage_trimmed.is_empty() || !Path::new(appimage_trimmed).is_file() {
-        return;
+pub fn rewrite_autostart_desktop_entry(raw: &str, appimage_path: Option<&str>) -> Option<String> {
+    let appimage_clean = appimage_path.map(str::trim).filter(|s| !s.is_empty());
+    let mut changed = false;
+    let mut lines_out = Vec::new();
+
+    for line in raw.lines() {
+        if let Some(exec_val) = line.strip_prefix("Exec=") {
+            let trimmed = exec_val.trim();
+            let has_silent_arg = trimmed
+                .split_whitespace()
+                .any(|tok| matches!(tok, "--autostart" | "--silent" | "--minimized"));
+            let next_exec = if let Some(appimage) = appimage_clean {
+                let quoted = format!("\"{}\"", appimage.replace('"', "\\\""));
+                if trimmed.contains("/tmp/.mount_") || !trimmed.starts_with(&quoted) {
+                    format!("{quoted} --autostart")
+                } else if !has_silent_arg {
+                    format!("{trimmed} --autostart")
+                } else {
+                    trimmed.to_string()
+                }
+            } else if !trimmed.is_empty() && !has_silent_arg {
+                format!("{trimmed} --autostart")
+            } else {
+                trimmed.to_string()
+            };
+
+            let rebuilt = format!("Exec={next_exec}");
+            if rebuilt != line {
+                changed = true;
+            }
+            lines_out.push(rebuilt);
+        } else {
+            lines_out.push(line.to_string());
+        }
     }
+
+    changed.then(|| lines_out.join("\n") + "\n")
+}
+
+/// Ensures `~/.config/autostart/*.desktop` uses `$APPIMAGE` rather than transient `/tmp/.mount_*`
+/// when running inside an AppImage, and always passes `--autostart` for silent login launch.
+pub fn fix_appimage_autostart_entry() {
+    let appimage = std::env::var("APPIMAGE").ok().and_then(|val| {
+        let trimmed = val.trim().to_string();
+        (!trimmed.is_empty() && Path::new(&trimmed).is_file()).then_some(trimmed)
+    });
     let Some(cfg_dir) = dirs::config_dir() else {
         return;
     };
@@ -325,23 +361,9 @@ pub fn fix_appimage_autostart_entry() {
         let Ok(raw) = std::fs::read_to_string(&entry) else {
             continue;
         };
-        if !raw.contains("/tmp/.mount_") {
-            continue;
+        if let Some(updated) = rewrite_autostart_desktop_entry(&raw, appimage.as_deref()) {
+            let _ = std::fs::write(&entry, updated);
         }
-        let quoted = format!("\"{}\"", appimage_trimmed.replace('"', "\\\""));
-        let updated: String = raw
-            .lines()
-            .map(|line| {
-                if line.starts_with("Exec=") {
-                    format!("Exec={quoted}")
-                } else {
-                    line.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n";
-        let _ = std::fs::write(&entry, updated);
     }
 }
 
@@ -560,5 +582,24 @@ mod tests {
         assert!(!set.contains(&Ipv4Addr::new(172, 19, 0, 1)));
         assert!(!set.contains(&Ipv4Addr::new(172, 17, 20, 101)));
         assert!(!set.contains(&Ipv4Addr::new(198, 18, 0, 1)));
+    }
+
+    #[test]
+    fn rewrites_autostart_desktop_entry_for_appimage_and_silent_flag() {
+        let mount_entry = "[Desktop Entry]\nType=Application\nName=Calibox\nExec=\"/tmp/.mount_CaliboxAbCdEf/usr/bin/calibox-desktop\"\n";
+        let rewritten = rewrite_autostart_desktop_entry(mount_entry, Some("/opt/Calibox.AppImage"))
+            .expect("should rewrite transient FUSE mount and append --autostart");
+        assert!(rewritten.contains("Exec=\"/opt/Calibox.AppImage\" --autostart\n"));
+        assert_eq!(
+            rewrite_autostart_desktop_entry(&rewritten, Some("/opt/Calibox.AppImage")),
+            None
+        );
+
+        let deb_entry =
+            "[Desktop Entry]\nType=Application\nName=Calibox\nExec=/usr/bin/calibox-desktop\n";
+        let deb_updated = rewrite_autostart_desktop_entry(deb_entry, None)
+            .expect("package autostart entry without flag should gain --autostart");
+        assert!(deb_updated.contains("Exec=/usr/bin/calibox-desktop --autostart\n"));
+        assert_eq!(rewrite_autostart_desktop_entry(&deb_updated, None), None);
     }
 }
