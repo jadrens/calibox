@@ -42,7 +42,9 @@ import kotlin.concurrent.Volatile
 class VpnCoreService : VpnService() {
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
-    private var aliveSocket: LocalSocket? = null
+    private var aliveLock: java.nio.channels.FileLock? = null
+    private var aliveChannel: java.nio.channels.FileChannel? = null
+    private var aliveRaf: java.io.RandomAccessFile? = null
     private var tun: ParcelFileDescriptor? = null
     private var kernel: Process? = null
     private var kernelPid = 0
@@ -235,7 +237,7 @@ class VpnCoreService : VpnService() {
                 VpnCore.clearReady(this)
                 VpnCore.setLastError(this, null)
             }
-            bindAliveSocket()
+            bindAliveLock()
             ServiceWidget.refresh(this)
             if (!activeWorker()) return
             prepare()
@@ -602,42 +604,49 @@ class VpnCoreService : VpnService() {
                 Log.i(TAG, "per-app routing skips missing package " + name)
             }
         }
-        if (allow && added) {
+        if (allow) {
             try {
                 builder.addAllowedApplication(self!!)
             } catch (e: NameNotFoundException) {
                 throw IllegalStateException("VPN package disappeared", e)
             }
-        } else if (allow) {
-            Log.w(TAG, "per-app allow list has no installed apps; routing every app")
+            if (!added) {
+                Log.w(TAG, "per-app allow list has no installed apps; keeping only self in VPN")
+                VpnCore.setLastError(this, getString(R.string.apps_allow_empty_warning))
+            }
         }
     }
 
-    /** A UI status probe holds the name for an instant at most, so a few retries get it.  */
+    /** Acquires an exclusive lock on vpn.lock while the VPN supervisor is running. */
     @Throws(IOException::class, InterruptedException::class)
-    private fun bindAliveSocket() {
+    private fun bindAliveLock() {
+        val file = VpnCore.vpnLockFile(this)
+        file.parentFile?.mkdirs()
         for (attempt in 0..19) {
-            val socket = LocalSocket(LocalSocket.SOCKET_DGRAM)
+            val raf = java.io.RandomAccessFile(file, "rw")
+            val channel = raf.channel
             try {
-                socket.bind(
-                    LocalSocketAddress(
-                        VpnCore.ALIVE_SOCKET,
-                        LocalSocketAddress.Namespace.ABSTRACT
-                    )
-                )
-                synchronized(lock) {
-                    if (activeWorker()) {
-                        aliveSocket = socket
-                        return
+                val held = channel.tryLock()
+                if (held != null) {
+                    synchronized(lock) {
+                        if (activeWorker()) {
+                            aliveRaf = raf
+                            aliveChannel = channel
+                            aliveLock = held
+                            localLockHeld = true
+                            return
+                        }
                     }
+                    held.release()
                 }
-            } catch (ignored: IOException) {
+            } catch (_: java.nio.channels.OverlappingFileLockException) {
             }
-            socket.close()
+            try { channel.close() } catch (_: IOException) {}
+            try { raf.close() } catch (_: IOException) {}
             if (!activeWorker()) return
             Thread.sleep(50)
         }
-        throw IOException("VPN service status socket busy")
+        throw IOException("VPN service status lock busy")
     }
 
     /** Starts the launcher, which execs the kernel once it has the TUN on fd 3.  */
@@ -801,7 +810,9 @@ class VpnCoreService : VpnService() {
         val process: java.lang.Process?
         val pid: Int
         val descriptor: ParcelFileDescriptor?
-        val alive: LocalSocket?
+        val heldLock: java.nio.channels.FileLock?
+        val heldChannel: java.nio.channels.FileChannel?
+        val heldRaf: java.io.RandomAccessFile?
         val worker: Thread?
         val protection: SocketProtector?
         val ownerLookup: OwnerResolver?
@@ -818,7 +829,10 @@ class VpnCoreService : VpnService() {
             process = kernel
             pid = kernelPid
             descriptor = tun
-            alive = aliveSocket
+            localLockHeld = false
+            heldLock = aliveLock
+            heldChannel = aliveChannel
+            heldRaf = aliveRaf
             worker = supervisor
             protection = protector
             ownerLookup = ownerResolver
@@ -829,7 +843,9 @@ class VpnCoreService : VpnService() {
             kernelPid = 0
             activeController = null
             tun = null
-            aliveSocket = null
+            aliveLock = null
+            aliveChannel = null
+            aliveRaf = null
             supervisor = null
             protector = null
             ownerResolver = null
@@ -874,12 +890,9 @@ class VpnCoreService : VpnService() {
             worker.interrupt()
         }
         closeQuietly(descriptor)
-        if (alive != null) {
-            try {
-                alive.close()
-            } catch (ignored: IOException) {
-            }
-        }
+        try { heldLock?.release() } catch (_: IOException) {}
+        try { heldChannel?.close() } catch (_: IOException) {}
+        try { heldRaf?.close() } catch (_: IOException) {}
         ServiceWidget.refresh(this)
         if (!keepService) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -905,11 +918,14 @@ class VpnCoreService : VpnService() {
         @Volatile
         private var instance: VpnCoreService? = null
 
+        @Volatile
+        internal var localLockHeld: Boolean = false
+
         /** Starts the core, with the VPN on or off; a running core just switches its VPN.  */
         fun start(context: Context, tun: Boolean = true) {
             val intent = Intent(context, VpnCoreService::class.java).setAction(ACTION_START).putExtra(EXTRA_TUN, tun)
             // A running service would not call startForeground() again for a foreground start.
-            if (VpnCore.running()) context.startService(intent)
+            if (VpnCore.running(context)) context.startService(intent)
             else context.startForegroundService(intent)
         }
 

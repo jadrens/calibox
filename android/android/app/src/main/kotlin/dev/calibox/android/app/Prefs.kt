@@ -9,6 +9,7 @@ internal object Prefs {
     const val API_HOST: String = "api_host"
     const val API_PORT: String = "api_port"
     const val API_SECRET: String = "api_secret"
+    const val API_ALLOW_LAN: String = "api_allow_lan"
     const val TEST_URL: String = "latency_test_url"
     const val TEST_TIMEOUT: String = "latency_test_timeout"
     const val UNIFIED_DELAY: String = "unified_delay"

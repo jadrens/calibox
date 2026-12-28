@@ -109,7 +109,7 @@ internal object Deployer {
 
     @Throws(IOException::class)
     fun syncSelections(context: Context, toVpn: Boolean) {
-        if (VpnCore.running()) throw IOException(context.getString(R.string.mode_stop_first))
+        if (VpnCore.running(context)) throw IOException(context.getString(R.string.mode_stop_first))
         // VPN mode is available even on devices where the app cannot obtain root.
         if (!Root.available()) return
         val workDir = VpnCore.workDir(context)
@@ -250,7 +250,7 @@ internal object Deployer {
         status.kernelBundled = VpnCore.kernel(context).isFile()
                 && File(context.getApplicationInfo().nativeLibraryDir, "libvpnexec.so").isFile()
         status.profile = ProfileStore.ensureSharedProfile(context).isFile()
-        status.daemonRunning = VpnCore.running()
+        status.daemonRunning = VpnCore.running(context)
         status.coreRunning = status.daemonRunning && VpnCore.ready(context)
         status.vpnTun = VpnCore.tunActive(context)
         status.startedAtMillis = VpnCore.startedAtMillis(context)

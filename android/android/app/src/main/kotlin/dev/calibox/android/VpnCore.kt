@@ -1,8 +1,6 @@
 package dev.calibox.android
 
 import android.content.Context
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
 import android.util.Log
 import dev.calibox.android.app.ServiceWidget
 import org.json.JSONArray
@@ -41,9 +39,11 @@ object VpnCore {
     const val TUN_DNS: String = "172.19.0.2"
 
     /** Held by VpnCoreService while it runs, like StatusService's alive socket for caliboxd.  */
-    const val ALIVE_SOCKET: String = "dev.calibox.tsu.7f3c91.vpn"
     const val DEFAULT_CONTROLLER: String = "127.0.0.1:9090"
     private val STATUS_PROBE_LOCK = Any()
+
+    fun vpnLockFile(context: Context): File =
+        File(context.noBackupFilesDir, "vpn.lock")
 
     /**
      * The one profile, for both modes: the app reads and replaces it without root, and caliboxd
@@ -128,11 +128,11 @@ object VpnCore {
 
     /** The core is running with the VPN (its TUN) switched on.  */
     fun tunActive(context: Context): Boolean {
-        return running() && tunFile(context).isFile()
+        return running(context) && tunFile(context).isFile()
     }
 
     fun startedAtMillis(context: Context): Long {
-        if (!running()) return 0L
+        if (!running(context)) return 0L
         val tun = tunFile(context)
         if (tun.isFile()) { val m = tun.lastModified(); if (m > 0L) return m }
         val ready = readyFile(context)
@@ -503,16 +503,23 @@ object VpnCore {
         ServiceWidget.refresh(context)
     }
 
-    /** VpnCoreService holds its socket whenever it runs, in whichever process asks.  */
-    fun running(): kotlin.Boolean {
+    /** VpnCoreService holds an exclusive lock on vpn.lock while running.  */
+    fun running(context: Context): kotlin.Boolean {
+        if (VpnCoreService.localLockHeld) return true
         synchronized(STATUS_PROBE_LOCK) {
-            try {
-                LocalSocket(LocalSocket.SOCKET_DGRAM).use { probe ->
-                    probe.bind(LocalSocketAddress(ALIVE_SOCKET, LocalSocketAddress.Namespace.ABSTRACT))
-                    return false
+            val file = vpnLockFile(context)
+            if (!file.isFile()) return false
+            return try {
+                RandomAccessFile(file, "rw").use { raf ->
+                    raf.channel.use { ch ->
+                        val lock = ch.tryLock()
+                        if (lock == null) true else { lock.release(); false }
+                    }
                 }
-            } catch (e: IOException) {
-                return true
+            } catch (_: java.nio.channels.OverlappingFileLockException) {
+                true
+            } catch (_: IOException) {
+                false
             }
         }
     }
@@ -816,6 +823,7 @@ object VpnCore {
                 throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)
             }
             if (staged.length() == 0L) throw IOException(Lang.text(R.string.vpn_core_compat_required))
+            enforceRuntimeController(context, staged, vpn)
             AtomicFiles.replace(staged, output)
         } finally {
             staged.delete()
@@ -881,6 +889,65 @@ object VpnCore {
         } catch (e: JSONException) {
             throw IOException(e)
         }
+    }
+
+    @Throws(IOException::class)
+    internal fun enforceRuntimeController(context: Context, file: File, vpn: Boolean) {
+        val secret = ControllerSecret.getOrCreate(context)
+        val allowLan = try {
+            val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+            prefs.getBoolean(dev.calibox.android.app.Prefs.API_ALLOW_LAN, false)
+        } catch (_: Exception) {
+            false
+        }
+        val content = read(file, 32 * 1024 * 1024)
+        val rewritten = rewriteControllerYaml(content, secret, allowLan, vpn)
+        if (rewritten != content) {
+            AtomicFiles.write(file, rewritten)
+        }
+    }
+
+    internal fun rewriteControllerYaml(content: String, secret: String, allowLan: Boolean, vpn: Boolean): String {
+        val parsed = ControllerParser.parse(content)
+        val port = if (parsed.port in 1..65535) parsed.port else if (vpn) 9090 else 19090
+        val host = if (allowLan) "0.0.0.0" else "127.0.0.1"
+        val listen = if (host.contains(':')) "[$host]:$port" else "$host:$port"
+        val lines = content.split("\n").toMutableList()
+        val filtered = ArrayList<String>(lines.size + 6)
+        val kept = ArrayList<String>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            val trimmed = line.trimStart()
+            if (line.firstOrNull()?.isWhitespace() != true &&
+                (trimmed.startsWith("external-controller:") || trimmed.startsWith("secret:") || trimmed.startsWith("api:"))) {
+                if (trimmed.startsWith("api:") && !trimmed.contains("{")) {
+                    i++
+                    var indent = -1
+                    var keep = false
+                    while (i < lines.size && (lines[i].isBlank() || lines[i].first().isWhitespace())) {
+                        val child = lines[i++]
+                        if (child.isBlank()) continue
+                        val depth = child.length - child.trimStart().length
+                        if (indent < 0) indent = depth
+                        if (depth <= indent) keep = child.trimStart().substringBefore(':') !in setOf("enable", "listen", "secret")
+                        if (keep) kept.add("  " + child.drop(indent))
+                    }
+                    continue
+                }
+                i++
+                continue
+            }
+            filtered.add(line)
+            i++
+        }
+        while (filtered.isNotEmpty() && filtered.last().isEmpty()) filtered.removeAt(filtered.lastIndex)
+        filtered.add("api:")
+        filtered.add("  enable: true")
+        filtered.add("  listen: " + yamlScalar(listen))
+        filtered.add("  secret: " + yamlScalar(secret))
+        filtered.addAll(kept)
+        return filtered.joinToString("\n") + "\n"
     }
 
     // ----- Profile rewriting -------------------------------------------------------------------
