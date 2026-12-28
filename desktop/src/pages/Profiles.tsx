@@ -1,4 +1,3 @@
-import { open, save } from '@tauri-apps/plugin-dialog';
 import { useAtomValue } from 'jotai';
 import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
@@ -8,13 +7,11 @@ import { Button, Empty, Field, Menu, type MenuState, Modal, Page, Segmented, Swi
 import { useI18n } from '~/i18n';
 import { askConfirm, attempt, notify, profilesAtom, refreshAll } from '~/store/app';
 import type { CompiledProfilePreview, ProfileMeta } from '~/types/ipc';
-import { formatBytes, formatExpireDate, formatProfileSource, formatRelativeUpdate, quotaBarColor } from '~/utils/format';
+import { formatBytes, formatExpireDate, formatProfileSource, formatRelativeUpdate, isPlaintextHttpUrl, quotaBarColor } from '~/utils/format';
 
 export async function importFile(activate: boolean): Promise<ProfileMeta | undefined> {
-  const filePath = await open({ multiple: false });
-  if (typeof filePath !== 'string') return undefined;
-  const name = filePath.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') || 'config';
-  return tauriApi.importLocalProfile({ name, filePath, activate });
+  const profile = await tauriApi.importLocalProfileFromDialog(activate);
+  return profile ?? undefined;
 }
 
 function SubscriptionDialog({ profile, first, onClose }: { profile?: ProfileMeta; first: boolean; onClose: () => void }) {
@@ -81,6 +78,11 @@ function SubscriptionDialog({ profile, first, onClose }: { profile?: ProfileMeta
         {link && (
           <Field label={t('Link')}>
             <input className="input" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} />
+            {isPlaintextHttpUrl(url) && (
+              <small style={{ color: 'var(--warning)' }}>
+                {t('This link uses HTTP instead of HTTPS. Use HTTPS when available.')}
+              </small>
+            )}
           </Field>
         )}
         {!link && !profile && (
@@ -274,10 +276,9 @@ export function ProfilesPage() {
           label: t('Export'),
           run: () =>
             attempt(async () => {
-              const dest = await save({ defaultPath: `${p.name}.yaml` });
-              if (!dest) return;
-              await tauriApi.exportProfileYaml(p.id, dest);
-              notify(t('Exported'), 'success');
+              if (await tauriApi.exportProfileYaml(p.id)) {
+                notify(t('Exported'), 'success');
+              }
             }),
         },
         {
@@ -350,6 +351,9 @@ export function ProfilesPage() {
               <span />
             )}
             <div className="row" style={{ justifyContent: 'flex-end' }}>
+              {p.source === 'subscription' && isPlaintextHttpUrl(p.url) && (
+                <Tag tone="warning">{t('Unencrypted HTTP')}</Tag>
+              )}
               {p.active ? (
                 <Tag tone="accent">{t('In use')}</Tag>
               ) : (

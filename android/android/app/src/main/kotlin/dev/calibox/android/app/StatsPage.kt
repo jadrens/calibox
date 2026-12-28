@@ -54,6 +54,24 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         val total: Long get() = upload + download
     }
 
+    private data class BuiltStats(
+        val dimension: String,
+        val sortBy: String,
+        val query: String,
+        val offline: Boolean,
+        val downTotal: Long,
+        val upTotal: Long,
+        val downRate: Long,
+        val upRate: Long,
+        val activeConns: Long,
+        val totalConns: Long,
+        val dimensionTotalBytes: Long,
+        val maxRowBytes: Long,
+        val visibleTotalBytes: Long,
+        val dimDisabled: Boolean,
+        val rows: List<StatRow>
+    )
+
     private var dimension: String = DIM_APPS
     private var sortBy: String = SORT_TOTAL
     private var queryText: String = ""
@@ -62,6 +80,8 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
     private var offlineMode: Boolean = false
 
     private var lastSnapshot: JSONObject? = null
+    private var lastBuilt: BuiltStats? = null
+    private var buildGeneration: Int = 0
     private val visibleRows = ArrayList<StatRow>()
     private var dimensionTotalBytes: Long = 0L
     private var maxRowBytes: Long = 1L
@@ -175,7 +195,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
             if (value != null) {
                 dimension = value
                 Prefs.get(a).edit().putString(Prefs.STATS_DIMENSION, value).apply()
-                rebuildRows()
+                rebuildRowsAsync()
             }
         })
         dimBar!!.select(dimension)
@@ -185,7 +205,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         searchBar = SearchBar(a, a.getString(R.string.stats_search_hint))
             .listener(QueryListener { q ->
                 queryText = q.trim()
-                rebuildRows()
+                rebuildRowsAsync()
             })
         searchRow.addView(searchBar, Ui.weight(1f))
         root.addView(searchRow, Ui.margins(Ui.matchWidth(), a, 16f, 0f, 16f, 6f))
@@ -202,7 +222,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
             if (value != null) {
                 sortBy = value
                 Prefs.get(a).edit().putString(Prefs.STATS_SORT, value).apply()
-                rebuildRows()
+                rebuildRowsAsync()
             }
         })
         sortBar!!.select(sortBy)
@@ -304,7 +324,11 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         polling = true
         val api = activity.api()
         val appCtx = activity.applicationContext
-        activity.async<JSONObject>(
+        val dim = dimension
+        val sort = sortBy
+        val query = queryText
+        val gen = ++buildGeneration
+        activity.async<Pair<JSONObject, BuiltStats>>(
             Work {
                 val snap = try {
                     val res = api.get("/stats")
@@ -317,29 +341,24 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
                 } catch (e: IOException) {
                     StatsControl.readOfflineSnapshot(appCtx) ?: throw e
                 }
-                val apps = snap.optJSONArray(DIM_APPS)
-                if (apps != null) {
-                    for (i in 0 until apps.length()) {
-                        val item = apps.optJSONObject(i) ?: continue
-                        val rawKey = item.optString("key", "unknown")
-                        val rawProc = item.optString("process", "").ifEmpty { rawKey }
-                        val uid = if (item.has("uid") && !item.isNull("uid")) item.optInt("uid", -1) else -1
-                        AppLabels.resolve(appCtx, rawProc, uid)
-                    }
-                }
-                snap
+                snap to buildStats(appCtx, snap, dim, sort, query)
             },
-            Done { snap ->
+            Done { (snap, built) ->
                 polling = false
-                offlineMode = snap.optBoolean("offline", false)
+                offlineMode = built.offline
                 lastSnapshot = snap
-                rebuildRows()
+                if (gen == buildGeneration) {
+                    applyBuiltStats(built)
+                } else {
+                    rebuildRowsAsync()
+                }
                 scheduleNextPoll()
             },
             Done { _ ->
                 polling = false
                 offlineMode = true
                 if (lastSnapshot == null) {
+                    lastBuilt = null
                     visibleRows.clear()
                     adapter.notifyDataSetChanged()
                     emptyView?.setOnClickListener(null)
@@ -387,36 +406,50 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         return out
     }
 
-    private fun rebuildRows() {
-        val a = activity
+    private fun rebuildRowsAsync() {
         val snap = lastSnapshot ?: return
+        val appCtx = activity.applicationContext
+        val dim = dimension
+        val sort = sortBy
+        val query = queryText
+        val gen = ++buildGeneration
+        activity.async<BuiltStats>(
+            Work { buildStats(appCtx, snap, dim, sort, query) },
+            Done { built ->
+                if (gen == buildGeneration) {
+                    applyBuiltStats(built)
+                }
+            },
+            Done { _ -> }
+        )
+    }
+
+    private fun buildStats(
+        context: Context,
+        snap: JSONObject,
+        dim: String,
+        sort: String,
+        query: String
+    ): BuiltStats {
         val downTotal = snap.optLong("downloadTotal", 0L)
         val upTotal = snap.optLong("uploadTotal", 0L)
         val downRate = snap.optLong("down", 0L)
         val upRate = snap.optLong("up", 0L)
         val activeConns = snap.optLong("activeConnections", 0L)
         val totalConns = snap.optLong("totalConnections", activeConns)
+        val offline = snap.optBoolean("offline", false)
 
-        downValue?.text = Ui.bytes(downTotal)
-        upValue?.text = Ui.bytes(upTotal)
-        speedSummary?.text = if (snap.optBoolean("offline", false)) {
-            a.getString(R.string.stats_offline_badge)
-        } else {
-            "↓ ${Ui.rate(downRate)}  ↑ ${Ui.rate(upRate)}"
-        }
-        connSummary?.text = a.getString(R.string.stats_conn_summary, activeConns, totalConns)
-
-        val arr = snap.optJSONArray(dimension) ?: JSONArray()
+        val arr = snap.optJSONArray(dim) ?: JSONArray()
         val parsed = ArrayList<StatRow>(arr.length())
 
-        if (dimension == DIM_APPS) {
+        if (dim == DIM_APPS) {
             val merged = LinkedHashMap<String, StatRow>()
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
                 val rawKey = item.optString("key", "unknown")
                 val rawProc = item.optString("process", "").ifEmpty { rawKey }
                 val uid = if (item.has("uid") && !item.isNull("uid")) item.optInt("uid", -1) else -1
-                val resolved = AppLabels.resolve(a, rawProc, uid)
+                val resolved = AppLabels.resolve(context, rawProc, uid)
                 val subtitle = buildString {
                     if (!resolved.packageName.isNullOrEmpty() && resolved.packageName != resolved.label) {
                         append(resolved.packageName)
@@ -473,20 +506,19 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
             }
         }
 
-        dimensionTotalBytes = max(1L, parsed.sumOf { it.total })
-
-        val filtered = if (queryText.isEmpty()) {
+        val dimTotal = max(1L, parsed.sumOf { it.total })
+        val filtered = if (query.isEmpty()) {
             parsed
         } else {
             parsed.filter { row ->
-                row.title.contains(queryText, ignoreCase = true) ||
-                    row.key.contains(queryText, ignoreCase = true) ||
-                    row.subtitle.contains(queryText, ignoreCase = true)
+                row.title.contains(query, ignoreCase = true) ||
+                    row.key.contains(query, ignoreCase = true) ||
+                    row.subtitle.contains(query, ignoreCase = true)
             }
         }
 
         val sorted = filtered.sortedWith { x, y ->
-            val cmp = when (sortBy) {
+            val cmp = when (sort) {
                 SORT_DOWNLOAD -> y.download.compareTo(x.download)
                 SORT_UPLOAD -> y.upload.compareTo(x.upload)
                 SORT_CONN -> y.connections.compareTo(x.connections)
@@ -495,18 +527,11 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
             if (cmp != 0) cmp else y.total.compareTo(x.total)
         }
 
-        visibleRows.clear()
-        visibleRows.addAll(sorted)
-        maxRowBytes = max(1L, visibleRows.maxOfOrNull { it.total } ?: 1L)
-
-        countLine?.text = a.getString(
-            R.string.stats_summary_line,
-            visibleRows.size,
-            Ui.bytes(visibleRows.sumOf { it.total })
-        )
+        val maxRow = max(1L, sorted.maxOfOrNull { it.total } ?: 1L)
+        val visibleTotal = sorted.sumOf { it.total }
         val cfg = snap.optJSONObject("config")
         val dimDisabled = if (cfg != null) {
-            when (dimension) {
+            when (dim) {
                 DIM_APPS -> !cfg.optBoolean("apps", true)
                 DIM_USERS -> !cfg.optBoolean("users", false)
                 else -> !cfg.optBoolean("connections", true)
@@ -514,11 +539,54 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
         } else {
             false
         }
+
+        return BuiltStats(
+            dimension = dim,
+            sortBy = sort,
+            query = query,
+            offline = offline,
+            downTotal = downTotal,
+            upTotal = upTotal,
+            downRate = downRate,
+            upRate = upRate,
+            activeConns = activeConns,
+            totalConns = totalConns,
+            dimensionTotalBytes = dimTotal,
+            maxRowBytes = maxRow,
+            visibleTotalBytes = visibleTotal,
+            dimDisabled = dimDisabled,
+            rows = sorted
+        )
+    }
+
+    private fun applyBuiltStats(built: BuiltStats) {
+        if (!PowerLogic.hasStatsStateChanged(lastBuilt, built)) return
+        lastBuilt = built
+        val a = activity
+        downValue?.text = Ui.bytes(built.downTotal)
+        upValue?.text = Ui.bytes(built.upTotal)
+        speedSummary?.text = if (built.offline) {
+            a.getString(R.string.stats_offline_badge)
+        } else {
+            "↓ ${Ui.rate(built.downRate)}  ↑ ${Ui.rate(built.upRate)}"
+        }
+        connSummary?.text = a.getString(R.string.stats_conn_summary, built.activeConns, built.totalConns)
+
+        dimensionTotalBytes = built.dimensionTotalBytes
+        maxRowBytes = built.maxRowBytes
+        visibleRows.clear()
+        visibleRows.addAll(built.rows)
+
+        countLine?.text = a.getString(
+            R.string.stats_summary_line,
+            visibleRows.size,
+            Ui.bytes(built.visibleTotalBytes)
+        )
         emptyView?.text = a.getString(
-            if (dimDisabled) R.string.stats_dim_disabled else R.string.stats_empty
+            if (built.dimDisabled) R.string.stats_dim_disabled else R.string.stats_empty
         )
         emptyView?.visibility = if (visibleRows.isEmpty()) View.VISIBLE else View.GONE
-        if (dimDisabled && visibleRows.isEmpty()) {
+        if (built.dimDisabled && visibleRows.isEmpty()) {
             emptyView?.isClickable = true
             emptyView?.setOnClickListener { showStatsSettingsDialog() }
         } else {
@@ -616,6 +684,7 @@ internal class StatsPage(activity: MainActivity) : Page(activity) {
                     },
                     Done {
                         lastSnapshot = null
+                        lastBuilt = null
                         activity.toast(activity.getString(R.string.stats_reset_done))
                         pollNow()
                     },

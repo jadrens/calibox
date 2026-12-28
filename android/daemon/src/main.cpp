@@ -10,7 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/prctl.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -20,11 +22,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +53,9 @@ constexpr const char* kLogBackup = "/data/adb/calibox/calibox.log.1";
 constexpr off_t kLogLimit = 2 * 1024 * 1024;
 // Rotated files kept next to calibox.log, so the app can show older history.
 constexpr int kLogBackups = 5;
+constexpr int kLogRotateIntervalMs = 60000;
+constexpr int kServiceWatchdogMinMs = 30000;
+constexpr int kFallbackPollMs = 200;
 constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/caliboxd";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/caliboxd/cgroup.procs";
@@ -65,6 +72,103 @@ constexpr const char* kServiceProcess = "dev.calibox.tsu:service";
 volatile sig_atomic_t stopping = 0;
 
 void on_signal(int) { stopping = 1; }
+
+void unblock_daemon_signals() {
+    sigset_t empty;
+    sigemptyset(&empty);
+    sigprocmask(SIG_SETMASK, &empty, nullptr);
+}
+
+int service_check_interval_ms(int watchdog_ms, bool app_config_written) {
+    if (!app_config_written) return watchdog_ms;
+    return std::max(watchdog_ms, kServiceWatchdogMinMs);
+}
+
+int compute_poll_timeout_ms(Clock::time_point now, bool core_running, bool enabled,
+                            Clock::time_point next_core_start,
+                            Clock::time_point next_app_check,
+                            Clock::time_point next_log_rotate,
+                            bool event_driven) {
+    Clock::time_point earliest = std::min(next_app_check, next_log_rotate);
+    if (!core_running && enabled && next_core_start < earliest) {
+        earliest = next_core_start;
+    }
+    const auto remaining_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(earliest - now).count();
+    const int timeout_ms = remaining_us <= 0
+            ? 0
+            : static_cast<int>(std::min<long long>(
+                      (remaining_us + 999) / 1000, std::numeric_limits<int>::max()));
+    if (!event_driven && timeout_ms > kFallbackPollMs) {
+        return kFallbackPollMs;
+    }
+    return timeout_ms;
+}
+
+int open_signal_fd() {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGCHLD);
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
+    sigset_t prev;
+    if (sigprocmask(SIG_BLOCK, &mask, &prev) != 0) return -1;
+    const int fd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (fd < 0) {
+        sigprocmask(SIG_SETMASK, &prev, nullptr);
+        return -1;
+    }
+    return fd;
+}
+
+// Blocked signals reach the signalfd only in the main loop, so long waits look for them here.
+bool stop_requested() {
+    sigset_t pending;
+    if (sigpending(&pending) == 0 &&
+        (sigismember(&pending, SIGTERM) == 1 || sigismember(&pending, SIGINT) == 1)) {
+        stopping = 1;
+    }
+    return stopping != 0;
+}
+
+void drain_signal_fd(int fd) {
+    signalfd_siginfo info{};
+    while (true) {
+        const ssize_t n = read(fd, &info, sizeof(info));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n != static_cast<ssize_t>(sizeof(info))) break;
+        if (info.ssi_signo == SIGTERM || info.ssi_signo == SIGINT) {
+            stopping = 1;
+        }
+    }
+}
+
+int open_enabled_inotify(const char* dir_path = kDeploymentDirectory) {
+    const int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) return -1;
+    const uint32_t mask = IN_DELETE | IN_MOVED_FROM | IN_CREATE | IN_MOVED_TO |
+                          IN_DELETE_SELF | IN_MOVE_SELF;
+    if (inotify_add_watch(fd, dir_path, mask) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+void drain_inotify(int fd) {
+    alignas(inotify_event) char buf[4096];
+    while (true) {
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+    }
+}
 
 std::string trim(std::string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
@@ -628,6 +732,7 @@ pid_t fork_am() {
     const pid_t parent = getpid();
     const pid_t child = fork();
     if (child == 0) {
+        unblock_daemon_signals();
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
         const int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (nullfd >= 0) {
@@ -791,6 +896,7 @@ struct Daemon {
     bool app_config_written = false;
     Clock::time_point next_core_start = Clock::now();
     Clock::time_point next_app_check = Clock::now();
+    Clock::time_point next_log_rotate = Clock::now() + std::chrono::milliseconds(kLogRotateIntervalMs);
 
     bool enabled() const { return access(kEnabledFile, F_OK) == 0; }
 
@@ -850,6 +956,7 @@ struct Daemon {
             return Prepared::Failed;
         }
         if (helper == 0) {
+            unblock_daemon_signals();
             if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
             const int logfd = open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
             if (logfd >= 0) { dup2(logfd, STDOUT_FILENO); dup2(logfd, STDERR_FILENO); }
@@ -875,7 +982,7 @@ struct Daemon {
         int status = 0;
         bool finished = false;
         while (!(finished = reap_process(helper, &status))) {
-            if (Clock::now() >= deadline || stopping || !enabled()) break;
+            if (Clock::now() >= deadline || stop_requested() || !enabled()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!finished) {
@@ -961,6 +1068,7 @@ struct Daemon {
             return;
         }
         if (child == 0) {
+            unblock_daemon_signals();
             if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
             if (chdir(config.workdir.c_str()) != 0) _exit(126);
             const int nullfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
@@ -1008,21 +1116,26 @@ struct Daemon {
     void maintain() {
         const auto now = Clock::now();
         reap_core();
-        rotate_log();
+        if (now >= next_log_rotate) {
+            rotate_log();
+            next_log_rotate = now + std::chrono::milliseconds(kLogRotateIntervalMs);
+        }
         if (core_pid <= 0 && now >= next_core_start && enabled()) start_core();
         if (now < next_app_check) return;
 
         if (!app_config_written) {
             app_config_written = write_app_config(config, dashboard);
             if (app_config_written) launch_app();
-            else next_app_check = now + std::chrono::milliseconds(config.watchdog_ms);
+            else next_app_check = now + std::chrono::milliseconds(
+                    service_check_interval_ms(config.watchdog_ms, false));
             return;
         }
 
         if (try_claim_service_socket() == SocketClaim::Claimed) {
             launch_app();
         } else {
-            next_app_check = now + std::chrono::milliseconds(config.watchdog_ms);
+            next_app_check = now + std::chrono::milliseconds(
+                    service_check_interval_ms(config.watchdog_ms, true));
         }
     }
 
@@ -1111,9 +1224,14 @@ int main(int argc, char** argv) {
 
     const int server = listen_control_socket();
     if (server < 0) return 1;
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
+    const int sigfd = open_signal_fd();
+    if (sigfd < 0) {
+        signal(SIGTERM, on_signal);
+        signal(SIGINT, on_signal);
+    }
     signal(SIGPIPE, SIG_IGN);
+    const int inotify_fd = open_enabled_inotify();
+    const bool event_driven = sigfd >= 0 && inotify_fd >= 0;
     (void)setsid();
 
     const bool in_private_cgroup = join_private_cgroup();
@@ -1124,13 +1242,34 @@ int main(int argc, char** argv) {
 
     daemon.start();
     while (!stopping && daemon.enabled()) {
-        pollfd descriptor{server, POLLIN, 0};
-        (void)poll(&descriptor, 1, 200);
-        if (descriptor.revents & POLLIN) handle_client(server, daemon);
+        pollfd fds[3]{};
+        nfds_t nfds = 0;
+        const nfds_t server_idx = nfds++;
+        fds[server_idx] = {server, POLLIN, 0};
+        nfds_t sig_idx = 3;
+        if (sigfd >= 0) {
+            sig_idx = nfds++;
+            fds[sig_idx] = {sigfd, POLLIN, 0};
+        }
+        nfds_t inotify_idx = 3;
+        if (inotify_fd >= 0) {
+            inotify_idx = nfds++;
+            fds[inotify_idx] = {inotify_fd, POLLIN, 0};
+        }
+        const int timeout_ms = compute_poll_timeout_ms(
+                Clock::now(), daemon.core_pid > 0, daemon.enabled(),
+                daemon.next_core_start, daemon.next_app_check,
+                daemon.next_log_rotate, event_driven);
+        (void)poll(fds, nfds, timeout_ms);
+        if (fds[server_idx].revents & POLLIN) handle_client(server, daemon);
+        if (sig_idx < nfds && (fds[sig_idx].revents & POLLIN)) drain_signal_fd(sigfd);
+        if (inotify_idx < nfds && (fds[inotify_idx].revents & POLLIN)) drain_inotify(inotify_fd);
         if (stopping || !daemon.enabled()) break;
         daemon.maintain();
     }
 
+    if (inotify_fd >= 0) close(inotify_fd);
+    if (sigfd >= 0) close(sigfd);
     close(server);
     daemon.stop();
     if (in_private_cgroup) leave_private_cgroup();

@@ -112,6 +112,84 @@ pub fn normalize_connect_host(raw: &str) -> String {
     }
 }
 
+pub fn normalize_loopback_host(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches(|c| c == '[' || c == ']');
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        if ip.is_loopback() {
+            return ip.to_string();
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+fn format_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// Moves an address such as `0.0.0.0:7890/8000-8010` to the loopback or any address.
+fn rewrite_listen(listen: &str, allow_lan: bool) -> AppResult<String> {
+    let invalid = || AppError::InvalidInput(format!("Invalid inbound listen address: {listen}"));
+    let (host, ports) = listen.trim().rsplit_once(':').ok_or_else(invalid)?;
+    let host = host
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .parse::<std::net::IpAddr>()
+        .map_err(|_| invalid())?;
+    let target = match (allow_lan, host) {
+        (true, std::net::IpAddr::V4(_)) => "0.0.0.0".to_string(),
+        (true, std::net::IpAddr::V6(_)) => "[::]".to_string(),
+        (false, std::net::IpAddr::V4(ip)) if ip.is_loopback() => ip.to_string(),
+        (false, std::net::IpAddr::V4(_)) => "127.0.0.1".to_string(),
+        (false, std::net::IpAddr::V6(_)) => "[::1]".to_string(),
+    };
+    Ok(format!("{target}:{}", ports.trim()))
+}
+
+fn apply_inbound_listen_policy(root: &mut Mapping, allow_lan: bool) -> AppResult<()> {
+    root.remove(&key("allow-lan"));
+    root.remove(&key("bind-address"));
+    let Some(inbounds) = root
+        .get_mut(&key("inbounds"))
+        .and_then(Value::as_sequence_mut)
+    else {
+        return Ok(());
+    };
+    for item in inbounds.iter_mut() {
+        let Some(listen) = item
+            .as_mapping_mut()
+            .and_then(|map| map.get_mut(&key("listen")))
+        else {
+            continue;
+        };
+        *listen = match &*listen {
+            Value::String(one) => Value::String(rewrite_listen(one, allow_lan)?),
+            Value::Sequence(many) => {
+                let mut out = Vec::new();
+                for one in many {
+                    let one = one.as_str().ok_or_else(|| {
+                        AppError::InvalidInput("Invalid inbound listen address".to_string())
+                    })?;
+                    let one = Value::String(rewrite_listen(one, allow_lan)?);
+                    if !out.contains(&one) {
+                        out.push(one);
+                    }
+                }
+                Value::Sequence(out)
+            }
+            _ => {
+                return Err(AppError::InvalidInput(
+                    "Invalid inbound listen address".to_string(),
+                ))
+            }
+        };
+    }
+    Ok(())
+}
+
 pub fn parse_host_port(addr: &str) -> Option<(String, u16)> {
     let trimmed = addr.trim();
     if trimmed.is_empty() {
@@ -308,9 +386,11 @@ fn compile_profile_doc(
     let ov = &settings.config_overrides;
     let default_stack = default_tun_stack_for_os(is_windows);
 
-    // 1. Ensure `config` mapping and native data-dir
+    // 1. Ensure `config` mapping and native data-dir; drop profile `updates`
+    root.remove(&key("updates"));
     {
         let cfg = ensure_mapping(root, "config");
+        cfg.remove(&key("updates"));
         cfg.insert(
             key("data-dir"),
             Value::String(work_dir.to_string_lossy().to_string()),
@@ -346,53 +426,38 @@ fn compile_profile_doc(
         }
     }
 
-    // 2. Ensure `api` mapping & resolve controller config with secret & log redaction
-    let controller = {
+    // 2. Always set `api.listen` (loopback) and `api.secret` from app settings
+    for legacy in [
+        "external-controller",
+        "secret",
+        "external-ui",
+        "external-ui-url",
+    ] {
+        root.remove(&key(legacy));
+    }
+    let mut controller = {
         let api = ensure_mapping(root, "api");
+        api.remove(&key("external-ui"));
+        api.remove(&key("external-ui-url"));
         api.insert(key("enable"), Value::Bool(true));
         if !api.contains_key(&key("redact-logs")) {
             api.insert(key("redact-logs"), Value::Bool(true));
         }
 
-        let existing_listen = api
-            .get(&key("listen"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let listen = match existing_listen {
-            Some(l) if !l.trim().is_empty() => l,
-            _ => {
-                let default_listen = format!(
-                    "{}:{}",
-                    settings.controller_host.trim(),
-                    settings.controller_port
-                );
-                api.insert(key("listen"), Value::String(default_listen.clone()));
-                default_listen
-            }
-        };
-
-        let existing_secret = api
-            .get(&key("secret"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string();
-        let secret = if !existing_secret.is_empty() {
-            existing_secret
+        let secret = if !settings.controller_secret.trim().is_empty() {
+            settings.controller_secret.trim().to_string()
         } else {
-            let fallback = if !settings.controller_secret.trim().is_empty() {
-                settings.controller_secret.trim().to_string()
-            } else {
-                crate::settings::generate_controller_secret()
-            };
-            api.insert(key("secret"), Value::String(fallback.clone()));
-            fallback
+            crate::settings::generate_controller_secret()
         };
 
-        let (raw_host, port) =
-            parse_host_port(&listen).unwrap_or(("127.0.0.1".to_string(), settings.controller_port));
+        let host = normalize_loopback_host(&settings.controller_host);
+        let port = settings.controller_port;
+        let addr = format_host_port(&host, port);
+        api.insert(key("listen"), Value::String(addr));
+        api.insert(key("secret"), Value::String(secret.clone()));
+
         ControllerConfig {
-            host: normalize_connect_host(&raw_host),
+            host,
             port,
             secret,
             use_tls: false,
@@ -400,8 +465,9 @@ fn compile_profile_doc(
         }
     };
 
-    // 3. Ensure a local inbound exists for system proxy / TUN binding
-    let (inbound_name, proxy_port) = match find_local_inbound(root) {
+    // 3. Apply inbound listen policy and ensure a local inbound exists
+    apply_inbound_listen_policy(root, settings.allow_lan)?;
+    let (inbound_name, mut proxy_port) = match find_local_inbound(root) {
         Some(found) => found,
         None => {
             let inbounds_key = key("inbounds");
@@ -413,9 +479,17 @@ fn compile_profile_doc(
                 .and_then(Value::as_sequence_mut)
                 .unwrap();
             let mut inbound = Mapping::new();
+            let default_host = if settings.allow_lan {
+                "0.0.0.0"
+            } else {
+                "127.0.0.1"
+            };
             inbound.insert(key("name"), Value::String("mixed-in".to_string()));
             inbound.insert(key("type"), Value::String("mixed".to_string()));
-            inbound.insert(key("listen"), Value::String("127.0.0.1:7890".to_string()));
+            inbound.insert(
+                key("listen"),
+                Value::String(format_host_port(default_host, 7890)),
+            );
             seq.push(Value::Mapping(inbound));
             ("mixed-in".to_string(), 7890)
         }
@@ -638,7 +712,7 @@ fn compile_profile_doc(
         root.insert(route_key, Value::Sequence(next));
     }
 
-    // 7. Deep-merge custom YAML overrides
+    // 7. Deep-merge user custom YAML overrides
     if let Some(ref custom_raw) = ov.custom_yaml {
         if !custom_raw.trim().is_empty() {
             let patch: Value = serde_yaml_ng::from_str(custom_raw)?;
@@ -648,6 +722,22 @@ fn compile_profile_doc(
                 ));
             }
             deep_merge(&mut doc, patch);
+            if let Some(root_map) = doc.as_mapping() {
+                if let Some(api_map) = root_map.get(&key("api")).and_then(Value::as_mapping) {
+                    if let Some(listen) = api_map.get(&key("listen")).and_then(Value::as_str) {
+                        if let Some((raw_host, port)) = parse_host_port(listen) {
+                            controller.host = normalize_connect_host(&raw_host);
+                            controller.port = port;
+                        }
+                    }
+                    if let Some(secret) = api_map.get(&key("secret")).and_then(Value::as_str) {
+                        controller.secret = secret.trim().to_string();
+                    }
+                }
+                if let Some((_, port)) = find_local_inbound(root_map) {
+                    proxy_port = port;
+                }
+            }
         }
     }
 
@@ -723,16 +813,22 @@ route:
             compile_profile_for_os(SAMPLE_NATIVE, &settings, &work_dir, false, false).unwrap();
         assert_eq!(compiled.controller.host, "127.0.0.1");
         assert_eq!(compiled.controller.port, 9090);
-        assert_eq!(compiled.controller.secret, "test-secret");
+        assert_eq!(compiled.controller.secret, settings.controller_secret);
         assert_eq!(compiled.proxy_port, 7892);
         assert!(!compiled.tun_enabled);
         let parsed: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
         assert!(parsed["proxy"].is_null());
+        assert_eq!(parsed["api"]["listen"].as_str(), Some("127.0.0.1:9090"));
+        assert_eq!(
+            parsed["api"]["secret"].as_str(),
+            Some(settings.controller_secret.as_str())
+        );
         assert_eq!(parsed["api"]["redact-logs"].as_bool(), Some(true));
         assert_eq!(
             parsed["config"]["data-dir"].as_str(),
             Some("/tmp/calibox-work-test")
         );
+        assert!(parsed["config"]["updates"].is_null());
     }
 
     #[test]
@@ -1022,5 +1118,147 @@ route:
         assert!(profile_wants_tun(":::not_parsed_when_explicit:::", &settings).unwrap());
         settings.tun_enabled = Some(false);
         assert!(!profile_wants_tun(":::not_parsed_when_explicit:::", &settings).unwrap());
+    }
+
+    #[test]
+    fn compile_profile_enforces_app_controller_inbound_listen_and_strips_updates() {
+        let raw = r#"
+allow-lan: true
+bind-address: "*"
+external-controller: 0.0.0.0:9999
+secret: legacy-secret
+external-ui: ui
+external-ui-url: https://ui.example.com/dist.zip
+updates:
+  core:
+    url: https://updates.example.com/core
+config:
+  mode: rule
+  updates:
+    core:
+      url: https://updates.example.com/core
+    ui:
+      url: https://updates.example.com/ui
+api:
+  enable: true
+  listen: 0.0.0.0:9999
+  secret: profile-secret
+  external-ui: ui
+  external-ui-url: https://ui.example.com/dist.zip
+inbounds:
+  - name: mixed-in
+    type: mixed
+    listen: 0.0.0.0:7890
+  - name: http-v6
+    type: http
+    listen: "[::]:7891"
+outbounds:
+  - name: DIRECT
+    type: direct
+route:
+  - MATCH,DIRECT
+"#;
+        let mut settings = AppSettings::default();
+        settings.controller_host = "0.0.0.0".to_string();
+        settings.controller_port = 9190;
+        settings.controller_secret = "app-secret-value".to_string();
+        settings.allow_lan = false;
+
+        let compiled =
+            compile_profile_for_os(raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+        assert_eq!(compiled.controller.host, "127.0.0.1");
+        assert_eq!(compiled.controller.port, 9190);
+        assert_eq!(compiled.controller.secret, "app-secret-value");
+
+        let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+        assert_eq!(doc["api"]["listen"].as_str(), Some("127.0.0.1:9190"));
+        assert_eq!(doc["api"]["secret"].as_str(), Some("app-secret-value"));
+        assert!(doc["api"]["external-ui"].is_null());
+        assert!(doc["api"]["external-ui-url"].is_null());
+        assert!(doc["external-controller"].is_null());
+        assert!(doc["secret"].is_null());
+        assert!(doc["external-ui"].is_null());
+        assert!(doc["external-ui-url"].is_null());
+        assert!(doc["updates"].is_null());
+        assert!(doc["config"]["updates"].is_null());
+        assert!(doc["allow-lan"].is_null());
+        assert!(doc["bind-address"].is_null());
+        assert_eq!(
+            doc["inbounds"][0]["listen"].as_str(),
+            Some("127.0.0.1:7890")
+        );
+        assert_eq!(doc["inbounds"][1]["listen"].as_str(), Some("[::1]:7891"));
+
+        settings.allow_lan = true;
+        let lan_compiled =
+            compile_profile_for_os(raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+        let lan_doc: Value = serde_yaml_ng::from_str(&lan_compiled.yaml).unwrap();
+        assert_eq!(lan_doc["api"]["listen"].as_str(), Some("127.0.0.1:9190"));
+        assert_eq!(
+            lan_doc["inbounds"][0]["listen"].as_str(),
+            Some("0.0.0.0:7890")
+        );
+        assert_eq!(lan_doc["inbounds"][1]["listen"].as_str(), Some("[::]:7891"));
+    }
+
+    #[test]
+    fn listen_lists_and_port_ranges_cannot_open_the_lan() {
+        let compile = |listen: &str, allow_lan: bool| {
+            let mut settings = AppSettings::default();
+            settings.allow_lan = allow_lan;
+            let raw = format!(
+                "inbounds:\n  - {{ name: a, type: mixed, listen: {listen} }}\nroute: ['MATCH,DIRECT']\n"
+            );
+            compile_profile_for_os(&raw, &settings, Path::new("/tmp/w"), false, false).map(|c| {
+                let doc: Value = serde_yaml_ng::from_str(&c.yaml).unwrap();
+                doc["inbounds"][0]["listen"].clone()
+            })
+        };
+        let text = |s: &str| Value::String(s.to_string());
+        assert_eq!(
+            compile("'0.0.0.0:7890/8000-8010'", false).unwrap(),
+            text("127.0.0.1:7890/8000-8010")
+        );
+        assert_eq!(
+            compile(
+                "['0.0.0.0:7890', '192.168.1.2:7890', '[::]:7891-7893', '127.0.0.2:1']",
+                false
+            )
+            .unwrap(),
+            Value::Sequence(vec![
+                text("127.0.0.1:7890"),
+                text("[::1]:7891-7893"),
+                text("127.0.0.2:1")
+            ])
+        );
+        assert_eq!(
+            compile("['127.0.0.1:1-3']", true).unwrap(),
+            Value::Sequence(vec![text("0.0.0.0:1-3")])
+        );
+        assert!(compile("'lan.example:7890'", false).is_err());
+        assert!(compile("7890", false).is_err());
+    }
+
+    #[test]
+    fn custom_yaml_override_updates_controller_and_inbound_listen() {
+        let mut settings = AppSettings::default();
+        settings.allow_lan = false;
+        settings.config_overrides.custom_yaml = Some(
+            "api:\n  listen: 127.0.0.1:19090\n  secret: user-override-secret\ninbounds:\n  - name: mixed-in\n    type: mixed\n    listen: 0.0.0.0:17890\n"
+                .to_string(),
+        );
+
+        let compiled =
+            compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("/tmp/w"), false, false)
+                .unwrap();
+        assert_eq!(compiled.controller.host, "127.0.0.1");
+        assert_eq!(compiled.controller.port, 19090);
+        assert_eq!(compiled.controller.secret, "user-override-secret");
+        assert_eq!(compiled.proxy_port, 17890);
+
+        let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+        assert_eq!(doc["api"]["listen"].as_str(), Some("127.0.0.1:19090"));
+        assert_eq!(doc["api"]["secret"].as_str(), Some("user-override-secret"));
+        assert_eq!(doc["inbounds"][0]["listen"].as_str(), Some("0.0.0.0:17890"));
     }
 }

@@ -103,54 +103,49 @@ pub async fn create_subscription_profile(
     Ok(meta)
 }
 
-#[tauri::command]
-pub async fn import_local_profile(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    input: ImportLocalProfileInput,
+async fn import_local_profile_content(
+    app: &AppHandle,
+    state: &AppState,
+    name: String,
+    raw_yaml: String,
+    activate: bool,
 ) -> AppResult<ProfileMeta> {
+    if raw_yaml.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Profile content cannot be empty".to_string(),
+        ));
+    }
     let id = Uuid::new_v4().to_string();
 
-    let raw_yaml = match (input.content, input.file_path) {
-        (Some(c), _) if !c.trim().is_empty() => c,
-        (_, Some(path)) if !path.trim().is_empty() => tokio::fs::read_to_string(path).await?,
-        _ => {
-            return Err(AppError::InvalidInput(
-                "Either filePath or content must be provided".to_string(),
-            ))
-        }
-    };
-
     download::emit_progress(
-        &app,
+        app,
         Some(&id),
         "converting",
         raw_yaml.len() as u64,
         None,
         None,
     );
-    let yaml_content = manager::convert_profile_if_needed(&state, &raw_yaml).await?;
+    let yaml_content = manager::convert_profile_if_needed(state, &raw_yaml).await?;
 
     download::emit_progress(
-        &app,
+        app,
         Some(&id),
         "validating",
         yaml_content.len() as u64,
         None,
         None,
     );
-    if let Err(e) = manager::validate_profile_yaml(&app, &state, &yaml_content).await {
-        download::emit_progress(&app, Some(&id), "error", 0, None, Some(e.to_string()));
+    if let Err(e) = manager::validate_profile_yaml(app, state, &yaml_content).await {
+        download::emit_progress(app, Some(&id), "error", 0, None, Some(e.to_string()));
         return Err(e);
     }
 
-    let activate = input.activate.unwrap_or(false);
     let meta = {
         let _guard = state.profile_lock.lock().await;
         store::insert_new_profile(
             &state.paths,
             Some(id.clone()),
-            input.name,
+            name,
             ProfileSourceKind::Local,
             None,
             std::collections::HashMap::new(),
@@ -165,13 +160,52 @@ pub async fn import_local_profile(
     };
 
     if meta.active {
-        download::emit_progress(&app, Some(&id), "reloading", meta.byte_size, None, None);
-        let _ = manager::reload_core_config(&app, &state).await;
+        download::emit_progress(app, Some(&id), "reloading", meta.byte_size, None, None);
+        let _ = manager::reload_core_config(app, state).await;
     }
 
-    crate::tray::rebuild_or_sync_tray(&app).await;
-    download::emit_progress(&app, Some(&id), "done", meta.byte_size, None, None);
+    crate::tray::rebuild_or_sync_tray(app).await;
+    download::emit_progress(app, Some(&id), "done", meta.byte_size, None, None);
     Ok(meta)
+}
+
+#[tauri::command]
+pub async fn import_local_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: ImportLocalProfileInput,
+) -> AppResult<ProfileMeta> {
+    import_local_profile_content(
+        &app,
+        &state,
+        input.name,
+        input.content,
+        input.activate.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn import_local_profile_from_dialog(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    activate: Option<bool>,
+) -> AppResult<Option<ProfileMeta>> {
+    let Some(path) = crate::commands::system::pick_open_path(&app).await? else {
+        return Ok(None);
+    };
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("config")
+        .to_string();
+    let raw_yaml = tokio::fs::read_to_string(&path).await?;
+    let meta =
+        import_local_profile_content(&app, &state, name, raw_yaml, activate.unwrap_or(false))
+            .await?;
+    Ok(Some(meta))
 }
 
 #[tauri::command]
@@ -416,29 +450,32 @@ pub async fn duplicate_profile(
 
 #[tauri::command]
 pub async fn export_profile_yaml(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    dest_path: String,
-) -> AppResult<()> {
-    let trimmed = dest_path.trim().to_string();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput(
-            "Destination path cannot be empty".to_string(),
-        ));
-    }
-    let yaml = {
+) -> AppResult<bool> {
+    let (default_name, yaml) = {
         let _guard = state.profile_lock.lock().await;
-        store::read_profile_yaml(&state.paths, &id).await?
+        let list = store::list_profiles(&state.paths).await?;
+        let name = list
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| format!("{}.yaml", p.name))
+            .unwrap_or_else(|| "profile.yaml".to_string());
+        let yaml = store::read_profile_yaml(&state.paths, &id).await?;
+        (name, yaml)
+    };
+    let safe_name =
+        crate::commands::system::sanitize_dialog_file_name(&default_name, "profile.yaml");
+    let Some(dest) = crate::commands::system::pick_save_path(&app, &safe_name).await? else {
+        return Ok(false);
     };
     tokio::task::spawn_blocking(move || {
-        crate::settings::write_private_export_file_sync(
-            std::path::Path::new(&trimmed),
-            yaml.as_bytes(),
-        )
+        crate::settings::write_private_export_file_sync(&dest, yaml.as_bytes())
     })
     .await
     .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]

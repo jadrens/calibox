@@ -1,4 +1,3 @@
-import { save } from '@tauri-apps/plugin-dialog';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { Plus, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
@@ -246,10 +245,9 @@ function Certificate() {
           onClick={() =>
             void attempt(async () => {
               const pem = await caliboxApi.fetchMitmCaPem(api);
-              const dest = await save({ defaultPath: 'calibox-mitm-ca.crt' });
-              if (!dest) return;
-              await tauriApi.exportTextFile(dest, pem);
-              notify(t('Certificate exported'), 'success');
+              if (await tauriApi.exportTextFile('calibox-mitm-ca.crt', pem)) {
+                notify(t('Certificate exported'), 'success');
+              }
             })
           }
         >

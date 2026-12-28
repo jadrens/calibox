@@ -157,6 +157,7 @@ export interface AppSettings {
   systemProxyBypass: string;
   pacScript: string | null;
   tunEnabled: boolean | null;
+  allowLan: boolean;
   geoipUrl: string | null;
   geositeUrl: string | null;
   configOverrides: CaliboxConfigOverrides;
@@ -203,8 +204,7 @@ export interface CreateSubscriptionProfileInput {
 
 export interface ImportLocalProfileInput {
   name: string;
-  filePath?: string;
-  content?: string;
+  content: string;
   activate?: boolean;
 }
 

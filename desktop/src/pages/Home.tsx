@@ -12,6 +12,7 @@ import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
+  appSettingsAtom,
   attempt,
   memorySampleAtom,
   notify,
@@ -28,6 +29,7 @@ import {
   formatDelayText,
   formatHumanWarning,
   formatSpeedParts,
+  isPlaintextHttpUrl,
   resolveDelay,
 } from '~/utils/format';
 import { parseGroupName } from '~/utils/relayNames';
@@ -104,6 +106,11 @@ function FirstRun() {
           {busy ? t('Importing…') : t('Import and start')}
         </Button>
       </form>
+      {isPlaintextHttpUrl(url) && (
+        <small style={{ color: 'var(--warning)' }}>
+          {t('This link uses HTTP instead of HTTPS. Use HTTPS when available.')}
+        </small>
+      )}
       <div className="row">
         <Button disabled={busy} onClick={() => void add(() => importFile(true))}>
           {t('Open a file')}
@@ -275,6 +282,7 @@ function QuickGroups() {
 function NetworkFacts() {
   const { t } = useI18n();
   const { status } = useCore();
+  const allowLan = useAtomValue(appSettingsAtom).allowLan;
   const [lan, setLan] = useState<string[]>([]);
   const [exit, setExit] = useState<OutboundIpInfo | null>(null);
   const [sites, setSites] = useState<ConnectivityTargetResult[]>([]);
@@ -334,7 +342,7 @@ function NetworkFacts() {
             {t('Copy for terminal')}
           </Button>
         </div>
-        {['127.0.0.1', ...lan].map((ip) => (
+        {['127.0.0.1', ...(allowLan ? lan : [])].map((ip) => (
           <div key={ip} className="line">
             <span className="muted">{ip === '127.0.0.1' ? t('This computer') : t('LAN')}</span>
             <span className="grow num selectable" style={{ textAlign: 'right' }}>

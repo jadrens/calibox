@@ -96,4 +96,21 @@ describe('Desktop Tauri IPC & state contract', () => {
     expect(stateRs).toContain(`file_name: "${DEFAULT_SETTINGS.webdav.fileName}"`);
     expect(stateRs).toContain(`proxy_port: ${DEFAULT_CORE_STATUS.proxyPort}`);
   });
+
+  it('keeps file dialog permissions off the webview capability', () => {
+    const cap = JSON.parse(
+      readFileSync(join(DESKTOP_ROOT, 'src-tauri', 'capabilities', 'default.json'), 'utf8'),
+    ) as { permissions: string[] };
+    expect(cap.permissions).not.toContain('dialog:allow-open');
+    expect(cap.permissions).not.toContain('dialog:allow-save');
+  });
+
+  it('passes WebView2 path via environment variable and applies folder ACL in setup.iss', () => {
+    const iss = readFileSync(join(DESKTOP_ROOT, 'src-tauri', 'windows', 'setup.iss'), 'utf8');
+    expect(iss).toContain("SetEnvironmentVariable('CALIBOX_WEBVIEW2_SETUP', Setup)");
+    expect(iss).toContain('-LiteralPath $env:CALIBOX_WEBVIEW2_SETUP');
+    expect(iss).not.toContain("-LiteralPath ''' + Setup");
+    expect(iss).toContain('icacls.exe');
+    expect(iss).not.toContain("ExpandConstant('{commonpf}')");
+  });
 });
