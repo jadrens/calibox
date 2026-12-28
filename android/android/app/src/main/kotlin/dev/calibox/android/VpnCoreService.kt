@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.Notification.BigTextStyle
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager.NameNotFoundException
 import android.net.ConnectivityManager
 import android.net.LocalSocket
@@ -59,6 +61,29 @@ class VpnCoreService : VpnService() {
     private var netNotifyHandler: Handler? = null
     private val dispatchNetChanged = Runnable { notifyCoreNetworkChanged() }
     private val applyOfflineUnderlying = Runnable { onOfflineDebounceFired() }
+    private val dozePolicy = DozePolicy()
+    private var dozeReceiverRegistered = false
+    private val dozeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED) return
+            val nowIdle = getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+            val handler: Handler?
+            val shouldRecover: Boolean
+            synchronized(lock) {
+                val coreReady = !stopping && kernel != null && activeController != null && VpnCore.ready(this@VpnCoreService)
+                val transition = dozePolicy.onDeviceIdleChanged(nowIdle, SystemClock.elapsedRealtime(), coreReady)
+                shouldRecover = transition.triggerNetworkRecovery
+                handler = netNotifyHandler
+            }
+            if (shouldRecover) {
+                if (handler != null) {
+                    handler.post(dispatchNetChanged)
+                } else {
+                    Thread({ notifyCoreNetworkChanged() }, "calibox-doze-recover").apply { isDaemon = true }.start()
+                }
+            }
+        }
+    }
     private var restartRequested = false
     private var startAfterStop = false
 
@@ -231,11 +256,31 @@ class VpnCoreService : VpnService() {
                 .cancel(StatusService.NOTIFICATION_ID + 1)
             stopping = false
             instance = this
+            val initialIdle = getSystemService(PowerManager::class.java)?.isDeviceIdleMode ?: false
+            dozePolicy.onDeviceIdleChanged(initialIdle, SystemClock.elapsedRealtime(), coreReady = false)
+            if (!dozeReceiverRegistered) {
+                val filter = IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(dozeReceiver, filter, RECEIVER_NOT_EXPORTED)
+                else registerReceiver(dozeReceiver, filter)
+                dozeReceiverRegistered = true
+            }
             supervisor = Thread(Runnable { this.supervise() }, "calibox-vpn-core")
             startStatusService()
             supervisor!!.start()
             return true
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (MemoryTrimPolicy.plan(level).clearOwnerCache) {
+            synchronized(lock) { ownerResolver }?.clearCache()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        synchronized(lock) { ownerResolver }?.clearCache()
     }
 
     override fun onRevoke() {
@@ -336,11 +381,14 @@ class VpnCoreService : VpnService() {
                 }
                 var exited = false
                 while (!exited) {
-                    exited = process.waitFor(1, TimeUnit.MINUTES)
-                    try {
-                        VpnCore.rotateLog(this)
-                    } catch (e: IOException) {
-                        Log.w(TAG, "rotating the log failed", e)
+                    val waitMs = synchronized(lock) { dozePolicy.logRotateWaitMs() }
+                    exited = process.waitFor(waitMs, TimeUnit.MILLISECONDS)
+                    if (!exited && synchronized(lock) { dozePolicy.shouldRotateLog() }) {
+                        try {
+                            VpnCore.rotateLog(this)
+                        } catch (e: IOException) {
+                            Log.w(TAG, "rotating the log failed", e)
+                        }
                     }
                 }
                 val code = process.exitValue()
@@ -975,11 +1023,14 @@ class VpnCoreService : VpnService() {
         val defaultNetCb: ConnectivityManager.NetworkCallback?
         val netThread: HandlerThread?
         val netHandler: Handler?
+        val unregisterDoze: Boolean
         synchronized(lock) {
             pendingCoreTunWanted = null
             main.removeCallbacks(deferredCoreTun)
             if (stopping && supervisor == null && tun == null && kernel == null) return
             stopping = true
+            unregisterDoze = dozeReceiverRegistered
+            dozeReceiverRegistered = false
             VpnCore.clearReady(this)
             VpnCore.markTun(this, false)
             process = kernel
@@ -1018,6 +1069,12 @@ class VpnCoreService : VpnService() {
         }
         netHandler?.removeCallbacks(dispatchNetChanged)
         netHandler?.removeCallbacks(applyOfflineUnderlying)
+        if (unregisterDoze) {
+            try {
+                unregisterReceiver(dozeReceiver)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
         val cm = getSystemService(ConnectivityManager::class.java)
         if (allNetCb != null) {
             try {

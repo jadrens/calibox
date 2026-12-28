@@ -62,6 +62,7 @@ constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/caliboxd/cgroup.procs";
 constexpr const char* kDaemonRunDir = "/data/adb/calibox/run";
 constexpr const char* kControlSocketPath = "/data/adb/calibox/run/control.sock";
 constexpr const char* kControlLockPath = "/data/adb/calibox/run/control.lock";
+constexpr const char* kProfilePrepareStamp = "/data/adb/calibox/run/profile_prepare.stamp";
 constexpr char kServiceAliveSocket[] = "dev.calibox.tsu.7f3c91.alive";
 constexpr const char* kPanelFile = "/data/user/0/dev.calibox.tsu/files/panel.json";
 constexpr const char* kAppData = "/data/user/0/dev.calibox.tsu";
@@ -889,6 +890,97 @@ void rotate_log() {
     (void)truncate(kLogFile, 0);
 }
 
+std::string ascii_lower(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return out;
+}
+
+std::string file_stat_token(const std::string& path) {
+    if (path.empty()) return "missing";
+    struct stat st {};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return "missing";
+    return std::to_string(st.st_mtim.tv_sec) + "." +
+           std::to_string(st.st_mtim.tv_nsec) + ":" +
+           std::to_string(st.st_size);
+}
+
+std::string geo_dir_stamp(const std::string& workdir) {
+    static constexpr const char* kGeoNames[] = {"geoip.dat", "geosite.dat", "asn.mmdb", "country.mmdb"};
+    std::string tokens[4] = {"missing", "missing", "missing", "missing"};
+    if (DIR* dir = opendir(workdir.c_str())) {
+        while (const dirent* entry = readdir(dir)) {
+            const std::string lower = ascii_lower(entry->d_name);
+            for (size_t i = 0; i < 4; ++i) {
+                if (lower == kGeoNames[i]) {
+                    tokens[i] = file_stat_token(workdir + "/" + entry->d_name);
+                    break;
+                }
+            }
+        }
+        closedir(dir);
+    }
+    std::string out;
+    for (size_t i = 0; i < 4; ++i) {
+        if (i > 0) out.push_back(',');
+        out += kGeoNames[i];
+        out.push_back('=');
+        out += tokens[i];
+    }
+    return out;
+}
+
+std::string build_prepare_profile_stamp(const std::string& profile,
+                                        const std::string& override_path,
+                                        const std::string& options_path,
+                                        const std::string& helper_path,
+                                        const std::string& binary_path,
+                                        const std::string& workdir) {
+    return "v1|in=" + file_stat_token(profile) +
+           "|ov=" + file_stat_token(override_path) +
+           "|opt=" + file_stat_token(options_path) +
+           "|hlp=" + file_stat_token(helper_path) +
+           "|bin=" + file_stat_token(binary_path) +
+           "|geo=" + geo_dir_stamp(workdir);
+}
+
+bool prepare_profile_cache_hit(const std::string& stamp_path,
+                               const std::string& runtime_path,
+                               const std::string& expected_stamp) {
+    if (expected_stamp.empty()) return false;
+    struct stat rt {};
+    if (stat(runtime_path.c_str(), &rt) != 0 || !S_ISREG(rt.st_mode) || rt.st_size <= 0) {
+        return false;
+    }
+    std::ifstream in(stamp_path);
+    if (!in) return false;
+    std::string cached;
+    std::getline(in, cached);
+    while (!cached.empty() && (cached.back() == '\r' || cached.back() == '\n' || cached.back() == ' ')) {
+        cached.pop_back();
+    }
+    return cached == expected_stamp + "|rt=" + file_stat_token(runtime_path);
+}
+
+bool write_prepare_profile_stamp(const std::string& stamp_path,
+                                 const std::string& runtime_path,
+                                 const std::string& stamp) {
+    const std::string tmp = stamp_path + ".tmp";
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    const std::string payload = stamp + "|rt=" + file_stat_token(runtime_path) + "\n";
+    const ssize_t written = write(fd, payload.data(), payload.size());
+    close(fd);
+    if (written != static_cast<ssize_t>(payload.size()) || rename(tmp.c_str(), stamp_path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
 struct Daemon {
     Config config;
     DashboardConfig dashboard;
@@ -934,6 +1026,12 @@ struct Daemon {
             std::cerr << "Profile helper unavailable (" << config.profile_helper << ": " << strerror(errno)
                       << ")\n";
             return Prepared::HelperMissing;
+        }
+        const std::string prepare_stamp = build_prepare_profile_stamp(
+                config.profile, kProfileOverride, kProfileOptions,
+                config.profile_helper, config.binary, config.workdir);
+        if (prepare_profile_cache_hit(kProfilePrepareStamp, runtime_profile(), prepare_stamp)) {
+            return Prepared::Ready;
         }
         std::ifstream input(kProfileOptions);
         const Json settings = input ? Json::parse(input, nullptr, false) : Json();
@@ -1000,6 +1098,7 @@ struct Daemon {
         }
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
             unlink(staged.c_str());
+            unlink(kProfilePrepareStamp);
             if (WIFEXITED(status))
                 std::cerr << "Profile helper exited with status " << WEXITSTATUS(status) << " (details in "
                           << kLogFile << ")\n";
@@ -1010,6 +1109,7 @@ struct Daemon {
         struct stat info {};
         if (stat(staged.c_str(), &info) != 0 || info.st_size == 0) {
             unlink(staged.c_str());
+            unlink(kProfilePrepareStamp);
             std::cerr << "Profile helper produced no runtime profile; core lacks Android profile support?\n";
             return Prepared::Failed;
         }
@@ -1040,7 +1140,13 @@ struct Daemon {
             step = "rename";
             ok = rename(staged.c_str(), runtime_profile().c_str()) == 0;
         }
-        if (!ok) std::cerr << "Cannot install runtime profile (" << step << "): " << strerror(errno) << '\n';
+        if (!ok) {
+            std::cerr << "Cannot install runtime profile (" << step << "): " << strerror(errno) << '\n';
+            unlink(kProfilePrepareStamp);
+        } else {
+            if (!write_prepare_profile_stamp(kProfilePrepareStamp, runtime_profile(), prepare_stamp))
+                unlink(kProfilePrepareStamp);
+        }
         unlink(staged.c_str());
         return ok ? Prepared::Ready : Prepared::Failed;
     }

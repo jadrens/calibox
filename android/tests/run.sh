@@ -13,8 +13,12 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/ControllerParser.kt" \
         "$sources/CoreApi.kt" \
         "$sources/CoreReadiness.kt" \
+        "$sources/DozePolicy.kt" \
+        "$sources/MemoryTrimPolicy.kt" \
+        "$sources/ProfileCheckCache.kt" \
         "$sources/Routes.kt" \
         "$sources/SocketProtectRetry.kt" \
+        "$sources/StatusMonitorPolicy.kt" \
         "$sources/TileStatePolicy.kt" \
         "$sources/UnderlyingNetworkTracker.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/VpnLifecycleCases.kt" \
@@ -36,6 +40,7 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/app/Root.kt" \
         "$sources/app/SelectionQueue.kt" \
         "$sources/app/Stun.kt" \
+        "$project_root/tests/kotlin/dev/calibox/android/AndroidStartRegressionTests.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/VpnLifecycleRegressionTests.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/app/ExtendedRegressionTests.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/app/RegressionTests.kt"

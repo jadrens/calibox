@@ -556,5 +556,6 @@ object ExtendedRegressionTests {
         check(!html.contains("</script><tag>"), "jsStringLiteral escapes </script> and HTML special chars")
         check(html.contains("\\u003c/script\\u003e"), "script-closing sequence escaped with unicode")
         println("  power optimizations: chart gating, heatmap indexing, root su gating, capture/stats dedupe, panel bootstrap")
+        dev.calibox.android.AndroidStartRegressionTests.runAll()
     }
 }
