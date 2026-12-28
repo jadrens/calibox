@@ -607,9 +607,6 @@ mod tests {
         paths.ensure_dirs().unwrap();
         let state = AppState::new(paths.clone(), crate::state::AppSettings::default());
 
-        // Write a verified PID record for the current test process to simulate an active child core
-        platform::write_verified_pid_file(&paths.core_pid_file(), std::process::id());
-
         #[cfg(unix)]
         let mut sink_cmd = Command::new("sh");
         #[cfg(unix)]
@@ -626,6 +623,8 @@ mod tests {
         platform::configure_std_command(&mut sink_cmd);
         let mut sink_child = sink_cmd.spawn().unwrap();
         *state.sysproxy_guard_stdin.lock().await = sink_child.stdin.take();
+        let mut core_cmd = tokio::process::Command::from(sink_cmd);
+        *state.core_child.lock().await = Some(core_cmd.kill_on_drop(true).spawn().unwrap());
 
         // System proxy is OFF, but child core is still active -> guard MUST remain armed
         disarm_crash_guard_if_idle(&state).await;
@@ -634,8 +633,8 @@ mod tests {
             "crash guard must stay armed while child calibox-core is running even with sysproxy off"
         );
 
-        // Once child core stops (PID file removed) and sysproxy is off -> guard disarms cleanly
-        std::fs::remove_file(paths.core_pid_file()).unwrap();
+        // Once child core stops and sysproxy is off -> guard disarms cleanly
+        drop(state.core_child.lock().await.take());
         disarm_crash_guard_if_idle(&state).await;
         assert!(state.sysproxy_guard_stdin.lock().await.is_none());
 
