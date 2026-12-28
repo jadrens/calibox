@@ -14,6 +14,11 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/CoreApi.kt" \
         "$sources/CoreReadiness.kt" \
         "$sources/Routes.kt" \
+        "$sources/SocketProtectRetry.kt" \
+        "$sources/TileStatePolicy.kt" \
+        "$sources/UnderlyingNetworkTracker.kt" \
+        "$project_root/tests/kotlin/dev/calibox/android/VpnLifecycleCases.kt" \
+        "$sources/VpnLifecyclePolicy.kt" \
         "$sources/app/Brands.kt" \
         "$sources/app/CaptureFormat.kt" \
         "$sources/app/Controller.kt" \
@@ -30,6 +35,7 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/app/Root.kt" \
         "$sources/app/SelectionQueue.kt" \
         "$sources/app/Stun.kt" \
+        "$project_root/tests/kotlin/dev/calibox/android/VpnLifecycleRegressionTests.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/app/ExtendedRegressionTests.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/app/RegressionTests.kt"
     java -cp "$test_build/regression.jar" dev.calibox.android.app.RegressionTests

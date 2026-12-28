@@ -78,7 +78,7 @@ class StatusService : Service() {
     @Volatile
     private var tunEnabledSinceElapsed: Long = -1
     private var lastNotificationKey: String? = null
-    private var lastTileKey: String? = null
+    private var lastTileSnapshot: TileStatePolicy.Snapshot? = null
     private var panelLastModified: Long = -1L
     private var panelLength: Long = -1L
 
@@ -143,6 +143,7 @@ class StatusService : Service() {
         else registerReceiver(screenReceiver, screenFilter)
         screenReceiverRegistered = true
         if (!VpnCore.vpnMode(this)) ServiceWidget.refresh(this)
+        publishTileIfChanged()
         worker = Thread(Runnable { this.monitor() }, "calibox-api-monitor")
         worker!!.start()
     }
@@ -201,7 +202,8 @@ class StatusService : Service() {
             }
             screenReceiverRegistered = false
         }
-        TunTileService.publishUnavailable()
+        lastTileSnapshot = null
+        TunTileService.publishUnavailable(this)
         if (worker != null) worker!!.interrupt()
         if (aliveSocket != null) {
             try {
@@ -276,11 +278,20 @@ class StatusService : Service() {
             lastNotificationKey = notificationKey
             notifications!!.notify(NOTIFICATION_ID, notification())
         }
-        val status = displayStatusText()
-        val tileKey = tun.toString() + "\n" + status
-        if (tileKey != lastTileKey) {
-            lastTileKey = tileKey
-            TunTileService.publish(tun, status, pending())
+        publishTileIfChanged()
+    }
+
+    private fun publishTileIfChanged() {
+        val snapshot = TileStatePolicy.Snapshot(
+            serviceRunning = running,
+            vpnMode = VpnCore.vpnMode(this),
+            tunEnabled = tun,
+            phaseId = phase,
+            pending = pending()
+        )
+        if (TileStatePolicy.shouldRefresh(lastTileSnapshot, snapshot)) {
+            lastTileSnapshot = snapshot
+            TunTileService.publish(this, tun, statusText(), pending())
         }
     }
 
@@ -359,31 +370,6 @@ class StatusService : Service() {
     private fun pending(): Boolean {
         val current = phase
         return current == R.string.notif_connecting || current == R.string.notif_enabling || current == R.string.notif_disabling
-    }
-
-    private fun displayStatusText(): String? {
-        val status = statusText()
-        return if (true == tun && tunEnabledSinceElapsed >= 0 && phase == R.string.notif_enabled)
-            status + " · " + enabledDuration()
-        else
-            status
-    }
-
-    private fun enabledDuration(): String? {
-        val seconds = max(
-            0,
-            (SystemClock.elapsedRealtime() - tunEnabledSinceElapsed) / 1000
-        )
-        val days = seconds / 86400
-        val hours = seconds % 86400 / 3600
-        val minutes = seconds % 3600 / 60
-        val remainingSeconds = seconds % 60
-        return if (days > 0)
-            getString(R.string.notif_duration_days, days, hours, minutes, remainingSeconds)
-        else String.format(
-            Locale.ROOT, "%02d:%02d:%02d",
-            hours, minutes, remainingSeconds
-        )
     }
 
     private fun statusColor(): Int {
@@ -658,7 +644,7 @@ class StatusService : Service() {
             return if (service == null)
                 Lang.text(R.string.service_not_running)
             else
-                service.displayStatusText()
+                service.statusText()
         }
 
         val isPending: Boolean

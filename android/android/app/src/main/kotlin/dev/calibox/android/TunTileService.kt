@@ -2,6 +2,7 @@ package dev.calibox.android
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -11,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
 import dev.calibox.android.app.MainActivity
 import kotlin.IllegalStateException
 import kotlin.Suppress
@@ -26,10 +28,7 @@ class TunTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         visibleInstance = this
-        render(
-            StatusService.currentTunState(), StatusService.currentStatusText(),
-            StatusService.isServiceRunning, StatusService.isPending
-        )
+        syncFromRuntime()
     }
 
     override fun onStopListening() {
@@ -44,6 +43,13 @@ class TunTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        when (TileStatePolicy.clickAction(isLocked)) {
+            TileStatePolicy.ClickAction.UNLOCK_AND_RUN -> unlockAndRun { performClick() }
+            TileStatePolicy.ClickAction.RUN_IMMEDIATELY -> performClick()
+        }
+    }
+
+    private fun performClick() {
         if (VpnCore.vpnMode(this)) {
             if (VpnCoreService.tunActive) VpnCoreService.start(this, false)
             else startVpn()
@@ -55,14 +61,29 @@ class TunTileService : TileService() {
         }
         Thread(Runnable {
             StatusService.sendToggle()
-            mainHandler.post(Runnable {
-                render(
-                    StatusService.currentTunState(),
-                    StatusService.currentStatusText(), StatusService.isServiceRunning,
-                    StatusService.isPending
-                )
-            })
+            mainHandler.post(Runnable { syncFromRuntime() })
         }, "calibox-tun-tile").start()
+    }
+
+    private fun syncFromRuntime() {
+        if (StatusService.isServiceRunning) {
+            render(
+                StatusService.currentTunState(), StatusService.currentStatusText(),
+                true, StatusService.isPending
+            )
+            return
+        }
+        if (VpnCore.vpnMode(this) && VpnCoreService.isActive) {
+            val active = VpnCoreService.tunActive
+            render(
+                if (active) true else null,
+                getString(if (active) R.string.notif_enabled else R.string.vpn_notif_starting),
+                true,
+                !active
+            )
+            return
+        }
+        render(null, getString(R.string.service_not_running), false, false)
     }
 
     /** VPN mode has no TUN without the VPN, so the tile turns the whole thing on.  */
@@ -99,40 +120,72 @@ class TunTileService : TileService() {
     }
 
     private fun render(enabled: Boolean?, status: String?, available: Boolean, changing: Boolean) {
-        val tile = getQsTile()
-        if (tile == null) return
+        val tile = getQsTile() ?: return
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_calibox_status))
         tile.setLabel(getString(R.string.tile_label))
-        if (changing) {
-            tile.setState(Tile.STATE_UNAVAILABLE)
-        } else if (!available) {
-            tile.setState(if (VpnCore.vpnMode(this)) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE)
-        } else {
-            tile.setState(if (true == enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE)
-        }
+        val visual = TileStatePolicy.visualState(
+            available = available,
+            vpnMode = VpnCore.vpnMode(this),
+            tunEnabled = enabled,
+            pending = changing
+        )
+        tile.setState(
+            when (visual) {
+                TileStatePolicy.VisualState.ACTIVE -> Tile.STATE_ACTIVE
+                TileStatePolicy.VisualState.INACTIVE -> Tile.STATE_INACTIVE
+                TileStatePolicy.VisualState.UNAVAILABLE -> Tile.STATE_UNAVAILABLE
+            }
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.setSubtitle(status)
         tile.setContentDescription(getString(R.string.tile_description, status))
         tile.updateTile()
     }
 
     companion object {
+        private const val TAG = "CaliboxTile"
+
         @Volatile
         private var visibleInstance: TunTileService? = null
-        fun publish(enabled: kotlin.Boolean?, status: String?, pending: kotlin.Boolean) {
+
+        fun requestRefresh(context: Context) {
             val service: TunTileService? = visibleInstance
-            if (service != null) service.mainHandler.post(
-                Runnable { service.render(enabled, status, true, pending) })
+            if (service != null) {
+                service.mainHandler.post { service.syncFromRuntime() }
+                return
+            }
+            requestListening(context)
         }
 
-        fun publishUnavailable() {
+        fun publish(context: Context, enabled: Boolean?, status: String?, pending: Boolean) {
             val service: TunTileService? = visibleInstance
-            if (service != null) service.mainHandler.post(
-                Runnable {
+            if (service != null) {
+                service.mainHandler.post { service.render(enabled, status, true, pending) }
+                return
+            }
+            requestListening(context)
+        }
+
+        fun publishUnavailable(context: Context) {
+            val service: TunTileService? = visibleInstance
+            if (service != null) {
+                service.mainHandler.post {
                     service.render(
                         null, service.getString(R.string.service_not_running),
                         false, false
                     )
-                })
+                }
+                return
+            }
+            requestListening(context)
+        }
+
+        private fun requestListening(context: Context) {
+            val app = context.applicationContext ?: context
+            try {
+                requestListeningState(app, ComponentName(app, TunTileService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "requestListeningState failed", e)
+            }
         }
     }
 }

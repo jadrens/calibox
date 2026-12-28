@@ -42,6 +42,7 @@ object ExtendedRegressionTests {
         coreApiAndControllerHttp()
         brandsAndRootQuoting()
         streamingParsersAndPerformanceRegressions()
+        dev.calibox.android.VpnLifecycleRegressionTests.runAll()
     }
 
     private fun historyMath() {
