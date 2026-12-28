@@ -1,4 +1,16 @@
-import { Fragment, type KeyboardEvent, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  type KeyboardEvent,
+  memo,
+  type MouseEvent,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useI18n } from '~/i18n';
 import type { HistoryPoint, HistoryStep } from '~/types/calibox';
 import { formatBytes } from '~/utils/format';
@@ -15,27 +27,33 @@ import {
   niceMax,
   totalOf,
 } from '~/utils/history';
+import {
+  clampTipX,
+  createHoverIndexController,
+  createTipController,
+  type HoverIndexController,
+  type TipController,
+} from '~/utils/historyTip';
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const LEVELS = [1, 2, 3, 4, 5];
 const two = (n: number) => String(n).padStart(2, '0');
 
-type Tip = { x: number; y: number; title: string; point?: HistoryPoint };
-function useTip() {
+const ChartTooltip = memo(function ChartTooltip({
+  containerRef,
+  controller,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  controller: TipController;
+}) {
   const { t } = useI18n();
-  const ref = useRef<HTMLDivElement>(null);
-  const [tip, setTip] = useState<Tip | null>(null);
-  const show = (target: Element, title: string, point?: HistoryPoint) => {
-    const box = ref.current?.getBoundingClientRect();
-    if (!box) return;
-    const r = target.getBoundingClientRect();
-    setTip({ x: r.left - box.left + r.width / 2, y: r.top - box.top, title, point });
-  };
-  const width = ref.current?.clientWidth ?? 0;
-  const node = tip ? (
+  const tip = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  if (!tip) return null;
+  const width = containerRef.current?.clientWidth ?? 0;
+  return (
     <div
       className="hist-tip"
-      style={{ left: Math.min(Math.max(tip.x, 80), Math.max(80, width - 80)), top: tip.y }}
+      style={{ left: clampTipX(tip.x, width), top: tip.y }}
       role="status"
     >
       <strong>{tip.title}</strong>
@@ -49,11 +67,26 @@ function useTip() {
         {t('Connections')} <b>{tip.point?.connections ?? 0}</b>
       </span>
     </div>
-  ) : null;
-  return { ref, setTip, show, hide: () => setTip(null), node };
+  );
+});
+
+function useTipController() {
+  const ref = useRef<HTMLDivElement>(null);
+  const controller = useMemo(() => createTipController(), []);
+  const show = useCallback(
+    (target: Element, title: string, point?: HistoryPoint) => {
+      const box = ref.current?.getBoundingClientRect();
+      if (!box) return;
+      const r = target.getBoundingClientRect();
+      controller.set({ x: r.left - box.left + r.width / 2, y: r.top - box.top, title, point });
+    },
+    [controller],
+  );
+  const hide = useCallback(() => controller.hide(), [controller]);
+  return { ref, controller, show, hide };
 }
 
-function Legend({ tile }: { tile?: boolean }) {
+const Legend = memo(function Legend({ tile }: { tile?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="hist-scale" aria-hidden>
@@ -64,7 +97,7 @@ function Legend({ tile }: { tile?: boolean }) {
       <span>{t('High')}</span>
     </div>
   );
-}
+});
 
 export function CalendarView({
   month,
@@ -80,7 +113,7 @@ export function CalendarView({
   onSelect: (date: string) => void;
 }) {
   const { lang } = useI18n();
-  const tip = useTip();
+  const tip = useTipController();
   const { byDay, max } = useMemo(
     () => ({
       byDay: new Map(points.map((p) => [dateOf(p.start), p])),
@@ -125,7 +158,7 @@ export function CalendarView({
         })}
       </div>
       <Legend tile />
-      {tip.node}
+      <ChartTooltip containerRef={tip.ref} controller={tip.controller} />
     </div>
   );
 }
@@ -144,7 +177,7 @@ export function HoursView({
   onSelect: (point: HistoryPoint) => void;
 }) {
   const { lang } = useI18n();
-  const tip = useTip();
+  const tip = useTipController();
   const { cells, max } = useMemo(() => {
     const map = new Map<string, HistoryPoint>();
     for (const p of points) map.set(p.start.slice(0, 13), p);
@@ -205,13 +238,13 @@ export function HoursView({
         })}
       </div>
       <Legend />
-      {tip.node}
+      <ChartTooltip containerRef={tip.ref} controller={tip.controller} />
     </div>
   );
 }
 export function DayBars({ date, points }: { date: string; points: HistoryPoint[] }) {
   const { lang } = useI18n();
-  const tip = useTip();
+  const tip = useTipController();
   const byHour = useMemo(() => new Map(points.map((p) => [hourOf(p.start), p])), [points]);
   const max = useMemo(() => niceMax(maxPointsValue(points, totalOf)), [points]);
   const dayLabel = formatDay(date, lang);
@@ -243,13 +276,109 @@ export function DayBars({ date, points }: { date: string; points: HistoryPoint[]
         })}
         <span className="max">{formatBytes(max)}</span>
       </div>
-      {tip.node}
+      <ChartTooltip containerRef={tip.ref} controller={tip.controller} />
     </div>
   );
 }
 
 const HEIGHT = 240;
 const PAD = { top: 12, right: 12, bottom: 26, left: 64 };
+
+const LineStaticLayers = memo(function LineStaticLayers({
+  width,
+  plotW,
+  plotH,
+  max,
+  downPath,
+  upPath,
+  ticks,
+  points,
+  step,
+  lang,
+}: {
+  width: number;
+  plotW: number;
+  plotH: number;
+  max: number;
+  downPath: string;
+  upPath: string;
+  ticks: number[];
+  points: HistoryPoint[];
+  step: HistoryStep;
+  lang: string;
+}) {
+  const x = (i: number) =>
+    PAD.left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
+  const y = (v: number) => PAD.top + plotH - (v / max) * plotH;
+  return (
+    <>
+      {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+        <g key={f}>
+          <line
+            className="grid"
+            x1={PAD.left}
+            x2={width - PAD.right}
+            y1={y(f * max)}
+            y2={y(f * max)}
+          />
+          <text x={PAD.left - 8} y={y(f * max) + 4} textAnchor="end">
+            {formatBytes(f * max)}
+          </text>
+        </g>
+      ))}
+      {ticks.map((i, n) => (
+        <text
+          key={i}
+          x={x(i)}
+          y={HEIGHT - 6}
+          textAnchor={n === 0 ? 'start' : n === ticks.length - 1 ? 'end' : 'middle'}
+        >
+          {step === '1d'
+            ? formatDay(dateOf(points[i].start), lang)
+            : formatSlot(points[i].start, step, lang)}
+        </text>
+      ))}
+      {points.length > 1 ? (
+        <>
+          <path className="path down" d={downPath} />
+          <path className="path up" d={upPath} />
+        </>
+      ) : null}
+    </>
+  );
+});
+
+const LineCrosshair = memo(function LineCrosshair({
+  controller,
+  points,
+  plotW,
+  plotH,
+  max,
+}: {
+  controller: HoverIndexController;
+  points: HistoryPoint[];
+  plotW: number;
+  plotH: number;
+  max: number;
+}) {
+  const hover = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  if (hover === null || !points[hover]) return null;
+  const cx = PAD.left + (points.length > 1 ? (hover / (points.length - 1)) * plotW : plotW / 2);
+  const y = (v: number) => PAD.top + plotH - (v / max) * plotH;
+  return (
+    <>
+      <line
+        className="cross"
+        x1={cx}
+        x2={cx}
+        y1={PAD.top}
+        y2={PAD.top + plotH}
+      />
+      <circle className="mark down" cx={cx} cy={y(points[hover].download)} r={4} />
+      <circle className="mark up" cx={cx} cy={y(points[hover].upload)} r={4} />
+    </>
+  );
+});
 
 export function LineView({
   points,
@@ -261,13 +390,17 @@ export function LineView({
   onSelect: (point: HistoryPoint) => void;
 }) {
   const { lang, t } = useI18n();
-  const tip = useTip();
+  const tip = useTipController();
+  const hoverController = useMemo(() => createHoverIndexController(), []);
+  const sliderRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
-  const [hover, setHover] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = tip.ref.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    const observer = new ResizeObserver(() => {
+      const next = el.clientWidth;
+      setWidth((prev) => (prev === next ? prev : next));
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [tip.ref]);
@@ -303,12 +436,27 @@ export function LineView({
   }, [points, plotW, plotH]);
   const x = (i: number) =>
     PAD.left + (points.length > 1 ? (i / (points.length - 1)) * plotW : plotW / 2);
-  const y = (v: number) => PAD.top + plotH - (v / max) * plotH;
+
+  const syncAria = (idx: number | null) => {
+    const el = sliderRef.current;
+    if (!el) return;
+    el.setAttribute('aria-valuenow', String(idx ?? points.length - 1));
+    if (idx !== null && points[idx]) {
+      const p = points[idx];
+      el.setAttribute(
+        'aria-valuetext',
+        `${formatSlot(p.start, step, lang)}: ↓ ${formatBytes(p.download)}, ↑ ${formatBytes(p.upload)}`,
+      );
+    } else {
+      el.removeAttribute('aria-valuetext');
+    }
+  };
 
   const point = (i: number) => {
     if (!points[i]) return;
-    setHover(i);
-    tip.setTip({
+    hoverController.set(i);
+    syncAria(i);
+    tip.controller.set({
       x: x(i) + (x(i) > width / 2 ? -90 : 90),
       y: 130,
       title: formatSlot(points[i].start, step, lang),
@@ -320,10 +468,11 @@ export function LineView({
     const box = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientX - box.left - PAD.left) / plotW;
     const nextIdx = Math.min(points.length - 1, Math.max(0, Math.round(ratio * (points.length - 1))));
-    if (nextIdx !== hover) point(nextIdx);
+    if (nextIdx !== hoverController.getSnapshot()) point(nextIdx);
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (points.length === 0) return;
+    const hover = hoverController.getSnapshot();
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (by) {
       const nextIdx = Math.min(points.length - 1, Math.max(0, (hover ?? points.length - 1) + by));
@@ -333,7 +482,8 @@ export function LineView({
     e.preventDefault();
   };
   const leave = () => {
-    setHover(null);
+    hoverController.set(null);
+    syncAria(null);
     tip.hide();
   };
 
@@ -348,73 +498,46 @@ export function LineView({
         </span>
       </div>
       <div
+        ref={sliderRef}
         className="hist-line"
         role="slider"
         tabIndex={0}
         aria-label={t('Traffic history')}
         aria-valuemin={0}
         aria-valuemax={points.length - 1}
-        aria-valuenow={hover ?? points.length - 1}
-        aria-valuetext={
-          hover !== null && points[hover]
-            ? `${formatSlot(points[hover].start, step, lang)}: ↓ ${formatBytes(points[hover].download)}, ↑ ${formatBytes(points[hover].upload)}`
-            : undefined
-        }
+        aria-valuenow={points.length - 1}
         onMouseMove={move}
         onMouseLeave={leave}
         onBlur={leave}
         onKeyDown={onKeyDown}
-        onClick={() => hover !== null && points[hover] && onSelect(points[hover])}
+        onClick={() => {
+          const hover = hoverController.getSnapshot();
+          if (hover !== null && points[hover]) onSelect(points[hover]);
+        }}
       >
         <svg width={width} height={HEIGHT} aria-hidden>
-          {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-            <g key={f}>
-              <line
-                className="grid"
-                x1={PAD.left}
-                x2={width - PAD.right}
-                y1={y(f * max)}
-                y2={y(f * max)}
-              />
-              <text x={PAD.left - 8} y={y(f * max) + 4} textAnchor="end">
-                {formatBytes(f * max)}
-              </text>
-            </g>
-          ))}
-          {ticks.map((i, n) => (
-            <text
-              key={i}
-              x={x(i)}
-              y={HEIGHT - 6}
-              textAnchor={n === 0 ? 'start' : n === ticks.length - 1 ? 'end' : 'middle'}
-            >
-              {step === '1d'
-                ? formatDay(dateOf(points[i].start), lang)
-                : formatSlot(points[i].start, step, lang)}
-            </text>
-          ))}
-          {points.length > 1 ? (
-            <>
-              <path className="path down" d={downPath} />
-              <path className="path up" d={upPath} />
-            </>
-          ) : null}
-          {hover !== null && points[hover] ? (
-            <>
-              <line
-                className="cross"
-                x1={x(hover)}
-                x2={x(hover)}
-                y1={PAD.top}
-                y2={PAD.top + plotH}
-              />
-              <circle className="mark down" cx={x(hover)} cy={y(points[hover].download)} r={4} />
-              <circle className="mark up" cx={x(hover)} cy={y(points[hover].upload)} r={4} />
-            </>
-          ) : null}
+          <LineStaticLayers
+            width={width}
+            plotW={plotW}
+            plotH={plotH}
+            max={max}
+            downPath={downPath}
+            upPath={upPath}
+            ticks={ticks}
+            points={points}
+            step={step}
+            lang={lang}
+          />
+          <LineCrosshair
+            controller={hoverController}
+            points={points}
+            plotW={plotW}
+            plotH={plotH}
+            max={max}
+          />
         </svg>
       </div>
-      {tip.node}
+      <ChartTooltip containerRef={tip.ref} controller={tip.controller} />
     </div>
   );
 }
