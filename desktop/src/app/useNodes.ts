@@ -5,7 +5,16 @@ import { tauriApi } from '~/api/tauri';
 import { apiConfigAtom, attempt } from '~/store/app';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import { orderProxyGroups } from '~/utils/format';
+import {
+  applyGroupDelays,
+  applyProxyDelay,
+  createRefreshCoalescer,
+  reconcileDialers,
+  reconcileProxies,
+} from '~/utils/nodesState';
 import { useCore, useRefresh } from './useCore';
+
+const REFRESH_COALESCE_MS = 350;
 
 export function useNodes() {
   const api = useAtomValue(apiConfigAtom);
@@ -15,22 +24,6 @@ export function useNodes() {
   const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set());
   const inflight = useRef<Promise<void> | null>(null);
   const queued = useRef(false);
-
-  const load = useCallback(async () => {
-    if (!running) {
-      setProxies(null);
-      setDialers({});
-      setTesting(new Set());
-      return;
-    }
-    await attempt(async () => {
-      const [p, d] = await Promise.all([caliboxApi.getProxies(api), caliboxApi.getDialers(api).catch(() => ({ dialers: {} }))]);
-      setProxies(p.proxies ?? {});
-      setDialers(d.dialers ?? {});
-    });
-  }, [api, running]);
-  useEffect(() => void load(), [load]);
-  useRefresh(load);
 
   const refreshProxies = useCallback(async () => {
     if (!running) return;
@@ -43,7 +36,7 @@ export function useNodes() {
         queued.current = false;
         await attempt(async () => {
           const p = await caliboxApi.getProxies(api);
-          setProxies(p.proxies ?? {});
+          setProxies((prev) => reconcileProxies(prev, p.proxies ?? {}));
         });
       } while (queued.current);
     })().finally(() => {
@@ -52,6 +45,39 @@ export function useNodes() {
     inflight.current = run;
     return run;
   }, [api, running]);
+
+  const refreshRef = useRef(refreshProxies);
+  refreshRef.current = refreshProxies;
+
+  const coalescer = useMemo(
+    () =>
+      createRefreshCoalescer(
+        REFRESH_COALESCE_MS,
+        () => refreshRef.current(),
+        (fn, ms) => window.setTimeout(fn, ms),
+        (id) => window.clearTimeout(id),
+      ),
+    [],
+  );
+
+  useEffect(() => () => coalescer.cancel(), [coalescer]);
+
+  const load = useCallback(async () => {
+    if (!running) {
+      coalescer.cancel();
+      setProxies((prev) => (prev === null ? prev : null));
+      setDialers((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      setTesting((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
+    await attempt(async () => {
+      const [p, d] = await Promise.all([caliboxApi.getProxies(api), caliboxApi.getDialers(api).catch(() => ({ dialers: {} }))]);
+      setProxies((prev) => reconcileProxies(prev, p.proxies ?? {}));
+      setDialers((prev) => reconcileDialers(prev, d.dialers ?? {}));
+    });
+  }, [api, coalescer, running]);
+  useEffect(() => void load(), [load]);
+  useRefresh(load);
 
   const setBusy = useCallback((key: string, active: boolean) => {
     setTesting((prev) => {
@@ -63,40 +89,79 @@ export function useNodes() {
     });
   }, []);
 
-  const test = useCallback(
-    async (key: string, action: () => Promise<unknown>) => {
-      setBusy(key, true);
+  const testGroup = useCallback(
+    async (name: string) => {
+      setBusy(name, true);
       try {
-        await attempt(action);
-        await refreshProxies();
+        const delays = await attempt(() => caliboxApi.testGroupDelay(api, name));
+        if (delays) {
+          const testedAt = new Date().toISOString();
+          setProxies((prev) => applyGroupDelays(prev, delays, testedAt));
+        }
+        coalescer.request();
       } finally {
-        setBusy(key, false);
+        setBusy(name, false);
       }
     },
-    [refreshProxies, setBusy],
+    [api, coalescer, setBusy],
   );
 
-  const testGroup = useCallback((name: string) => test(name, () => caliboxApi.testGroupDelay(api, name)), [api, test]);
-  const testNode = useCallback((name: string) => test(name, () => caliboxApi.testProxyDelay(api, name)), [api, test]);
-  const unpin = useCallback((name: string) => test(name, () => caliboxApi.unpinGroup(api, name)), [api, test]);
+  const testNode = useCallback(
+    async (name: string) => {
+      setBusy(name, true);
+      try {
+        const res = await attempt(() => caliboxApi.testProxyDelay(api, name));
+        if (res !== undefined) {
+          const delay = typeof res?.delay === 'number' ? res.delay : 0;
+          const testedAt = new Date().toISOString();
+          setProxies((prev) => applyProxyDelay(prev, name, delay, testedAt));
+        }
+        coalescer.request();
+      } finally {
+        setBusy(name, false);
+      }
+    },
+    [api, coalescer, setBusy],
+  );
+
+  const unpin = useCallback(
+    async (name: string) => {
+      setBusy(name, true);
+      try {
+        await attempt(() => caliboxApi.unpinGroup(api, name));
+        await refreshProxies();
+      } finally {
+        setBusy(name, false);
+      }
+    },
+    [api, refreshProxies, setBusy],
+  );
 
   const testAll = useCallback(
     async (names: string[]) => {
+      coalescer.hold();
       const queue = [...names];
       const worker = async () => {
         for (let name = queue.shift(); name; name = queue.shift()) {
-          const group = name;
-          await test(group, () => caliboxApi.testGroupDelay(api, group));
+          await testGroup(name);
         }
       };
-      await Promise.all([worker(), worker(), worker()]);
+      try {
+        await Promise.all([worker(), worker(), worker()]);
+      } finally {
+        await coalescer.release();
+      }
     },
-    [api, test],
+    [coalescer, testGroup],
   );
 
   const select = useCallback(
     async (group: string, node: string) => {
-      setProxies((prev) => prev && { ...prev, [group]: { ...prev[group], now: node } });
+      setProxies((prev) =>
+        !prev || !prev[group] || prev[group].now === node
+          ? prev
+          : { ...prev, [group]: { ...prev[group], now: node } },
+      );
       await attempt(() => caliboxApi.selectProxy(api, group, node));
       await refreshProxies();
       void tauriApi.syncTrayProxies().catch(() => {});
