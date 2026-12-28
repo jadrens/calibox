@@ -2,8 +2,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::core::manager;
@@ -88,13 +90,121 @@ fn validate_custom_yaml(custom_yaml: &Option<String>) -> AppResult<()> {
     Ok(())
 }
 
+pub(crate) fn sanitize_dialog_file_name(name: &str, fallback: &str) -> String {
+    let base = name.trim();
+    if base.is_empty() {
+        return fallback.to_string();
+    }
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) async fn pick_save_path(
+    app: &AppHandle,
+    default_name: &str,
+) -> AppResult<Option<PathBuf>> {
+    let file_name = sanitize_dialog_file_name(default_name, "export.txt");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(&file_name)
+        .save_file(move |file_path| {
+            let _ = tx.send(file_path);
+        });
+    let Some(file_path) = rx
+        .await
+        .map_err(|_| AppError::Core("Save dialog closed unexpectedly".to_string()))?
+    else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported file path: {e}")))?;
+    Ok(Some(path))
+}
+
+pub(crate) async fn pick_open_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_file(move |file_path| {
+        let _ = tx.send(file_path);
+    });
+    let Some(file_path) = rx
+        .await
+        .map_err(|_| AppError::Core("Open dialog closed unexpectedly".to_string()))?
+    else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Unsupported file path: {e}")))?;
+    Ok(Some(path))
+}
+
+fn normalize_opt_path(path: Option<&str>) -> Option<&str> {
+    path.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn validate_settings_update(current: &AppSettings, next: &AppSettings) -> AppResult<()> {
+    validate_custom_yaml(&next.config_overrides.custom_yaml)?;
+    let cur_bin = normalize_opt_path(current.core_binary_path.as_deref());
+    let next_bin = normalize_opt_path(next.core_binary_path.as_deref());
+    if next_bin.is_some() && next_bin != cur_bin {
+        return Err(AppError::InvalidInput(
+            "Core binary path must be selected from the file dialog".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_selected_core_binary(path: &Path) -> AppResult<String> {
+    if !path.is_file() {
+        return Err(AppError::InvalidInput(
+            "Selected core binary does not exist or is not a file".to_string(),
+        ));
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn select_core_binary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<AppSettings>> {
+    let Some(path) = pick_open_path(&app).await? else {
+        return Ok(None);
+    };
+    let selected = tokio::task::spawn_blocking(move || validate_selected_core_binary(&path))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    let saved = settings::update_and_save_settings(&state, |cur| {
+        cur.core_binary_path = Some(selected);
+    })
+    .await?;
+    Ok(Some(saved))
+}
+
 #[tauri::command]
 pub async fn update_app_settings(
     app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> AppResult<AppSettings> {
-    validate_custom_yaml(&settings.config_overrides.custom_yaml)?;
+    let current = state.settings.lock().await.clone();
+    validate_settings_update(&current, &settings)?;
 
     let mut should_reload = false;
     let mut proxy_changed = false;
@@ -102,6 +212,15 @@ pub async fn update_app_settings(
 
     let saved = settings::update_and_save_settings(&state, |cur| {
         let mut next = settings;
+        let cur_bin = normalize_opt_path(cur.core_binary_path.as_deref());
+        let next_bin = normalize_opt_path(next.core_binary_path.as_deref());
+        next.core_binary_path = match next_bin {
+            None => None,
+            Some(p) if Some(p) == cur_bin => cur.core_binary_path.clone(),
+            Some(_) => cur.core_binary_path.clone(),
+        };
+        next.controller_host =
+            crate::core::compiler::normalize_loopback_host(&next.controller_host);
         next.tun_enabled = cur.tun_enabled;
         next.system_proxy_enabled = cur.system_proxy_enabled;
         if next.window_geometry.is_none() {
@@ -109,6 +228,7 @@ pub async fn update_app_settings(
         }
         should_reload = cur.geoip_url != next.geoip_url
             || cur.geosite_url != next.geosite_url
+            || cur.allow_lan != next.allow_lan
             || cur.config_overrides != next.config_overrides;
         proxy_changed = cur.system_proxy_bypass != next.system_proxy_bypass
             || cur.system_proxy_mode != next.system_proxy_mode
@@ -296,15 +416,21 @@ pub async fn get_proxy_env_command(state: State<'_, AppState>) -> AppResult<Stri
 }
 
 #[tauri::command]
-pub async fn export_text_file(dest_path: String, content: String) -> AppResult<()> {
-    let trimmed = dest_path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput(
-            "Destination path cannot be empty".to_string(),
-        ));
-    }
-    tokio::fs::write(trimmed, content.as_bytes()).await?;
-    Ok(())
+pub async fn export_text_file(
+    app: AppHandle,
+    default_name: String,
+    content: String,
+) -> AppResult<bool> {
+    let Some(dest) = pick_save_path(&app, &default_name).await? else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || -> AppResult<()> {
+        settings::write_private_export_file_sync(&dest, content.as_bytes())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    Ok(true)
 }
 
 async fn probe_single_target(
@@ -464,8 +590,8 @@ async fn build_backup_bundle(
     paths: &crate::state::AppPaths,
     mut settings: AppSettings,
 ) -> AppResult<BackupBundle> {
-    // Never serialize WebDAV passwords into exported or cloud backup bundles
     settings.webdav.password.clear();
+    settings.controller_secret.clear();
     let profiles = profile_store::list_profiles(paths).await?;
     let mut yamls = HashMap::new();
     for p in &profiles {
@@ -496,14 +622,65 @@ fn merge_preserved_webdav(restored: &mut AppSettings, existing: &WebDavConfig) {
     }
 }
 
+fn merge_preserved_device_settings(restored: &mut AppSettings, existing: &AppSettings) {
+    restored.core_binary_path = existing.core_binary_path.clone();
+    restored.manual_controller = existing.manual_controller.clone();
+    restored.controller_host =
+        crate::core::compiler::normalize_loopback_host(&existing.controller_host);
+    restored.controller_port = existing.controller_port;
+    restored.controller_secret = if existing.controller_secret.trim().is_empty() {
+        settings::generate_controller_secret()
+    } else {
+        existing.controller_secret.clone()
+    };
+    restored.start_core_on_launch = existing.start_core_on_launch;
+    restored.close_action = existing.close_action;
+    restored.system_proxy_enabled = existing.system_proxy_enabled;
+    restored.system_proxy_mode = existing.system_proxy_mode.clone();
+    restored.system_proxy_bypass = existing.system_proxy_bypass.clone();
+    restored.pac_script = existing.pac_script.clone();
+    restored.tun_enabled = existing.tun_enabled;
+    restored.allow_lan = existing.allow_lan;
+    restored.geoip_url = existing.geoip_url.clone();
+    restored.geosite_url = existing.geosite_url.clone();
+    restored.check_core_updates = existing.check_core_updates;
+    restored.window_geometry = existing.window_geometry.clone();
+}
+
+/// The custom YAML of a backup must not decide who can reach this device.
+fn strip_device_overrides(custom_yaml: &mut Option<String>) -> AppResult<()> {
+    validate_custom_yaml(custom_yaml)?;
+    let Some(raw) = custom_yaml.as_deref().filter(|raw| !raw.trim().is_empty()) else {
+        return Ok(());
+    };
+    let mut doc: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(raw)?;
+    let before = doc.len();
+    doc.retain(|key, _| {
+        !key.as_str()
+            .is_some_and(|key| ["api", "config", "inbounds", "updates"].contains(&key))
+    });
+    if doc.len() != before {
+        *custom_yaml = if doc.is_empty() {
+            None
+        } else {
+            Some(serde_yaml_ng::to_string(&doc)?)
+        };
+    }
+    Ok(())
+}
+
 async fn restore_backup_bundle(
     paths: &crate::state::AppPaths,
     mut bundle: BackupBundle,
-    existing_webdav: Option<&WebDavConfig>,
+    existing_settings: Option<&AppSettings>,
 ) -> AppResult<(AppSettings, usize)> {
-    validate_custom_yaml(&bundle.settings.config_overrides.custom_yaml)?;
-    if let Some(prev) = existing_webdav {
-        merge_preserved_webdav(&mut bundle.settings, prev);
+    strip_device_overrides(&mut bundle.settings.config_overrides.custom_yaml)?;
+    if let Some(prev) = existing_settings {
+        merge_preserved_webdav(&mut bundle.settings, &prev.webdav);
+        merge_preserved_device_settings(&mut bundle.settings, prev);
+    } else {
+        let defaults = AppSettings::default();
+        merge_preserved_device_settings(&mut bundle.settings, &defaults);
     }
 
     let mut seen = HashSet::new();
@@ -578,13 +755,10 @@ async fn apply_restored_state(
 }
 
 #[tauri::command]
-pub async fn export_backup(state: State<'_, AppState>, dest_path: String) -> AppResult<()> {
-    let trimmed = dest_path.trim().to_string();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput(
-            "Destination path cannot be empty".to_string(),
-        ));
-    }
+pub async fn export_backup(app: AppHandle, state: State<'_, AppState>) -> AppResult<bool> {
+    let Some(dest) = pick_save_path(&app, "calibox-backup.json").await? else {
+        return Ok(false);
+    };
     let settings = state.settings.lock().await.clone();
     let bundle = {
         let _guard = state.profile_lock.lock().await;
@@ -592,42 +766,82 @@ pub async fn export_backup(state: State<'_, AppState>, dest_path: String) -> App
     };
     tokio::task::spawn_blocking(move || -> AppResult<()> {
         let json = serde_json::to_vec_pretty(&bundle)?;
-        settings::write_private_export_file_sync(std::path::Path::new(&trimmed), &json)?;
+        settings::write_private_export_file_sync(&dest, &json)?;
         Ok(())
     })
     .await
     .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
 pub async fn import_backup(
     app: AppHandle,
     state: State<'_, AppState>,
-    src_path: String,
-) -> AppResult<AppSettings> {
-    let trimmed = src_path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput(
-            "Source path cannot be empty".to_string(),
-        ));
-    }
-    let existing_webdav = state.settings.lock().await.webdav.clone();
+) -> AppResult<Option<AppSettings>> {
+    let Some(src) = pick_open_path(&app).await? else {
+        return Ok(None);
+    };
+    let existing_settings = state.settings.lock().await.clone();
     let (restored, count) = {
         let _guard = state.profile_lock.lock().await;
-        let raw = tokio::fs::read_to_string(trimmed).await?;
+        let raw = tokio::fs::read_to_string(&src).await?;
         let bundle: BackupBundle = serde_json::from_str(&raw)?;
-        restore_backup_bundle(&state.paths, bundle, Some(&existing_webdav)).await?
+        restore_backup_bundle(&state.paths, bundle, Some(&existing_settings)).await?
     };
-    Ok(apply_restored_state(&app, &state, restored, count).await)
+    Ok(Some(
+        apply_restored_state(&app, &state, restored, count).await,
+    ))
+}
+
+fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || (octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+}
+
+fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_private_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    ip.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+}
+
+fn is_private_or_loopback_host(parsed: &url::Url) -> bool {
+    match parsed.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => is_private_ipv4(ip),
+        Some(url::Host::Ipv6(ip)) => is_private_ipv6(ip),
+        None => false,
+    }
 }
 
 fn resolve_webdav_urls(cfg: &WebDavConfig) -> AppResult<(String, String)> {
     let base = cfg.url.trim();
-    if !(base.starts_with("http://") || base.starts_with("https://")) {
+    let parsed = url::Url::parse(base)
+        .map_err(|_| AppError::InvalidInput("WebDAV URL must be a valid URL".to_string()))?;
+    if parsed.host().is_none() {
         return Err(AppError::InvalidInput(
-            "WebDAV URL must start with http:// or https://".to_string(),
+            "WebDAV URL must include a host".to_string(),
         ));
+    }
+    let has_password = !cfg.password.is_empty() || parsed.password().is_some();
+    match parsed.scheme() {
+        "https" => {}
+        "http" if !has_password || is_private_or_loopback_host(&parsed) => {}
+        "http" => {
+            return Err(AppError::InvalidInput(
+                "WebDAV with a password requires https:// on public addresses".to_string(),
+            ));
+        }
+        _ => {
+            return Err(AppError::InvalidInput(
+                "WebDAV URL must start with http:// or https://".to_string(),
+            ));
+        }
     }
     let file_name = if cfg.file_name.trim().is_empty() {
         "calibox-backup.json"
@@ -731,8 +945,8 @@ pub async fn webdav_restore_backup(
     state: State<'_, AppState>,
     config: Option<WebDavConfig>,
 ) -> AppResult<AppSettings> {
-    let existing_webdav = state.settings.lock().await.webdav.clone();
-    let cfg = config.unwrap_or_else(|| existing_webdav.clone());
+    let existing_settings = state.settings.lock().await.clone();
+    let cfg = config.unwrap_or_else(|| existing_settings.webdav.clone());
     let (_, file_url) = resolve_webdav_urls(&cfg)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -750,7 +964,7 @@ pub async fn webdav_restore_backup(
     let bundle: BackupBundle = serde_json::from_str(&raw)?;
     let (restored, count) = {
         let _guard = state.profile_lock.lock().await;
-        restore_backup_bundle(&state.paths, bundle, Some(&cfg)).await?
+        restore_backup_bundle(&state.paths, bundle, Some(&existing_settings)).await?
     };
     Ok(apply_restored_state(&app, &state, restored, count).await)
 }
@@ -904,7 +1118,7 @@ mod tests {
         bundle.profiles[1].active = true;
 
         let (restored, count) =
-            restore_backup_bundle(&dst_paths, bundle.clone(), Some(&exported_settings.webdav))
+            restore_backup_bundle(&dst_paths, bundle.clone(), Some(&exported_settings))
                 .await
                 .unwrap();
         assert_eq!(count, 2);
@@ -983,5 +1197,209 @@ mod tests {
         assert!(r503.error.as_deref().unwrap_or("").contains("503"));
 
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn restore_backup_keeps_device_settings_and_clears_exported_controller_secret() {
+        use crate::state::{CloseAction, ControllerConfig, ControllerSource, WindowGeometry};
+
+        let (src_root, src_paths) = temp_paths();
+        let (dst_root, dst_paths) = temp_paths();
+
+        profile_store::insert_new_profile(
+            &src_paths,
+            Some("p1".to_string()),
+            "P1".to_string(),
+            ProfileSourceKind::Local,
+            None,
+            HashMap::new(),
+            DownloadProxyConfig::default(),
+            "outbounds:\n  - name: DIRECT\n    type: direct\n",
+            true,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+
+        let mut backup_settings = AppSettings::default();
+        backup_settings.language = "ja".to_string();
+        backup_settings.pure_black = true;
+        backup_settings.core_binary_path = Some("/backup/bin/calibox-core".to_string());
+        backup_settings.manual_controller = Some(ControllerConfig {
+            host: "10.0.0.2".to_string(),
+            port: 9999,
+            secret: "backup-manual".to_string(),
+            use_tls: true,
+            source: ControllerSource::Manual,
+        });
+        backup_settings.controller_host = "0.0.0.0".to_string();
+        backup_settings.controller_port = 9998;
+        backup_settings.controller_secret = "backup-secret".to_string();
+        backup_settings.start_core_on_launch = true;
+        backup_settings.close_action = CloseAction::Quit;
+        backup_settings.system_proxy_enabled = true;
+        backup_settings.system_proxy_mode = "pac".to_string();
+        backup_settings.system_proxy_bypass = "backup.local".to_string();
+        backup_settings.pac_script =
+            Some("function FindProxyForURL(){return 'DIRECT';}".to_string());
+        backup_settings.tun_enabled = Some(true);
+        backup_settings.allow_lan = true;
+        backup_settings.geoip_url = Some("https://backup.example/geoip.dat".to_string());
+        backup_settings.geosite_url = Some("https://backup.example/geosite.dat".to_string());
+        backup_settings.check_core_updates = false;
+        backup_settings.window_geometry = Some(WindowGeometry {
+            width: 800,
+            height: 600,
+            x: Some(1),
+            y: Some(2),
+            maximized: true,
+        });
+
+        let mut bundle = build_backup_bundle(&src_paths, backup_settings)
+            .await
+            .unwrap();
+        assert!(bundle.settings.controller_secret.is_empty());
+        bundle.settings.controller_secret = "injected-secret".to_string();
+
+        let mut local = AppSettings::default();
+        local.language = "en-US".to_string();
+        local.pure_black = false;
+        local.core_binary_path = Some("/local/bin/calibox-core".to_string());
+        local.manual_controller = Some(ControllerConfig {
+            host: "127.0.0.1".to_string(),
+            port: 9191,
+            secret: "local-manual".to_string(),
+            use_tls: false,
+            source: ControllerSource::Manual,
+        });
+        local.controller_host = "127.0.0.2".to_string();
+        local.controller_port = 9091;
+        local.controller_secret = "local-secret".to_string();
+        local.start_core_on_launch = false;
+        local.close_action = CloseAction::Hide;
+        local.system_proxy_enabled = false;
+        local.system_proxy_mode = "manual".to_string();
+        local.system_proxy_bypass = "localhost".to_string();
+        local.pac_script =
+            Some("function FindProxyForURL(){return 'PROXY 127.0.0.1:7890';}".to_string());
+        local.tun_enabled = Some(false);
+        local.allow_lan = false;
+        local.geoip_url = Some("https://local.example/geoip.dat".to_string());
+        local.geosite_url = Some("https://local.example/geosite.dat".to_string());
+        local.check_core_updates = true;
+        local.window_geometry = Some(WindowGeometry {
+            width: 1400,
+            height: 900,
+            x: Some(20),
+            y: Some(30),
+            maximized: false,
+        });
+
+        let (restored, count) = restore_backup_bundle(&dst_paths, bundle, Some(&local))
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(restored.language, "ja");
+        assert!(restored.pure_black);
+        assert_eq!(restored.core_binary_path, local.core_binary_path);
+        assert_eq!(restored.manual_controller, local.manual_controller);
+        assert_eq!(restored.controller_host, "127.0.0.2");
+        assert_eq!(restored.controller_port, 9091);
+        assert_eq!(restored.controller_secret, "local-secret");
+        assert_eq!(restored.start_core_on_launch, local.start_core_on_launch);
+        assert_eq!(restored.close_action, local.close_action);
+        assert_eq!(restored.system_proxy_enabled, local.system_proxy_enabled);
+        assert_eq!(restored.system_proxy_mode, local.system_proxy_mode);
+        assert_eq!(restored.system_proxy_bypass, local.system_proxy_bypass);
+        assert_eq!(restored.pac_script, local.pac_script);
+        assert_eq!(restored.tun_enabled, local.tun_enabled);
+        assert_eq!(restored.allow_lan, local.allow_lan);
+        assert_eq!(restored.geoip_url, local.geoip_url);
+        assert_eq!(restored.geosite_url, local.geosite_url);
+        assert_eq!(restored.check_core_updates, local.check_core_updates);
+        assert_eq!(restored.window_geometry, local.window_geometry);
+
+        let _ = std::fs::remove_dir_all(&src_root);
+        let _ = std::fs::remove_dir_all(&dst_root);
+    }
+
+    #[test]
+    fn validate_settings_update_blocks_direct_core_binary_changes_and_sanitizes_names() {
+        let mut current = AppSettings::default();
+        current.core_binary_path = Some("/opt/calibox-core".to_string());
+
+        let same = current.clone();
+        assert!(validate_settings_update(&current, &same).is_ok());
+
+        let mut cleared = current.clone();
+        cleared.core_binary_path = None;
+        assert!(validate_settings_update(&current, &cleared).is_ok());
+
+        let mut changed = current.clone();
+        changed.core_binary_path = Some("/tmp/other-binary".to_string());
+        assert!(validate_settings_update(&current, &changed).is_err());
+
+        let sanitized = sanitize_dialog_file_name("../dir/bad:name?.yaml", "fallback.yaml");
+        assert!(!sanitized.contains('/'));
+        assert!(!sanitized.contains('\\'));
+        assert!(!sanitized.starts_with('.'));
+        assert_eq!(
+            sanitize_dialog_file_name("   ", "fallback.yaml"),
+            "fallback.yaml"
+        );
+
+        let (root, _paths) = temp_paths();
+        assert!(validate_selected_core_binary(&root).is_err());
+        let file = root.join("calibox-core");
+        std::fs::write(&file, b"bin").unwrap();
+        assert!(validate_selected_core_binary(&file).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_custom_yaml_cannot_change_listeners() {
+        let strip = |raw: &str| {
+            let mut yaml = Some(raw.to_string());
+            strip_device_overrides(&mut yaml).unwrap();
+            yaml
+        };
+        let kept = "# mine\ndns:\n  ipv6: false\n";
+        assert_eq!(strip(kept).as_deref(), Some(kept));
+        assert_eq!(strip("api: { listen: '0.0.0.0:1' }\n"), None);
+        assert_eq!(
+            strip("inbounds: []\nconfig: { updates: {} }\ndns: { ipv6: false }\n").as_deref(),
+            Some("dns:\n  ipv6: false\n")
+        );
+    }
+
+    #[test]
+    fn resolve_webdav_urls_requires_https_for_public_password_endpoints() {
+        let cfg = |url: &str, password: &str| WebDavConfig {
+            url: url.to_string(),
+            username: "u".to_string(),
+            password: password.to_string(),
+            file_name: "calibox-backup.json".to_string(),
+        };
+
+        assert!(resolve_webdav_urls(&cfg("http://dav.example.com/box", "pw")).is_err());
+        assert!(resolve_webdav_urls(&cfg("http://u:pw@dav.example.com/box", "")).is_err());
+        assert!(resolve_webdav_urls(&cfg("http://dav.example.com/box", "")).is_ok());
+        assert!(resolve_webdav_urls(&cfg("https://dav.example.com/box", "pw")).is_ok());
+        for private_url in [
+            "http://127.0.0.1:8080/dav",
+            "http://localhost:8080/dav",
+            "http://192.168.1.10:8080/dav",
+            "http://10.0.0.5:8080/dav",
+            "http://172.16.0.5:8080/dav",
+            "http://[::1]:8080/dav",
+            "http://[fd00::1]:8080/dav",
+        ] {
+            assert!(
+                resolve_webdav_urls(&cfg(private_url, "pw")).is_ok(),
+                "{private_url}"
+            );
+        }
     }
 }

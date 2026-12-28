@@ -90,6 +90,9 @@ Type: files; Name: "{app}\ASN.mmdb"
 Filename: "{app}\calibox-desktop.exe"; Parameters: "--windows-remove-service"; Flags: runhidden; RunOnceId: "service"
 
 [Code]
+function SetEnvironmentVariable(lpName, lpValue: String): Integer;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 function PowerShell(const Command: String): Integer;
 begin
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
@@ -172,8 +175,14 @@ begin
     Exit;
   end;
   Setup := ExpandConstant('{tmp}\webview2.exe');
-  Code := PowerShell('$env:PSModulePath = $PSHOME + ''\Modules''; $s = Get-AuthenticodeSignature -LiteralPath ''' + Setup + '''; ' +
-    'if ($s.Status -ne ''Valid'' -or $s.SignerCertificate.Subject -notmatch ''O=Microsoft Corporation,'') { exit 1 }');
+  if SetEnvironmentVariable('CALIBOX_WEBVIEW2_SETUP', Setup) = 0 then
+    Exit;
+  try
+    Code := PowerShell('$env:PSModulePath = $PSHOME + ''\Modules''; $s = Get-AuthenticodeSignature -LiteralPath $env:CALIBOX_WEBVIEW2_SETUP; ' +
+      'if ($s.Status -ne ''Valid'' -or $s.SignerCertificate.Subject -notmatch ''O=Microsoft Corporation,'') { exit 1 }');
+  finally
+    SetEnvironmentVariable('CALIBOX_WEBVIEW2_SETUP', '');
+  end;
   Log(Format('WebView2 signature check: %d', [Code]));
   if Code <> 0 then
     Exit;
@@ -198,8 +207,8 @@ var
   Folder: String;
   Code: Integer;
 begin
-  Folder := ExpandConstant('{app}');
-  if (CurStep = ssPostInstall) and (CompareText(ExtractFileDir(Folder), ExpandConstant('{commonpf}')) = 0) then
+  Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if (CurStep = ssPostInstall) and (CompareText(Folder, ExtractFileDrive(Folder) + '\') <> 0) then
     if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /C',
       '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       RaiseException('icacls failed');

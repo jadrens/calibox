@@ -361,6 +361,7 @@ pub fn run() {
             commands::profile::list_profiles,
             commands::profile::create_subscription_profile,
             commands::profile::import_local_profile,
+            commands::profile::import_local_profile_from_dialog,
             commands::profile::update_profile,
             commands::profile::refresh_profile_subscription,
             commands::profile::activate_profile,
@@ -374,6 +375,7 @@ pub fn run() {
             // Settings, diagnostics, backup, window/tray
             commands::system::get_app_settings,
             commands::system::update_app_settings,
+            commands::system::select_core_binary,
             commands::system::sync_outbound_mode,
             commands::system::sync_tray_proxies,
             commands::system::sync_autostart_entry,

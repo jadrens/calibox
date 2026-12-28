@@ -38,6 +38,7 @@ import {
 import { applyThemePalette } from '~/styles/palette';
 import type { LogEntry } from '~/types/calibox';
 import type { DeepLinkImportPayload } from '~/types/ipc';
+import { isPlaintextHttpUrl } from '~/utils/format';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NAV, Sidebar } from './Sidebar';
 import { CoreUpdateDialog } from './CoreUpdateDialog';
@@ -364,6 +365,11 @@ function DeepLinkDialog() {
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div className="code">{link.url}</div>
+        {isPlaintextHttpUrl(link.url) && (
+          <small style={{ color: 'var(--warning)' }}>
+            {t('This link uses HTTP instead of HTTPS. Use HTTPS when available.')}
+          </small>
+        )}
       </div>
     </Modal>}
     </AnimatePresence>

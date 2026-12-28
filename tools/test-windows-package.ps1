@@ -92,3 +92,25 @@ if (Test-Path $dir) { Get-ChildItem $dir -Recurse; throw 'files are left' }
 if (Get-Service calibox-core -ErrorAction SilentlyContinue) { throw 'the service is left' }
 if (Test-Path 'HKLM:\Software\Classes\calibox') { throw 'the link handler is left' }
 Write-Host 'removal passed'
+
+$customDir = "$env:SystemDrive\CaliboxCustomTest"
+$customLog = Join-Path $work 'custom-dir.log'
+$code = (Start-Process $small "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$customDir`" /LOG=`"$customLog`"" -Wait -PassThru).ExitCode
+if ($code) { Get-Content $customLog -Tail 60; throw "custom dir install exited with $code" }
+$forbiddenRights = [Security.AccessControl.FileSystemRights]::Write `
+    -bor [Security.AccessControl.FileSystemRights]::Modify `
+    -bor [Security.AccessControl.FileSystemRights]::FullControl `
+    -bor [Security.AccessControl.FileSystemRights]::CreateFiles `
+    -bor [Security.AccessControl.FileSystemRights]::AppendData `
+    -bor [Security.AccessControl.FileSystemRights]::ChangePermissions `
+    -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
+$badRules = (Get-Acl $customDir).Access | Where-Object {
+    $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+    ($_.IdentityReference.Value -in @('BUILTIN\Users', 'NT AUTHORITY\Authenticated Users', 'Everyone')) -and
+    (($_.FileSystemRights -band $forbiddenRights) -ne 0)
+}
+if ($badRules) { throw "custom dir grants non-admin write access: $($badRules | Out-String)" }
+Start-Process "$customDir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+for ($i = 0; (Test-Path $customDir) -and $i -lt 20; $i++) { Start-Sleep 1 }
+if (Test-Path $customDir) { Get-ChildItem $customDir -Recurse; throw 'custom dir files are left' }
+Write-Host 'custom dir ACL passed'

@@ -355,6 +355,7 @@ pub struct AppSettings {
     pub system_proxy_bypass: String,
     pub pac_script: Option<String>,
     pub tun_enabled: Option<bool>,
+    pub allow_lan: bool,
     pub traffic_history: Option<bool>,
     pub geoip_url: Option<String>,
     pub geosite_url: Option<String>,
@@ -391,6 +392,7 @@ impl Default for AppSettings {
                 .to_string(),
             pac_script: None,
             tun_enabled: None,
+            allow_lan: false,
             traffic_history: None,
             geoip_url: None,
             geosite_url: None,
@@ -483,8 +485,7 @@ pub struct CreateSubscriptionProfileInput {
 #[serde(rename_all = "camelCase")]
 pub struct ImportLocalProfileInput {
     pub name: String,
-    pub file_path: Option<String>,
-    pub content: Option<String>,
+    pub content: String,
     pub activate: Option<bool>,
 }
 

@@ -69,6 +69,8 @@ export const tauriApi = {
     invoke<ProfileMeta>('create_subscription_profile', { input }),
   importLocalProfile: (input: ImportLocalProfileInput) =>
     invoke<ProfileMeta>('import_local_profile', { input }),
+  importLocalProfileFromDialog: (activate?: boolean) =>
+    invoke<ProfileMeta | null>('import_local_profile_from_dialog', { activate: activate ?? null }),
   updateProfile: (input: UpdateProfileInput) => invoke<ProfileMeta>('update_profile', { input }),
   refreshProfileSubscription: (id: string) =>
     invoke<ProfileMeta>('refresh_profile_subscription', { id }),
@@ -79,8 +81,7 @@ export const tauriApi = {
     invoke<ProfileMeta>('write_profile_yaml', { id, yamlContent }),
   duplicateProfile: (id: string, newName?: string) =>
     invoke<ProfileMeta>('duplicate_profile', { id, newName: newName ?? null }),
-  exportProfileYaml: (id: string, destPath: string) =>
-    invoke<void>('export_profile_yaml', { id, destPath }),
+  exportProfileYaml: (id: string) => invoke<boolean>('export_profile_yaml', { id }),
   previewCompiledProfile: (id?: string) =>
     invoke<CompiledProfilePreview>('preview_compiled_profile', { id: id ?? null }),
   drainPendingDeepLinks: () => invoke<DeepLinkImportPayload[]>('drain_pending_deep_links'),
@@ -89,6 +90,7 @@ export const tauriApi = {
   getAppSettings: () => invoke<AppSettings>('get_app_settings'),
   updateAppSettings: (settings: AppSettings) =>
     invoke<AppSettings>('update_app_settings', { settings }),
+  selectCoreBinary: () => invoke<AppSettings | null>('select_core_binary'),
   probeOutboundIp: () => invoke<OutboundIpInfo>('probe_outbound_ip'),
   getLanIps: () => invoke<string[]>('get_lan_ips'),
   getProxyEnvCommand: () => invoke<string>('get_proxy_env_command'),
@@ -97,10 +99,10 @@ export const tauriApi = {
   openAppDir: (target: 'config' | 'profiles' | 'work' | 'logs') =>
     invoke<void>('open_app_dir', { target }),
   openDnsLeakDocs: (zh: boolean) => invoke<void>('open_dns_leak_docs', { zh }),
-  exportTextFile: (destPath: string, content: string) =>
-    invoke<void>('export_text_file', { destPath, content }),
-  exportBackup: (destPath: string) => invoke<void>('export_backup', { destPath }),
-  importBackup: (srcPath: string) => invoke<AppSettings>('import_backup', { srcPath }),
+  exportTextFile: (defaultName: string, content: string) =>
+    invoke<boolean>('export_text_file', { defaultName, content }),
+  exportBackup: () => invoke<boolean>('export_backup'),
+  importBackup: () => invoke<AppSettings | null>('import_backup'),
   testWebdavConnection: (config: WebDavConfig) =>
     invoke<string>('test_webdav_connection', { config }),
   webdavUploadBackup: (config?: WebDavConfig) =>
