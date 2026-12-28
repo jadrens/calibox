@@ -280,6 +280,9 @@ internal object Backup {
 
         private fun open(method: String, target: URL): HttpURLConnection {
             if (target.protocol != "https" && target.protocol != "http") throw IOException("WebDAV needs an http(s) URL")
+            if (target.protocol == "http" && (user.isNotEmpty() || password.isNotEmpty()) && !isPrivateOrLoopbackHost(target.host)) {
+                throw IOException("WebDAV with credentials requires HTTPS for non-private hosts")
+            }
             val connection = target.openConnection() as HttpURLConnection
             if (method == "MKCOL") setMethod(connection, method) else connection.requestMethod = method
             connection.connectTimeout = 20000
@@ -310,6 +313,23 @@ internal object Backup {
             prefs.getString(WEBDAV_USER, "").orEmpty(),
             prefs.getString(WEBDAV_PASSWORD, "").orEmpty()
         )
+    }
+
+    internal fun isLoopbackHost(host: String?): Boolean =
+        host?.trim()?.lowercase()?.removeSurrounding("[", "]") in setOf("localhost", "127.0.0.1", "::1")
+
+    internal fun isPrivateOrLoopbackHost(host: String?): Boolean {
+        val h = host?.trim()?.lowercase()?.removeSurrounding("[", "]") ?: return false
+        if (isLoopbackHost(h) || h.endsWith(".local")) return true
+        val parts = h.split(".")
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val a = parts[0].toInt(); val b = parts[1].toInt()
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254)
+        }
+        if (h.contains(":")) {
+            return h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")
+        }
+        return false
     }
 
     fun read(data: ByteArray): Contents = read(ByteArrayInputStream(data))

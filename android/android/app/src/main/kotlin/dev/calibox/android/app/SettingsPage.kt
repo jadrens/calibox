@@ -283,8 +283,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         activity.async<Deployer.Status>(Work {
             // The core starts with the app, so the running mode's core is stopped here rather than by the user.
             // Both cores are stopped, whichever mode is current: a root daemon can outlive root mode.
-            if (VpnCore.running()) VpnCoreService.stop(activity)
-            Deployer.awaitStopped(activity) { VpnCore.running() }
+            if (VpnCore.running(activity)) VpnCoreService.stop(activity)
+            Deployer.awaitStopped(activity) { VpnCore.running(activity) }
             Deployer.stopRootDaemon(activity)
             Deployer.syncSelections(activity, wantVpn)
             VpnCore.setMode(activity, wantVpn)
@@ -722,7 +722,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         activity.async<Boolean>(Work {
             VpnCore.setApps(activity, mode, apps)
             val matters = mode != VpnCore.APPS_ALL || previous != VpnCore.APPS_ALL
-            if (!matters || !VpnCore.vpnMode(activity) || !VpnCore.running()) return@Work false
+            if (!matters || !VpnCore.vpnMode(activity) || !VpnCore.running(activity)) return@Work false
             VpnCoreService.restart(activity)
             true
         }, Done { reconnecting: Boolean ->
@@ -1689,6 +1689,11 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         endpointText = Ui.text(a, "", 13f, R.color.app_on_surface_variant)
         endpointText!!.setPadding(0, Ui.dp(a, 6f), 0, 0)
         card.addView(endpointText)
+        val allowLanController = Ui.switchRow(a, a.getString(R.string.endpoint_allow_lan)).apply {
+            isChecked = prefs.getBoolean(Prefs.API_ALLOW_LAN, false)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(Prefs.API_ALLOW_LAN, checked).apply() }
+        }
+        card.addView(allowLanController, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
         manualSwitch = Ui.switchRow(a, a.getString(R.string.endpoint_manual))
         manualSwitch!!.setChecked(prefs.getBoolean(Prefs.API_MANUAL, false))
         card.addView(manualSwitch, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))

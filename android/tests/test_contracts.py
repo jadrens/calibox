@@ -237,6 +237,7 @@ class AndroidContractTests(unittest.TestCase):
         # Abstract alive socket & deployment directory parity
         self.assertIn('ALIVE_SOCKET = "dev.calibox.tsu.7f3c91.alive"', status_svc_kt)
         self.assertIn('kServiceAliveSocket[] = "dev.calibox.tsu.7f3c91.alive"', daemon_cpp)
+        self.assertIn('kControlSocketPath = "/data/adb/calibox/run/control.sock"', daemon_cpp)
         self.assertIn('kDeploymentDirectory = "/data/adb/calibox"', daemon_cpp)
         self.assertIn('DIR: String = "/data/adb/calibox"', deployer_kt)
 

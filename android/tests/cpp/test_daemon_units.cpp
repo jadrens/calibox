@@ -122,11 +122,7 @@ void test_selinux_mcs_netlink_priorities_and_abstract_socket() {
         assert(!is_calibox_rule_priority(p));
     }
 
-    AbstractSocketAddress addr(kControlSocketName);
-    assert(addr.address.sun_family == AF_UNIX);
-    assert(addr.address.sun_path[0] == '\0');
-    assert(std::string(addr.address.sun_path + 1, sizeof(kControlSocketName) - 1) ==
-           "caliboxd-control-v1");
+    assert(std::string(kControlSocketPath) == "/data/adb/calibox/run/control.sock");
 }
 
 void test_parse_profile_options() {

@@ -798,4 +798,7 @@
     <string name="appearance_accent_calibox">calibox</string>
     <string name="appearance_accent_amber">Amber</string>
     <string name="appearance_accent_red">Red</string>
+    <string name="endpoint_allow_lan">Allow LAN access to controller API</string>
+    <string name="profiles_cleartext_warning">Plain HTTP subscription URLs can be read or modified on the network.</string>
+    <string name="apps_allow_empty_warning">No installed allow-listed apps; only calibox is routed through the VPN.</string>
 </resources>

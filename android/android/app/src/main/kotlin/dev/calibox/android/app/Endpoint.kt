@@ -28,8 +28,7 @@ internal class Endpoint(
             dashboardUrl.substring(0, dashboardUrl.length - 1)
         else
             dashboardUrl
-        return (base + "/?hostname=" + Controller.encode(host) + "&port=" + port
-                + "&secret=" + Controller.encode(secret))
+        return "$base/?hostname=${Controller.encode(host)}&port=$port"
     }
 
     companion object {
