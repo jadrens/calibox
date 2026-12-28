@@ -59,6 +59,9 @@ function extractImports(src: string): string[] {
   for (const match of src.matchAll(/\bimport\s+['"]([^'"]+)['"]/g)) {
     specs.push(match[1]);
   }
+  for (const match of src.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    specs.push(match[1]);
+  }
   return specs;
 }
 

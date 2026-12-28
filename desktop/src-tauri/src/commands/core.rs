@@ -87,26 +87,33 @@ pub async fn read_core_log_tail(
 #[tauri::command]
 pub async fn detect_core_binary(state: State<'_, AppState>) -> AppResult<Option<String>> {
     let custom = state.settings.lock().await.core_binary_path.clone();
-    Ok(manager::resolve_binary_for_state(custom.as_deref())
-        .ok()
-        .map(|p| p.to_string_lossy().to_string()))
+    let resolved =
+        tokio::task::spawn_blocking(move || manager::resolve_binary_for_state(custom.as_deref()))
+            .await
+            .map_err(|e| crate::error::AppError::Core(format!("Binary lookup failed: {e}")))?;
+    Ok(resolved.ok().map(|p| p.to_string_lossy().to_string()))
 }
 
 #[tauri::command]
 pub async fn get_platform_info(state: State<'_, AppState>) -> AppResult<PlatformInfo> {
     let custom = state.settings.lock().await.core_binary_path.clone();
-    let binary = manager::resolve_binary_for_state(custom.as_deref()).ok();
-    let caps = match binary {
-        Some(ref bin) => platform::check_core_privileges(bin),
-        None => platform::PlatformCapabilities {
-            platform: platform::PLATFORM_NAME,
-            tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
-            privilege_ready: false,
-            service_installed: false,
-            capabilities_summary: Vec::new(),
-            hint: format!("{} binary not located yet.", platform::CORE_BINARY_NAME),
-        },
-    };
+    let (binary, caps) = tokio::task::spawn_blocking(move || {
+        let binary = manager::resolve_binary_for_state(custom.as_deref()).ok();
+        let caps = match binary {
+            Some(ref bin) => platform::check_core_privileges(bin),
+            None => platform::PlatformCapabilities {
+                platform: platform::PLATFORM_NAME,
+                tun_supported: cfg!(any(target_os = "linux", target_os = "windows")),
+                privilege_ready: false,
+                service_installed: false,
+                capabilities_summary: Vec::new(),
+                hint: format!("{} binary not located yet.", platform::CORE_BINARY_NAME),
+            },
+        };
+        (binary, caps)
+    })
+    .await
+    .map_err(|e| crate::error::AppError::Platform(format!("Platform check failed: {e}")))?;
     Ok(PlatformInfo {
         platform: platform::PLATFORM_NAME.to_string(),
         arch: std::env::consts::ARCH.to_string(),

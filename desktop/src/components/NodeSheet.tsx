@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
-import { appSettingsAtom } from '~/store/app';
+import { foldRelayNodesAtom } from '~/store/app';
 import { hideFailedAtom, nodeSortAtom } from '~/store/nodes';
 import type { DialerInfo } from '~/types/calibox';
 import { formatProxyType } from '~/utils/format';
@@ -20,7 +20,7 @@ import { Button, Chip, Empty, SearchBox, Spinner, useLayer } from './ui';
 export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes; onClose: () => void }) {
   const { t, lang } = useI18n();
   const { proxies, testing } = nodes;
-  const { foldRelayNodes: fold } = useAtomValue(appSettingsAtom);
+  const fold = useAtomValue(foldRelayNodesAtom);
   const sort = useAtomValue(nodeSortAtom);
   const hideFailed = useAtomValue(hideFailedAtom);
   const [query, setQuery] = useState('');
@@ -39,7 +39,7 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
   );
 
   if (!group || !proxies) return null;
-  const busy = testing.includes(name);
+  const busy = testing.has(name);
 
   return createPortal(
     <motion.div

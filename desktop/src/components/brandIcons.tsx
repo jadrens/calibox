@@ -208,6 +208,7 @@ export function brandIcon(name: string): GroupIconComponent | null {
   let icon = cache.get(name);
   if (icon === undefined) {
     icon = ICONS.find(([re]) => re.test(name))?.[1] ?? null;
+    if (cache.size >= 4096) cache.clear();
     cache.set(name, icon);
   }
   return icon;

@@ -85,8 +85,20 @@ export function autoStep(days: number): HistoryStep {
   return days <= 31 ? '1h' : '1d';
 }
 
+const dateFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(key: string, lang: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  let fmt = dateFormatCache.get(key);
+  if (!fmt) {
+    if (dateFormatCache.size >= 64) dateFormatCache.clear();
+    fmt = new Intl.DateTimeFormat(lang, options);
+    dateFormatCache.set(key, fmt);
+  }
+  return fmt;
+}
+
 export function formatDay(date: string, lang: string, weekday = false): string {
-  return new Intl.DateTimeFormat(lang, {
+  return getDateFormatter(`day:${lang}:${weekday ? 1 : 0}`, lang, {
     month: 'short',
     day: 'numeric',
     weekday: weekday ? 'short' : undefined,
@@ -94,7 +106,31 @@ export function formatDay(date: string, lang: string, weekday = false): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+export function formatWeekday(date: string, lang: string): string {
+  return getDateFormatter(`wd:${lang}`, lang, {
+    weekday: 'short',
+    timeZone: 'UTC',
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+
+export function formatMonth(month: string, lang: string): string {
+  return getDateFormatter(`ym:${lang}`, lang, {
+    year: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(`${month}-01T00:00:00Z`));
+}
+
 export function formatSlot(start: string, step: HistoryStep, lang: string): string {
   const day = formatDay(dateOf(start), lang, step === '1d');
   return step === '1d' ? day : `${day} ${start.slice(11, 16)}`;
+}
+
+export function maxPointsValue(points: HistoryPoint[], pick: (p: HistoryPoint) => number, floor = 0): number {
+  let best = floor;
+  for (let i = 0; i < points.length; i++) {
+    const v = pick(points[i]);
+    if (v > best) best = v;
+  }
+  return best;
 }

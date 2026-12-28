@@ -170,33 +170,34 @@ fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             let s = handle.state::<AppState>();
-            let mut guard = s.settings.lock().await;
-            let geo = if maximized {
-                if let Some(prev) = guard.window_geometry.clone() {
-                    WindowGeometry {
-                        maximized: true,
-                        ..prev
+            let _ = settings::update_and_save_settings(&s, move |guard| {
+                let geo = if maximized {
+                    if let Some(prev) = guard.window_geometry.clone() {
+                        WindowGeometry {
+                            maximized: true,
+                            ..prev
+                        }
+                    } else {
+                        WindowGeometry {
+                            width: window_placement::DEFAULT_LOGICAL_WIDTH,
+                            height: window_placement::DEFAULT_LOGICAL_HEIGHT,
+                            x: None,
+                            y: None,
+                            maximized: true,
+                        }
                     }
                 } else {
                     WindowGeometry {
-                        width: window_placement::DEFAULT_LOGICAL_WIDTH,
-                        height: window_placement::DEFAULT_LOGICAL_HEIGHT,
-                        x: None,
-                        y: None,
-                        maximized: true,
+                        width: width.max(window_placement::MIN_LOGICAL_WIDTH),
+                        height: height.max(window_placement::MIN_LOGICAL_HEIGHT),
+                        x: pos.map(|p| (p.x as f64 / scale).round() as i32),
+                        y: pos.map(|p| (p.y as f64 / scale).round() as i32),
+                        maximized: false,
                     }
-                }
-            } else {
-                WindowGeometry {
-                    width: width.max(window_placement::MIN_LOGICAL_WIDTH),
-                    height: height.max(window_placement::MIN_LOGICAL_HEIGHT),
-                    x: pos.map(|p| (p.x as f64 / scale).round() as i32),
-                    y: pos.map(|p| (p.y as f64 / scale).round() as i32),
-                    maximized: false,
-                }
-            };
-            guard.window_geometry = Some(geo);
-            let _ = settings::save_settings(&s.paths, &guard);
+                };
+                guard.window_geometry = Some(geo);
+            })
+            .await;
         });
     }
 }
@@ -220,11 +221,13 @@ pub fn quit_app(app: &AppHandle, keep_core: bool) {
             handle.exit(0);
             return;
         }
-        if *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file()
+        let _ = core::manager::stop_core(&handle, &state).await;
+        if *state.system_proxy_managed.lock().await
+            || state.paths.sysproxy_backup_file().is_file()
+            || state.sysproxy_guard_stdin.lock().await.is_some()
         {
             sysproxy::sync_system_proxy_with_core(&handle, &state, false).await;
         }
-        let _ = core::manager::stop_core(&handle, &state).await;
         handle.exit(0);
     });
 }

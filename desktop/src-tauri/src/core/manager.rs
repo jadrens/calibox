@@ -1,18 +1,21 @@
 use chrono::Utc;
 use serde_yaml_ng::Value;
+use std::collections::HashMap;
 use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncRead};
 use tokio::process::Command as AsyncCommand;
 use uuid::Uuid;
 
 use crate::core::compiler::{
-    compile_profile, compile_profile_for_os, controller_base_url, needs_profile_conversion,
+    compile_profile_and_check_yaml_for_os, compile_validation_yaml, controller_base_url,
+    controller_http_client, needs_profile_conversion, profile_wants_tun,
 };
 use crate::core::release;
 use crate::error::{AppError, AppResult};
@@ -154,9 +157,29 @@ fn rotate_log_if_needed(path: &Path) {
     }
 }
 
+type CoreVersionCache = HashMap<PathBuf, (u64, Option<SystemTime>, String)>;
+
+fn core_version_cache() -> &'static std::sync::Mutex<CoreVersionCache> {
+    static CACHE: OnceLock<std::sync::Mutex<CoreVersionCache>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
 pub async fn probe_core_version(binary_path: &Path) -> Option<String> {
     let bin = binary_path.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        let key = std::fs::canonicalize(&bin).unwrap_or_else(|_| bin.clone());
+        let meta = std::fs::metadata(&key).ok();
+        let stamp = meta.map(|m| (m.len(), m.modified().ok()));
+        if let Some((len, mtime)) = stamp {
+            if let Ok(cache) = core_version_cache().lock() {
+                if let Some((cached_len, cached_mtime, ver)) = cache.get(&key) {
+                    if *cached_len == len && *cached_mtime == mtime {
+                        return Some(ver.clone());
+                    }
+                }
+            }
+        }
+
         let mut cmd = Command::new(&bin);
         cmd.arg("-V");
         platform::configure_std_command(&mut cmd);
@@ -165,7 +188,7 @@ pub async fn probe_core_version(binary_path: &Path) -> Option<String> {
             return None;
         }
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if text.is_empty() {
+        let resolved = if text.is_empty() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             if err.is_empty() {
                 None
@@ -174,7 +197,17 @@ pub async fn probe_core_version(binary_path: &Path) -> Option<String> {
             }
         } else {
             Some(text)
+        }?;
+
+        if let Some((len, mtime)) = stamp {
+            if let Ok(mut cache) = core_version_cache().lock() {
+                if cache.len() >= 32 {
+                    cache.clear();
+                }
+                cache.insert(key, (len, mtime, resolved.clone()));
+            }
         }
+        Some(resolved)
     })
     .await
     .ok()
@@ -182,20 +215,36 @@ pub async fn probe_core_version(binary_path: &Path) -> Option<String> {
 }
 
 pub async fn convert_profile_if_needed(state: &AppState, raw_content: &str) -> AppResult<String> {
-    let auto_convert = state.settings.lock().await.auto_convert_clash_profiles;
-    if !auto_convert || !needs_profile_conversion(raw_content) {
+    let (auto_convert, custom_path) = {
+        let s = state.settings.lock().await;
+        (s.auto_convert_clash_profiles, s.core_binary_path.clone())
+    };
+    if !auto_convert {
         return Ok(raw_content.to_string());
     }
 
-    let custom_path = state.settings.lock().await.core_binary_path.clone();
-    let binary = resolve_binary_for_state(custom_path.as_deref()).map_err(AppError::Core)?;
-
+    let raw_owned = raw_content.to_string();
     let tmp_dir = state.paths.work_dir.join("tmp");
-    tokio::fs::create_dir_all(&tmp_dir).await?;
-    let id = Uuid::new_v4();
-    let in_path = tmp_dir.join(format!("convert-in-{id}.tmp"));
-    let out_path = tmp_dir.join(format!("convert-out-{id}.yaml"));
-    write_private_file_sync(&in_path, raw_content.as_bytes())?;
+    let prep =
+        tokio::task::spawn_blocking(move || -> AppResult<Option<(PathBuf, PathBuf, PathBuf)>> {
+            if !needs_profile_conversion(&raw_owned) {
+                return Ok(None);
+            }
+            let binary =
+                resolve_binary_for_state(custom_path.as_deref()).map_err(AppError::Core)?;
+            std::fs::create_dir_all(&tmp_dir)?;
+            let id = Uuid::new_v4();
+            let in_path = tmp_dir.join(format!("convert-in-{id}.tmp"));
+            let out_path = tmp_dir.join(format!("convert-out-{id}.yaml"));
+            write_private_file_sync(&in_path, raw_owned.as_bytes())?;
+            Ok(Some((binary, in_path, out_path)))
+        })
+        .await
+        .map_err(|e| AppError::Core(format!("Profile conversion task failed: {e}")))??;
+
+    let Some((binary, in_path, out_path)) = prep else {
+        return Ok(raw_content.to_string());
+    };
 
     let mut cmd = AsyncCommand::new(&binary);
     cmd.args(["convert", "--from", "auto", "-o"])
@@ -347,6 +396,7 @@ async fn check_config(
 }
 
 /// Missing privileges are not a mistake in the profile. The app asks for them when the core starts.
+#[cfg(test)]
 fn without_privilege_errors(config: &str) -> AppResult<String> {
     let mut root: Value = serde_yaml_ng::from_str(config)?;
     root["config"]["on-unprivileged"] = Value::from("degrade");
@@ -373,18 +423,53 @@ pub async fn validate_profile_yaml(
     raw_yaml: &str,
 ) -> AppResult<()> {
     let settings = state.settings.lock().await.clone();
-    let compiled = compile_profile(raw_yaml, &settings, &state.paths.work_dir)?;
-    let binary =
-        resolve_binary_for_state(settings.core_binary_path.as_deref()).map_err(AppError::Core)?;
+    let work_dir = state.paths.work_dir.clone();
+    let raw_owned = raw_yaml.to_string();
 
-    let tmp_dir = state.paths.work_dir.join("tmp");
-    tokio::fs::create_dir_all(&tmp_dir).await?;
-    let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
-    let config = without_privilege_errors(&compiled.yaml)?;
-    write_private_file_sync(&tmp_yaml, config.as_bytes())?;
+    let (binary, tmp_yaml) =
+        tokio::task::spawn_blocking(move || -> AppResult<(PathBuf, PathBuf)> {
+            let config = compile_validation_yaml(&raw_owned, &settings, &work_dir)?;
+            let binary = resolve_binary_for_state(settings.core_binary_path.as_deref())
+                .map_err(AppError::Core)?;
+            let tmp_dir = work_dir.join("tmp");
+            std::fs::create_dir_all(&tmp_dir)?;
+            let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
+            write_private_file_sync(&tmp_yaml, config.as_bytes())?;
+            Ok((binary, tmp_yaml))
+        })
+        .await
+        .map_err(|e| AppError::Core(format!("Profile validation task failed: {e}")))??;
+
     let result = check_config(app, state, &binary, &tmp_yaml).await;
     let _ = tokio::fs::remove_file(&tmp_yaml).await;
     result
+}
+
+async fn tun_needs_privilege_with_yaml(
+    app: &AppHandle,
+    state: &AppState,
+    settings: &crate::state::AppSettings,
+    raw_yaml: &str,
+) -> AppResult<bool> {
+    let wants_tun = match settings.tun_enabled {
+        Some(enabled) => enabled,
+        None => {
+            let settings_clone = settings.clone();
+            let yaml_clone = raw_yaml.to_string();
+            tokio::task::spawn_blocking(move || profile_wants_tun(&yaml_clone, &settings_clone))
+                .await
+                .map_err(|e| AppError::Core(format!("Profile TUN check failed: {e}")))??
+        }
+    };
+    if !wants_tun {
+        return Ok(false);
+    }
+    let tun = crate::tun::get_tun_status(state).await;
+    if !tun.supported || tun.privilege_ready {
+        return Ok(false);
+    }
+    crate::tun::request_privilege(app, state, TunPrivilegeRequest::Start).await;
+    Ok(true)
 }
 
 /// Asks for authorization in the window when TUN is wanted but the core has no privileges for it.
@@ -396,17 +481,12 @@ async fn tun_needs_privilege(app: &AppHandle, state: &AppState) -> AppResult<boo
         let Some(active) = profiles.into_iter().find(|p| p.active) else {
             return Ok(false);
         };
+        if settings.tun_enabled == Some(false) {
+            return Ok(false);
+        }
         profile_store::read_profile_yaml(&state.paths, &active.id).await?
     };
-    if !compile_profile(&raw_yaml, &settings, &state.paths.work_dir)?.tun_enabled {
-        return Ok(false);
-    }
-    let tun = crate::tun::get_tun_status(state).await;
-    if !tun.supported || tun.privilege_ready {
-        return Ok(false);
-    }
-    crate::tun::request_privilege(app, state, TunPrivilegeRequest::Start).await;
-    Ok(true)
+    tun_needs_privilege_with_yaml(app, state, &settings, &raw_yaml).await
 }
 
 fn listen_addresses(config: &str) -> Vec<String> {
@@ -463,15 +543,11 @@ async fn wait_for_controller_ready(
     controller: &ControllerConfig,
     timeout: Duration,
 ) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(700))
-        .no_proxy()
-        .build()
-        .ok()?;
+    let client = controller_http_client();
     let url = format!("{}/version", controller_base_url(controller));
     let deadline = tokio::time::Instant::now() + timeout;
     while tokio::time::Instant::now() < deadline {
-        let mut req = client.get(&url);
+        let mut req = client.get(&url).timeout(Duration::from_millis(700));
         if !controller.secret.is_empty() {
             req = req.bearer_auth(&controller.secret);
         }
@@ -510,20 +586,25 @@ fn redact_line(line: &str, secret: &str) -> String {
 }
 
 async fn core_exit(state: &AppState, watched_pid: u32) -> Option<String> {
-    let mut child_guard = state.core_child.lock().await;
-    let Some(child) = child_guard.as_mut() else {
-        return platform::verified_core_pid(&state.paths.core_pid_file())
-            .is_none()
-            .then(|| "calibox-core exited unexpectedly".to_string());
-    };
-    if child.id() != Some(watched_pid) {
-        return None;
+    {
+        let mut child_guard = state.core_child.lock().await;
+        if let Some(child) = child_guard.as_mut() {
+            if child.id() != Some(watched_pid) {
+                return None;
+            }
+            let exit = child.try_wait().ok()??;
+            *child_guard = None;
+            return Some(format!(
+                "calibox-core exited unexpectedly with status {exit}"
+            ));
+        }
     }
-    let exit = child.try_wait().ok()??;
-    *child_guard = None;
-    Some(format!(
-        "calibox-core exited unexpectedly with status {exit}"
-    ))
+    let pid_file = state.paths.core_pid_file();
+    let alive = tokio::task::spawn_blocking(move || platform::verified_core_pid(&pid_file))
+        .await
+        .ok()
+        .flatten();
+    (alive != Some(watched_pid)).then(|| "calibox-core exited unexpectedly".to_string())
 }
 
 fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
@@ -531,7 +612,6 @@ fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let state = app.state::<AppState>();
-            let _guard = state.core_lock.lock().await;
             {
                 let status = state.core_status.lock().await;
                 if status.state != CoreRunState::Running || status.pid != Some(watched_pid) {
@@ -541,6 +621,13 @@ fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
             let Some(reason) = core_exit(&state, watched_pid).await else {
                 continue;
             };
+            let _guard = state.core_lock.lock().await;
+            {
+                let status = state.core_status.lock().await;
+                if status.state != CoreRunState::Running || status.pid != Some(watched_pid) {
+                    break;
+                }
+            }
             let _ = std::fs::remove_file(state.paths.core_pid_file());
             fail(&app, &state, reason).await;
             break;
@@ -548,8 +635,53 @@ fn spawn_unexpected_exit_watcher(app: AppHandle, watched_pid: u32) {
     });
 }
 
+fn spawn_windows_service_exit_watcher(app: AppHandle) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let state = app.state::<AppState>();
+            {
+                let status = state.core_status.lock().await;
+                if status.state != CoreRunState::Running || status.pid.is_some() {
+                    break;
+                }
+            }
+            if !*state.windows_service_managed.lock().await {
+                break;
+            }
+            let alive = tokio::task::spawn_blocking(platform::is_core_service_running)
+                .await
+                .unwrap_or(true);
+            if alive {
+                continue;
+            }
+            let _guard = state.core_lock.lock().await;
+            let still_service_mode = {
+                let status = state.core_status.lock().await;
+                status.state == CoreRunState::Running && status.pid.is_none()
+            } && *state.windows_service_managed.lock().await;
+            if !still_service_mode {
+                break;
+            }
+            let recheck = tokio::task::spawn_blocking(platform::is_core_service_running)
+                .await
+                .unwrap_or(true);
+            if !recheck {
+                *state.windows_service_managed.lock().await = false;
+                fail(
+                    &app,
+                    &state,
+                    "calibox-core Windows service exited unexpectedly".to_string(),
+                )
+                .await;
+                break;
+            }
+        }
+    });
+}
+
 async fn fail(app: &AppHandle, state: &AppState, reason: String) {
-    let _ = std::fs::remove_file(state.paths.core_session_file());
+    let _ = tokio::fs::remove_file(state.paths.core_session_file()).await;
     *state.core_started_at.lock().await = None;
     {
         let mut status = state.core_status.lock().await;
@@ -564,17 +696,19 @@ async fn fail(app: &AppHandle, state: &AppState, reason: String) {
     crate::tray::rebuild_or_sync_tray(app).await;
 }
 
-fn save_session(state: &AppState, status: &CoreStatus) {
+async fn save_session_async(state: &AppState, status: &CoreStatus) {
+    let session_file = state.paths.core_session_file();
     if let Ok(json) = serde_json::to_vec(status) {
-        let _ = write_private_file_sync(&state.paths.core_session_file(), &json);
+        let _ = tokio::task::spawn_blocking(move || write_private_file_sync(&session_file, &json))
+            .await;
     }
 }
 
-fn read_session(state: &AppState) -> Option<CoreStatus> {
-    let raw = std::fs::read(state.paths.core_session_file()).ok()?;
+fn read_session_sync(paths: &crate::state::AppPaths) -> Option<CoreStatus> {
+    let raw = std::fs::read(paths.core_session_file()).ok()?;
     let status: CoreStatus = serde_json::from_slice(&raw).ok()?;
     let alive = match status.pid {
-        Some(pid) => platform::verified_core_pid(&state.paths.core_pid_file()) == Some(pid),
+        Some(pid) => platform::verified_core_pid(&paths.core_pid_file()) == Some(pid),
         None => platform::is_core_service_running(),
     };
     alive.then_some(status)
@@ -585,7 +719,11 @@ pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
     if state.core_status.lock().await.state == CoreRunState::Running {
         return true;
     }
-    let session = read_session(state);
+    let paths = state.paths.clone();
+    let session = tokio::task::spawn_blocking(move || read_session_sync(&paths))
+        .await
+        .ok()
+        .flatten();
     let ready = match &session {
         Some(status) => wait_for_controller_ready(&status.controller, Duration::from_secs(3))
             .await
@@ -593,10 +731,13 @@ pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
         None => false,
     };
     let Some(mut status) = session.filter(|_| ready) else {
-        let pid_file = state.paths.core_pid_file();
-        let _ = tokio::task::spawn_blocking(move || cleanup_stale_pid(&pid_file)).await;
-        let _ = std::fs::remove_file(state.paths.core_session_file());
-        crate::sysproxy::recover_stale_system_proxy(&state.paths);
+        let paths = state.paths.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            cleanup_stale_pid(&paths.core_pid_file());
+            let _ = std::fs::remove_file(paths.core_session_file());
+            crate::sysproxy::recover_stale_system_proxy(&paths);
+        })
+        .await;
         return false;
     };
     status.state = CoreRunState::Running;
@@ -610,6 +751,8 @@ pub async fn attach_core(app: &AppHandle, state: &AppState) -> bool {
     emit_core_status(app, &status);
     if let Some(pid) = status.pid {
         spawn_unexpected_exit_watcher(app.clone(), pid);
+    } else {
+        spawn_windows_service_exit_watcher(app.clone());
     }
     crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
     crate::tray::rebuild_or_sync_tray(app).await;
@@ -623,15 +766,14 @@ fn cleanup_stale_pid(pid_file: &Path) {
 /// The core may first download databases for the rules, so this waits for minutes.
 async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) -> AppResult<()> {
     let failed = |e: reqwest::Error| AppError::Core(e.without_url().to_string());
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
-        .no_proxy()
-        .build()
-        .map_err(failed)?;
+    let client = controller_http_client();
     let url = format!("{}/configs", controller_base_url(controller));
-    let mut req = client.put(&url).json(&serde_json::json!({
-        "payload": yaml_payload
-    }));
+    let mut req = client
+        .put(&url)
+        .timeout(Duration::from_secs(300))
+        .json(&serde_json::json!({
+            "payload": yaml_payload
+        }));
     if !controller.secret.is_empty() {
         req = req.bearer_auth(&controller.secret);
     }
@@ -715,14 +857,14 @@ async fn start_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreS
 }
 
 async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
+    if state.quitting_flag.load(Ordering::SeqCst) {
+        return Ok(state.core_status.lock().await.clone());
+    }
     if state.core_status.lock().await.state == CoreRunState::Running {
         return Ok(state.core_status.lock().await.clone());
     }
 
     let settings = state.settings.lock().await.clone();
-    let binary =
-        resolve_binary_for_state(settings.core_binary_path.as_deref()).map_err(AppError::Core)?;
-
     let (active_meta, raw_yaml) = {
         let _pguard = state.profile_lock.lock().await;
         let profiles = profile_store::list_profiles(&state.paths).await?;
@@ -735,24 +877,53 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         (active, yaml)
     };
 
-    #[cfg(target_os = "windows")]
-    let service_data_dir = crate::platform::windows::resolve_service_launch_data_dir(
-        &binary,
-        compile_profile(&raw_yaml, &settings, &state.paths.work_dir)?.tun_enabled,
-    );
-    #[cfg(not(target_os = "windows"))]
-    let service_data_dir: Option<PathBuf> = None;
+    let runtime_path = state.paths.runtime_config_file();
+    let work_dir = state.paths.work_dir.clone();
+    let settings_for_compile = settings.clone();
+    let runtime_for_compile = runtime_path.clone();
 
-    let use_windows_service = service_data_dir.is_some();
-    let target_work_dir = service_data_dir.unwrap_or_else(|| state.paths.work_dir.clone());
+    let (binary, use_windows_service, compiled, check_tmp_path) =
+        tokio::task::spawn_blocking(move || -> AppResult<_> {
+            let binary = resolve_binary_for_state(settings_for_compile.core_binary_path.as_deref())
+                .map_err(AppError::Core)?;
+            #[cfg(target_os = "windows")]
+            let service_data_dir = crate::platform::windows::resolve_service_launch_data_dir(
+                &binary,
+                profile_wants_tun(&raw_yaml, &settings_for_compile)?,
+            );
+            #[cfg(not(target_os = "windows"))]
+            let service_data_dir: Option<PathBuf> = None;
 
-    let compiled = compile_profile_for_os(
-        &raw_yaml,
-        &settings,
-        &target_work_dir,
-        cfg!(target_os = "windows"),
-        use_windows_service,
-    )?;
+            let use_windows_service = service_data_dir.is_some();
+            let target_work_dir = service_data_dir.unwrap_or_else(|| work_dir.clone());
+
+            let (compiled, check_yaml) = compile_profile_and_check_yaml_for_os(
+                &raw_yaml,
+                &settings_for_compile,
+                &target_work_dir,
+                cfg!(target_os = "windows"),
+                use_windows_service,
+                use_windows_service,
+            )?;
+
+            std::fs::create_dir_all(&work_dir)?;
+            write_private_file_sync(&runtime_for_compile, compiled.yaml.as_bytes())?;
+
+            let check_tmp_path = if let Some(cfg) = check_yaml {
+                let tmp_dir = work_dir.join("tmp");
+                std::fs::create_dir_all(&tmp_dir)?;
+                let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
+                write_private_file_sync(&tmp_yaml, cfg.as_bytes())?;
+                Some(tmp_yaml)
+            } else {
+                None
+            };
+
+            Ok((binary, use_windows_service, compiled, check_tmp_path))
+        })
+        .await
+        .map_err(|e| AppError::Core(format!("Core compile task failed: {e}")))??;
+
     let effective_controller = match &settings.manual_controller {
         Some(manual) => {
             let mut c = manual.clone();
@@ -762,20 +933,24 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         None => compiled.controller.clone(),
     };
 
-    let runtime_path = state.paths.runtime_config_file();
-    tokio::fs::create_dir_all(&state.paths.work_dir).await?;
-    write_private_file_sync(&runtime_path, compiled.yaml.as_bytes())?;
-
-    if use_windows_service {
-        validate_profile_yaml(app, state, &raw_yaml).await?;
+    if let Some(ref tmp_yaml) = check_tmp_path {
+        let check_res = check_config(app, state, &binary, tmp_yaml).await;
+        let _ = tokio::fs::remove_file(tmp_yaml).await;
+        check_res?;
     } else {
         check_config(app, state, &binary, &runtime_path).await?;
     }
 
-    cleanup_stale_pid(&state.paths.core_pid_file());
+    let pid_file_for_clean = state.paths.core_pid_file();
     let log_path = state.paths.core_log_file();
-    rotate_log_if_needed(&log_path);
-    let log_start = std::fs::metadata(&log_path).map_or(0, |meta| meta.len());
+    let log_for_rot = log_path.clone();
+    let log_start = tokio::task::spawn_blocking(move || {
+        cleanup_stale_pid(&pid_file_for_clean);
+        rotate_log_if_needed(&log_for_rot);
+        std::fs::metadata(&log_for_rot).map_or(0, |meta| meta.len())
+    })
+    .await
+    .unwrap_or(0);
 
     {
         let mut status = state.core_status.lock().await;
@@ -873,6 +1048,8 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     if let Some(watched_pid) = pid {
         platform::write_verified_pid_file(&state.paths.core_pid_file(), watched_pid);
         spawn_unexpected_exit_watcher(app.clone(), watched_pid);
+    } else if use_windows_service {
+        spawn_windows_service_exit_watcher(app.clone());
     }
 
     *state.core_started_at.lock().await = Some(started_at);
@@ -888,7 +1065,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         emit_core_status(app, &snap);
         snap
     };
-    save_session(state, &final_status);
+    save_session_async(state, &final_status).await;
 
     crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
     crate::tray::rebuild_or_sync_tray(app).await;
@@ -914,9 +1091,31 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
     }
 
     #[cfg(target_os = "windows")]
-    if *state.windows_service_managed.lock().await {
-        let _ = tokio::task::spawn_blocking(crate::platform::windows::stop_core_service).await;
-        *state.windows_service_managed.lock().await = false;
+    {
+        let managed = *state.windows_service_managed.lock().await;
+        let svc_running = managed
+            || tokio::task::spawn_blocking(platform::is_core_service_running)
+                .await
+                .unwrap_or(false);
+        if svc_running {
+            let stop_res = tokio::task::spawn_blocking(crate::platform::windows::stop_core_service)
+                .await
+                .map_err(|e| AppError::Core(format!("Service stop join error: {e}")))?;
+            if let Err(err) = stop_res {
+                let still_running = tokio::task::spawn_blocking(platform::is_core_service_running)
+                    .await
+                    .unwrap_or(false);
+                if still_running {
+                    let mut status = state.core_status.lock().await;
+                    status.state = CoreRunState::Running;
+                    status.error = Some(err.clone());
+                    emit_core_status(app, &status);
+                    spawn_windows_service_exit_watcher(app.clone());
+                    return Err(AppError::Core(err));
+                }
+            }
+            *state.windows_service_managed.lock().await = false;
+        }
     }
 
     let child_opt = state.core_child.lock().await.take();
@@ -931,7 +1130,7 @@ async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
     }
     let pid_file = state.paths.core_pid_file();
     let _ = tokio::task::spawn_blocking(move || cleanup_stale_pid(&pid_file)).await;
-    let _ = std::fs::remove_file(state.paths.core_session_file());
+    let _ = tokio::fs::remove_file(state.paths.core_session_file()).await;
     *state.core_started_at.lock().await = None;
 
     let final_status = {
@@ -960,6 +1159,14 @@ pub async fn restart_core(app: &AppHandle, state: &AppState) -> AppResult<CoreSt
 }
 
 pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<()> {
+    let _guard = state.core_lock.lock().await;
+    reload_core_config_locked(app, state).await
+}
+
+async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResult<()> {
+    if state.quitting_flag.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let is_running = state.core_status.lock().await.state == CoreRunState::Running;
     if !is_running {
         return Ok(());
@@ -977,9 +1184,6 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
     };
 
     let svc_managed = *state.windows_service_managed.lock().await;
-    if !svc_managed {
-        validate_profile_yaml(app, state, &raw_yaml).await?;
-    }
     #[cfg(target_os = "windows")]
     let target_work_dir = if svc_managed {
         crate::platform::windows::active_windows_service_data_dir().ok_or_else(|| {
@@ -993,15 +1197,46 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
     #[cfg(not(target_os = "windows"))]
     let target_work_dir = state.paths.work_dir.clone();
 
-    let compiled = compile_profile_for_os(
-        &raw_yaml,
-        &settings,
-        &target_work_dir,
-        cfg!(target_os = "windows"),
-        svc_managed,
-    )?;
+    let work_dir = state.paths.work_dir.clone();
+    let settings_for_compile = settings.clone();
+    let raw_for_compile = raw_yaml.clone();
+    let (compiled, check_pair) = tokio::task::spawn_blocking(move || -> AppResult<_> {
+        let (compiled, check_yaml) = compile_profile_and_check_yaml_for_os(
+            &raw_for_compile,
+            &settings_for_compile,
+            &target_work_dir,
+            cfg!(target_os = "windows"),
+            svc_managed,
+            !svc_managed,
+        )?;
+        let check_pair = if let Some(cfg) = check_yaml {
+            let binary = resolve_binary_for_state(settings_for_compile.core_binary_path.as_deref())
+                .map_err(AppError::Core)?;
+            let tmp_dir = work_dir.join("tmp");
+            std::fs::create_dir_all(&tmp_dir)?;
+            let tmp_yaml = tmp_dir.join(format!("check-{}.yaml", Uuid::new_v4()));
+            write_private_file_sync(&tmp_yaml, cfg.as_bytes())?;
+            Some((binary, tmp_yaml))
+        } else {
+            None
+        };
+        Ok((compiled, check_pair))
+    })
+    .await
+    .map_err(|e| AppError::Core(format!("Reload compile task failed: {e}")))??;
+
+    if let Some((binary, tmp_yaml)) = check_pair {
+        let check_res = check_config(app, state, &binary, &tmp_yaml).await;
+        let _ = tokio::fs::remove_file(&tmp_yaml).await;
+        check_res?;
+    }
+
     let runtime_path = state.paths.runtime_config_file();
-    write_private_file_sync(&runtime_path, compiled.yaml.as_bytes())?;
+    let runtime_for_write = runtime_path.clone();
+    let yaml_bytes = compiled.yaml.clone().into_bytes();
+    tokio::task::spawn_blocking(move || write_private_file_sync(&runtime_for_write, &yaml_bytes))
+        .await
+        .map_err(|e| AppError::Core(format!("Failed to write runtime config: {e}")))??;
 
     let controller = state.core_status.lock().await.controller.clone();
     let reload_ok = if svc_managed {
@@ -1009,14 +1244,14 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
             .await
             .is_ok()
     } else {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(6))
-            .no_proxy()
-            .build()?;
+        let client = controller_http_client();
         let url = format!("{}/configs", controller_base_url(&controller));
-        let mut req = client.put(&url).json(&serde_json::json!({
-            "path": runtime_path.to_string_lossy().to_string()
-        }));
+        let mut req = client
+            .put(&url)
+            .timeout(Duration::from_secs(6))
+            .json(&serde_json::json!({
+                "path": runtime_path.to_string_lossy().to_string()
+            }));
         if !controller.secret.is_empty() {
             req = req.bearer_auth(&controller.secret);
         }
@@ -1025,7 +1260,7 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
 
     if reload_ok {
         *state.active_proxy_port.lock().await = compiled.proxy_port;
-        {
+        let snap = {
             let mut status = state.core_status.lock().await;
             status.active_profile_id = Some(active_meta.id);
             status.active_profile_name = Some(active_meta.name);
@@ -1034,15 +1269,103 @@ pub async fn reload_core_config(app: &AppHandle, state: &AppState) -> AppResult<
             if settings.manual_controller.is_none() {
                 status.controller = compiled.controller.clone();
             }
-            save_session(state, &status);
-            emit_core_status(app, &status);
-        }
+            let snap = status.clone();
+            emit_core_status(app, &snap);
+            snap
+        };
+        save_session_async(state, &snap).await;
         crate::sysproxy::sync_system_proxy_with_core(app, state, true).await;
         Ok(())
     } else {
-        restart_core(app, state).await?;
+        if state.quitting_flag.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if tun_needs_privilege_with_yaml(app, state, &settings, &raw_yaml).await? {
+            return Ok(());
+        }
+        let _ = stop_core_locked(app, state).await;
+        start_core_locked(app, state).await?;
         Ok(())
     }
+}
+
+const LOG_TAIL_CHUNK_BYTES: usize = 64 * 1024;
+
+fn read_last_lines_with_chunk(path: &Path, max_lines: usize, chunk_size: usize) -> Vec<String> {
+    let cap = max_lines.clamp(1, 5000);
+    let step = chunk_size.max(1);
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(file_len) = file.seek(SeekFrom::End(0)) else {
+        return Vec::new();
+    };
+    if file_len == 0 {
+        return Vec::new();
+    }
+
+    let mut pos = file_len;
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    let mut newlines = 0usize;
+    let mut cut_in_earliest: Option<usize> = None;
+
+    while pos > 0 {
+        let read_len = (pos.min(step as u64)) as usize;
+        pos -= read_len as u64;
+        if file.seek(SeekFrom::Start(pos)).is_err() {
+            return Vec::new();
+        }
+        let mut buf = vec![0u8; read_len];
+        if file.read_exact(&mut buf).is_err() {
+            return Vec::new();
+        }
+
+        let scan_end = if pos + (read_len as u64) == file_len && buf.last() == Some(&b'\n') {
+            read_len - 1
+        } else {
+            read_len
+        };
+
+        for idx in (0..scan_end).rev() {
+            if buf[idx] == b'\n' {
+                newlines += 1;
+                if newlines == cap {
+                    cut_in_earliest = Some(idx + 1);
+                    break;
+                }
+            }
+        }
+        chunks.push(buf);
+        if cut_in_earliest.is_some() {
+            break;
+        }
+    }
+
+    let total_bytes: usize = chunks
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if i + 1 == chunks.len() {
+                c.len().saturating_sub(cut_in_earliest.unwrap_or(0))
+            } else {
+                c.len()
+            }
+        })
+        .sum();
+    let mut combined = Vec::with_capacity(total_bytes);
+    for (i, c) in chunks.iter().enumerate().rev() {
+        let start = if i + 1 == chunks.len() {
+            cut_in_earliest.unwrap_or(0)
+        } else {
+            0
+        };
+        combined.extend_from_slice(&c[start..]);
+    }
+
+    String::from_utf8_lossy(&combined)
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult<LogTailResult> {
@@ -1056,16 +1379,9 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
     }
     let secret = state.core_status.lock().await.controller.secret.clone();
     let lines = tokio::task::spawn_blocking(move || -> Vec<String> {
-        let Ok(file) = std::fs::File::open(&log_path) else {
-            return Vec::new();
-        };
-        let reader = BufReader::new(file);
-        let all: Vec<String> = reader.lines().map_while(Result::ok).collect();
-        let cap = max_lines.clamp(1, 5000);
-        let start = all.len().saturating_sub(cap);
-        all[start..]
-            .iter()
-            .map(|line| redact_line(line, &secret))
+        read_last_lines_with_chunk(&log_path, max_lines, LOG_TAIL_CHUNK_BYTES)
+            .into_iter()
+            .map(|line| redact_line(&line, &secret))
             .collect()
     })
     .await
@@ -1205,6 +1521,29 @@ mod check_tests {
                 "line-4 <redacted> end".to_string(),
             ]
         );
+
+        // Multi-chunk backward scan across UTF-8 multibyte, CRLF, and no-trailing-newline edges
+        let chunked_path = root.join("chunked.log");
+        let payload = "第一行 αβγ\r\n第二行 节点连接正常\n第三行 流量统计\r\n第四行 尾部无换行";
+        std::fs::write(&chunked_path, payload.as_bytes()).unwrap();
+        for step in [1usize, 5, 7, 17, 64, 4096] {
+            assert_eq!(
+                super::read_last_lines_with_chunk(&chunked_path, 2, step),
+                vec![
+                    "第三行 流量统计".to_string(),
+                    "第四行 尾部无换行".to_string()
+                ]
+            );
+            assert_eq!(
+                super::read_last_lines_with_chunk(&chunked_path, 10, step),
+                vec![
+                    "第一行 αβγ".to_string(),
+                    "第二行 节点连接正常".to_string(),
+                    "第三行 流量统计".to_string(),
+                    "第四行 尾部无换行".to_string(),
+                ]
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

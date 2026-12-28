@@ -92,31 +92,34 @@ fn validate_custom_yaml(custom_yaml: &Option<String>) -> AppResult<()> {
 pub async fn update_app_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    mut settings: AppSettings,
+    settings: AppSettings,
 ) -> AppResult<AppSettings> {
     validate_custom_yaml(&settings.config_overrides.custom_yaml)?;
 
-    let (should_reload, proxy_changed, language_changed) = {
-        let prev = state.settings.lock().await;
-        settings.tun_enabled = prev.tun_enabled;
-        settings.system_proxy_enabled = prev.system_proxy_enabled;
-        if settings.window_geometry.is_none() {
-            settings.window_geometry = prev.window_geometry.clone();
-        }
-        let reload = prev.geoip_url != settings.geoip_url
-            || prev.geosite_url != settings.geosite_url
-            || prev.config_overrides != settings.config_overrides;
-        let proxy = prev.system_proxy_bypass != settings.system_proxy_bypass
-            || prev.system_proxy_mode != settings.system_proxy_mode
-            || prev.pac_script != settings.pac_script;
-        let lang = prev.language != settings.language;
-        (reload, proxy, lang)
-    };
+    let mut should_reload = false;
+    let mut proxy_changed = false;
+    let mut language_changed = false;
 
-    settings::save_settings(&state.paths, &settings)?;
-    *state.settings.lock().await = settings.clone();
+    let saved = settings::update_and_save_settings(&state, |cur| {
+        let mut next = settings;
+        next.tun_enabled = cur.tun_enabled;
+        next.system_proxy_enabled = cur.system_proxy_enabled;
+        if next.window_geometry.is_none() {
+            next.window_geometry = cur.window_geometry.clone();
+        }
+        should_reload = cur.geoip_url != next.geoip_url
+            || cur.geosite_url != next.geosite_url
+            || cur.config_overrides != next.config_overrides;
+        proxy_changed = cur.system_proxy_bypass != next.system_proxy_bypass
+            || cur.system_proxy_mode != next.system_proxy_mode
+            || cur.pac_script != next.pac_script;
+        language_changed = cur.language != next.language;
+        *cur = next;
+    })
+    .await?;
+
     if let Ok(mut action) = state.close_action.lock() {
-        *action = settings.close_action;
+        *action = saved.close_action;
     }
 
     if should_reload {
@@ -129,7 +132,7 @@ pub async fn update_app_settings(
     if language_changed {
         crate::tray::rebuild_or_sync_tray(&app).await;
     }
-    Ok(settings)
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -543,7 +546,13 @@ async fn restore_backup_bundle(
         }
     }
     profile_store::save_profiles_index(paths, &bundle.profiles).await?;
-    settings::save_settings(paths, &bundle.settings)?;
+    let paths_for_save = paths.clone();
+    let settings_for_save = bundle.settings.clone();
+    tokio::task::spawn_blocking(move || {
+        settings::save_settings(&paths_for_save, &settings_for_save)
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
     Ok((bundle.settings, count))
 }
 
@@ -553,7 +562,10 @@ async fn apply_restored_state(
     restored: AppSettings,
     count: usize,
 ) -> AppSettings {
-    *state.settings.lock().await = restored.clone();
+    {
+        let _save_guard = state.settings_save_lock.lock().await;
+        *state.settings.lock().await = restored.clone();
+    }
     if let Ok(mut action) = state.close_action.lock() {
         *action = restored.close_action;
     }
@@ -567,17 +579,24 @@ async fn apply_restored_state(
 
 #[tauri::command]
 pub async fn export_backup(state: State<'_, AppState>, dest_path: String) -> AppResult<()> {
-    let trimmed = dest_path.trim();
+    let trimmed = dest_path.trim().to_string();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(
             "Destination path cannot be empty".to_string(),
         ));
     }
     let settings = state.settings.lock().await.clone();
-    let _guard = state.profile_lock.lock().await;
-    let bundle = build_backup_bundle(&state.paths, settings).await?;
-    let json = serde_json::to_string_pretty(&bundle)?;
-    tokio::fs::write(trimmed, json.as_bytes()).await?;
+    let bundle = {
+        let _guard = state.profile_lock.lock().await;
+        build_backup_bundle(&state.paths, settings).await?
+    };
+    tokio::task::spawn_blocking(move || -> AppResult<()> {
+        let json = serde_json::to_vec_pretty(&bundle)?;
+        settings::write_private_export_file_sync(std::path::Path::new(&trimmed), &json)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
     Ok(())
 }
 

@@ -48,6 +48,15 @@ fn set_os_auto_proxy(pac_url: Option<&str>) {
 fn set_os_auto_proxy(_pac_url: Option<&str>) {}
 
 fn capture_current_proxy_snapshot(default_bypass: &str) -> SavedProxyState {
+    #[cfg(target_os = "linux")]
+    let gnome_mode = read_gsettings("mode");
+    #[cfg(target_os = "linux")]
+    let gnome_autoconfig_url = if gnome_mode.as_deref() == Some("auto") {
+        read_gsettings("autoconfig-url")
+    } else {
+        None
+    };
+
     let cur = Sysproxy::get_system_proxy().ok();
     SavedProxyState {
         manual_enable: cur.as_ref().map(|s| s.enable).unwrap_or(false),
@@ -67,9 +76,9 @@ fn capture_current_proxy_snapshot(default_bypass: &str) -> SavedProxyState {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| default_bypass.to_string()),
         #[cfg(target_os = "linux")]
-        gnome_mode: read_gsettings("mode"),
+        gnome_mode,
         #[cfg(target_os = "linux")]
-        gnome_autoconfig_url: read_gsettings("autoconfig-url"),
+        gnome_autoconfig_url,
         #[cfg(target_os = "windows")]
         wininet: Some(crate::platform::windows::snapshot_wininet()),
     }
@@ -138,12 +147,22 @@ pub fn recover_stale_system_proxy(paths: &AppPaths) {
     recover_stale_system_proxy_from_file(&paths.sysproxy_backup_file());
 }
 
+fn should_guard_cleanup(input: &mut impl Read) -> bool {
+    let mut sink = [0u8; 64];
+    !matches!(input.read(&mut sink), Ok(n) if n > 0)
+}
+
+fn disarm_guard_writer(writer: &mut impl Write) {
+    if let Err(err) = writer.write_all(b"k").and_then(|()| writer.flush()) {
+        tracing::warn!("Failed to disarm sysproxy guard pipe: {err}");
+    }
+}
+
 /// Runs inside `calibox-desktop --sysproxy-guard <backup_file> <core_pid_file>`.
 /// Blocks until stdin closes (meaning the parent GUI exited or crashed), then restores system proxy
 /// and stops any orphaned core process if cleanup did not already complete.
 pub fn run_sysproxy_guard_process(backup_file: &Path, core_pid_file: &Path) {
-    let mut sink = [0u8; 64];
-    if matches!(std::io::stdin().read(&mut sink), Ok(n) if n > 0) {
+    if !should_guard_cleanup(&mut std::io::stdin()) {
         return;
     }
     if backup_file.is_file() {
@@ -171,20 +190,28 @@ fn spawn_crash_guard(paths: &AppPaths) -> Option<std::process::ChildStdin> {
     stdin
 }
 
+async fn disarm_crash_guard(state: &AppState) {
+    if let Some(mut stdin) = state.sysproxy_guard_stdin.lock().await.take() {
+        let _ = tokio::task::spawn_blocking(move || {
+            disarm_guard_writer(&mut stdin);
+        })
+        .await;
+    }
+}
+
 pub fn should_apply_os_system_proxy(user_enabled: bool, core_state: &CoreRunState) -> bool {
     user_enabled && *core_state == CoreRunState::Running
 }
 
 pub async fn leave_system_proxy_on(state: &AppState) {
+    let _sp_guard = state.sysproxy_lock.lock().await;
     if state.pac_server_url.lock().await.is_some() {
-        let settings = state.settings.lock().await.clone();
+        let bypass = state.settings.lock().await.system_proxy_bypass.clone();
         let port = *state.active_proxy_port.lock().await;
         stop_pac_server(state).await;
-        let _ = apply_manual_proxy(port, settings.system_proxy_bypass);
+        let _ = tokio::task::spawn_blocking(move || apply_manual_proxy(port, bypass)).await;
     }
-    if let Some(mut stdin) = state.sysproxy_guard_stdin.lock().await.take() {
-        let _ = stdin.write_all(b"k");
-    }
+    disarm_crash_guard(state).await;
 }
 
 fn apply_manual_proxy(port: u16, bypass: String) -> AppResult<()> {
@@ -200,46 +227,64 @@ fn apply_manual_proxy(port: u16, bypass: String) -> AppResult<()> {
 }
 
 async fn withdraw_os_system_proxy(state: &AppState) {
+    disarm_crash_guard(state).await;
+
     let bypass = state.settings.lock().await.system_proxy_bypass.clone();
     let port = *state.active_proxy_port.lock().await;
     let backup_file = state.paths.sysproxy_backup_file();
+    let was_managed = *state.system_proxy_managed.lock().await;
 
     stop_pac_server(state).await;
 
-    if backup_file.is_file() {
-        recover_stale_system_proxy_from_file(&backup_file);
-    } else if *state.system_proxy_managed.lock().await {
-        let sp = Sysproxy {
-            enable: false,
-            host: "127.0.0.1".to_string(),
-            port,
-            bypass,
-        };
-        let _ = sp.set_system_proxy();
-        set_os_auto_proxy(None);
-    }
+    let _ = tokio::task::spawn_blocking(move || {
+        if backup_file.is_file() {
+            recover_stale_system_proxy_from_file(&backup_file);
+        } else if was_managed {
+            let sp = Sysproxy {
+                enable: false,
+                host: "127.0.0.1".to_string(),
+                port,
+                bypass,
+            };
+            let _ = sp.set_system_proxy();
+            set_os_auto_proxy(None);
+        }
+    })
+    .await;
 
     *state.system_proxy_managed.lock().await = false;
-    *state.sysproxy_guard_stdin.lock().await = None;
 }
 
 async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
     let settings = state.settings.lock().await.clone();
     let port = *state.active_proxy_port.lock().await;
     let backup_file = state.paths.sysproxy_backup_file();
+    let was_managed = *state.system_proxy_managed.lock().await;
 
     stop_pac_server(state).await;
 
-    if !backup_file.is_file() {
-        let snap = capture_current_proxy_snapshot(&settings.system_proxy_bypass);
-        if let Ok(json) = serde_json::to_vec_pretty(&snap) {
-            let _ = write_private_file_sync(&backup_file, &json);
-        }
+    if !backup_file.is_file() && !was_managed {
+        let bypass_for_snap = settings.system_proxy_bypass.clone();
+        let backup_for_snap = backup_file.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let snap = capture_current_proxy_snapshot(&bypass_for_snap);
+            if let Ok(json) = serde_json::to_vec_pretty(&snap) {
+                let _ = write_private_file_sync(&backup_for_snap, &json);
+            }
+        })
+        .await;
     }
-    {
+    if state.sysproxy_guard_stdin.lock().await.is_none() {
+        let paths = state.paths.clone();
+        let spawned = tokio::task::spawn_blocking(move || spawn_crash_guard(&paths))
+            .await
+            .ok()
+            .flatten();
         let mut guard_stdin = state.sysproxy_guard_stdin.lock().await;
         if guard_stdin.is_none() {
-            *guard_stdin = spawn_crash_guard(&state.paths);
+            *guard_stdin = spawned;
+        } else if let Some(mut extra) = spawned {
+            let _ = tokio::task::spawn_blocking(move || disarm_guard_writer(&mut extra)).await;
         }
     }
 
@@ -250,12 +295,16 @@ async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| pac::default_pac_script(port));
         let (pac_url, tx) = pac::start_pac_server(script).await?;
-        set_os_auto_proxy(Some(&pac_url));
+        let pac_for_os = pac_url.clone();
+        let _ = tokio::task::spawn_blocking(move || set_os_auto_proxy(Some(&pac_for_os))).await;
         *state.pac_server_url.lock().await = Some(pac_url);
         *state.pac_shutdown_tx.lock().await = Some(tx);
         *state.system_proxy_managed.lock().await = true;
     } else {
-        apply_manual_proxy(port, settings.system_proxy_bypass)?;
+        let bypass = settings.system_proxy_bypass;
+        tokio::task::spawn_blocking(move || apply_manual_proxy(port, bypass))
+            .await
+            .map_err(|e| AppError::SysProxy(format!("System proxy task failed: {e}")))??;
         *state.system_proxy_managed.lock().await = true;
     }
     Ok(())
@@ -334,7 +383,10 @@ pub async fn get_system_proxy_status(state: &AppState) -> AppResult<SystemProxyS
         });
     }
 
-    let cur = Sysproxy::get_system_proxy().ok();
+    let cur = tokio::task::spawn_blocking(Sysproxy::get_system_proxy)
+        .await
+        .ok()
+        .and_then(Result::ok);
     Ok(resolve_manual_system_proxy_status(
         settings.system_proxy_enabled,
         core_running,
@@ -346,16 +398,21 @@ pub async fn get_system_proxy_status(state: &AppState) -> AppResult<SystemProxyS
 }
 
 pub async fn sync_system_proxy_with_core(app: &AppHandle, state: &AppState, core_running: bool) {
-    let user_enabled = state.settings.lock().await.system_proxy_enabled;
-    if core_running && user_enabled {
-        let _ = apply_os_system_proxy(state).await;
-    } else if !core_running
-        && (*state.system_proxy_managed.lock().await
-            || state.paths.sysproxy_backup_file().is_file())
-    {
-        withdraw_os_system_proxy(state).await;
-    }
-    if let Ok(status) = get_system_proxy_status(state).await {
+    let status = {
+        let _sp_guard = state.sysproxy_lock.lock().await;
+        let user_enabled = state.settings.lock().await.system_proxy_enabled;
+        if core_running && user_enabled {
+            let _ = apply_os_system_proxy(state).await;
+        } else if !core_running
+            && (*state.system_proxy_managed.lock().await
+                || state.paths.sysproxy_backup_file().is_file()
+                || state.sysproxy_guard_stdin.lock().await.is_some())
+        {
+            withdraw_os_system_proxy(state).await;
+        }
+        get_system_proxy_status(state).await
+    };
+    if let Ok(status) = status {
         let _ = app.emit("system-proxy-changed", &status);
     }
 }
@@ -365,20 +422,23 @@ pub async fn set_system_proxy(
     state: &AppState,
     enabled: bool,
 ) -> AppResult<SystemProxyStatus> {
-    {
-        let mut guard = state.settings.lock().await;
-        guard.system_proxy_enabled = enabled;
-        settings::save_settings(&state.paths, &guard)?;
-    }
+    settings::update_and_save_settings(state, |s| {
+        s.system_proxy_enabled = enabled;
+    })
+    .await?;
 
-    let core_state = state.core_status.lock().await.state.clone();
-    if should_apply_os_system_proxy(enabled, &core_state) {
-        apply_os_system_proxy(state).await?;
-    } else {
-        withdraw_os_system_proxy(state).await;
-    }
+    let status = {
+        let _sp_guard = state.sysproxy_lock.lock().await;
+        let latest_enabled = state.settings.lock().await.system_proxy_enabled;
+        let core_state = state.core_status.lock().await.state.clone();
+        if should_apply_os_system_proxy(latest_enabled, &core_state) {
+            apply_os_system_proxy(state).await?;
+        } else {
+            withdraw_os_system_proxy(state).await;
+        }
+        get_system_proxy_status(state).await?
+    };
 
-    let status = get_system_proxy_status(state).await?;
     let _ = app.emit("system-proxy-changed", &status);
     crate::tray::rebuild_or_sync_tray(app).await;
     Ok(status)
@@ -493,5 +553,22 @@ mod tests {
         assert!(!st_malformed.active);
         assert_eq!(st_malformed.host, "127.0.0.1");
         assert_eq!(st_malformed.port, 7890);
+    }
+
+    #[test]
+    fn disarmed_guard_pipe_skips_crash_cleanup_while_eof_triggers_recovery() {
+        let mut disarmed_pipe = Vec::new();
+        disarm_guard_writer(&mut disarmed_pipe);
+        let mut cursor = std::io::Cursor::new(disarmed_pipe);
+        assert!(
+            !should_guard_cleanup(&mut cursor),
+            "intentional proxy withdrawal must disarm guard instead of killing calibox-core"
+        );
+
+        let mut crashed_eof = std::io::Cursor::new(Vec::<u8>::new());
+        assert!(
+            should_guard_cleanup(&mut crashed_eof),
+            "unexpected parent EOF must trigger crash recovery"
+        );
     }
 }

@@ -93,6 +93,7 @@ export function subscribeJsonWs<T>(
   let closed = false;
   let ws: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 2000;
 
   const open = () => {
     if (closed) return;
@@ -102,8 +103,12 @@ export function subscribeJsonWs<T>(
       return;
     }
     const socket = ws;
+    socket.addEventListener('open', () => {
+      if (ws === socket) retryDelay = 2000;
+    });
     socket.addEventListener('message', (ev) => {
       if (closed || ws !== socket || typeof ev.data !== 'string') return;
+      retryDelay = 2000;
       try {
         onData(JSON.parse(ev.data) as T);
       } catch {
@@ -113,7 +118,9 @@ export function subscribeJsonWs<T>(
     socket.addEventListener('close', () => {
       if (ws === socket) ws = undefined;
       if (!closed) {
-        timer = setTimeout(open, 2000);
+        const delay = retryDelay;
+        retryDelay = Math.min(30_000, retryDelay * 2);
+        timer = setTimeout(open, delay);
       }
     });
     socket.addEventListener('error', () => {
@@ -299,6 +306,7 @@ export const caliboxApi = {
     handlers: {
       onExchange?: (item: CaptureSummary) => void;
       onFrame?: (exchangeId: number, frame: CapturedFrame) => void;
+      onLagged?: (skipped: number) => void;
     },
   ) =>
     subscribeJsonWs<Record<string, unknown>>(cfg, '/capture/ws', (msg) => {
@@ -308,6 +316,8 @@ export const caliboxApi = {
         const frame = msg.data as CapturedFrame;
         const exId = typeof msg.exchange_id === 'number' ? msg.exchange_id : frame.exchange_id;
         handlers.onFrame?.(exId, frame);
+      } else if (msg.type === 'lagged') {
+        handlers.onLagged?.(typeof msg.skipped === 'number' ? msg.skipped : 0);
       }
     }),
   getMitmCaInfo: (cfg: CaliboxApiConfig) => reqJson<CaInfo>(cfg, '/mitm/ca'),

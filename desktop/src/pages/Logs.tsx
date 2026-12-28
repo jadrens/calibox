@@ -1,11 +1,11 @@
-import { useAtom } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
 import { FolderOpen, Pause, Play } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useRefresh } from '~/app/useCore';
 import { Button, Empty, Page, SearchBox, Segmented, Select } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { attempt, logEntriesAtom, logLevelAtom, logPausedAtom } from '~/store/app';
+import { attempt, logEntriesAtom, logGapNoticeAtom, logLevelAtom, logLiveActiveAtom, logPausedAtom } from '~/store/app';
 
 export function LogsPage() {
   const { t } = useI18n();
@@ -13,9 +13,16 @@ export function LogsPage() {
   const [entries, setEntries] = useAtom(logEntriesAtom);
   const [level, setLevel] = useAtom(logLevelAtom);
   const [paused, setPaused] = useAtom(logPausedAtom);
+  const setLiveActive = useSetAtom(logLiveActiveAtom);
+  const [gapNotice, setGapNotice] = useAtom(logGapNoticeAtom);
   const [source, setSource] = useState<'live' | 'file'>(running ? 'live' : 'file');
   const [lines, setLines] = useState<string[]>([]);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    setLiveActive(source === 'live');
+  }, [source, setLiveActive]);
+  useEffect(() => () => setLiveActive(true), [setLiveActive]);
 
   const load = useCallback(async () => {
     const res = await attempt(() => tauriApi.readCoreLogTail(500));
@@ -27,8 +34,14 @@ export function LogsPage() {
   useRefresh(load);
 
   const q = search.trim().toLowerCase();
-  const live = entries.filter((e) => !q || `${e.type}\n${e.payload}`.toLowerCase().includes(q));
-  const file = lines.filter((l) => !q || l.toLowerCase().includes(q));
+  const live = useMemo(
+    () => (q ? entries.filter((e) => e.type.toLowerCase().includes(q) || e.payload.toLowerCase().includes(q)) : entries),
+    [entries, q],
+  );
+  const file = useMemo(
+    () => (q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines),
+    [lines, q],
+  );
   const names: Record<string, string> = {
     debug: t('DEBUG'),
     info: t('INFO'),
@@ -85,6 +98,13 @@ export function LogsPage() {
         </>
       }
     >
+      {source === 'live' && gapNotice && (
+        <div className="notice" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', marginBottom: 8 }}>
+          <span className="grow muted">{t('Some logs while hidden or away may have been missed; earlier entries are in File.')}</span>
+          <Button small onClick={() => { setGapNotice(false); setSource('file'); }}>{t('File')}</Button>
+          <Button small kind="quiet" onClick={() => setGapNotice(false)}>{t('Close')}</Button>
+        </div>
+      )}
       {source === 'live' ? (
         live.length === 0 ? (
           <Empty

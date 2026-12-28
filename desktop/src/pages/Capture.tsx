@@ -5,7 +5,7 @@ import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { useCore, useRefresh } from '~/app/useCore';
+import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
 import { CaptureTraffic } from '~/components/CaptureTraffic';
 import { Button, CoreStopped, Field, KeyValue, Modal, Page, Select, Switch, Tabs } from '~/components/ui';
 import { useI18n } from '~/i18n';
@@ -277,6 +277,7 @@ export function CapturePage() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
+  const visible = useDocumentVisible();
   const setActive = useSetAtom(captureActiveAtom);
   const [status, setStatus] = useState<CaptureStatus | null>(null);
   const [tab, setTab] = useState<'traffic' | 'decrypt' | 'certificate'>('traffic');
@@ -292,10 +293,11 @@ export function CapturePage() {
     if (running) void caliboxApi.getCaptureStatus(api).then(show, () => {});
   }, [api, running, show]);
   useEffect(() => {
+    if (!running || !visible) return;
     load();
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, running, visible]);
   useRefresh(load);
 
   const title = t('Capture');

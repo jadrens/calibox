@@ -15,23 +15,42 @@ export interface NodeFilter {
 
 type Proxies = Record<string, ProxyItem>;
 
-export function nameMatches(name: string, query: string): boolean {
+function parseQueryWords(query: string): string[] {
+  const trimmed = query.trim().toLowerCase();
+  return trimmed ? trimmed.split(/\s+/) : [];
+}
+
+function matchesWords(name: string, words: string[]): boolean {
+  if (words.length === 0) return true;
   const text = `${name}\n${regionLabel(name)}`.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => text.includes(word));
+  for (let i = 0; i < words.length; i++) {
+    if (!text.includes(words[i])) return false;
+  }
+  return true;
+}
+
+export function nameMatches(name: string, query: string): boolean {
+  return matchesWords(name, parseQueryWords(query));
 }
 
 export function listNodes(names: string[], proxies: Proxies, { query, region, sort, hideFailed, fold }: NodeFilter): FoldedNodeGroup[] {
+  const words = parseQueryWords(query);
   const shown = names.filter(
-    (n) => (!query || nameMatches(n, query)) && (!region || regionOf(n) === region) && !(hideFailed && resolveDelay(proxies, n) === 0),
+    (n) => (words.length === 0 || matchesWords(n, words)) && (!region || regionOf(n) === region) && !(hideFailed && resolveDelay(proxies, n) === 0),
   );
   const list = fold ? foldRelayNodes(shown) : shown.map((n) => ({ key: n, base: n, primary: n, variants: [{ name: n, tag: null }] }));
   if (sort === 'name') list.sort((a, b) => a.base.localeCompare(b.base));
   if (sort === 'delay') {
-    const rank = (f: FoldedNodeGroup) => Math.min(...f.variants.map((v) => resolveDelay(proxies, v.name) || Number.MAX_SAFE_INTEGER));
-    list.sort((a, b) => rank(a) - rank(b));
+    const ranked = list.map((f) => {
+      let best = Number.MAX_SAFE_INTEGER;
+      for (const v of f.variants) {
+        const d = resolveDelay(proxies, v.name) || Number.MAX_SAFE_INTEGER;
+        if (d < best) best = d;
+      }
+      return [f, best] as const;
+    });
+    ranked.sort((a, b) => a[1] - b[1]);
+    return ranked.map(([f]) => f);
   }
   return list;
 }
