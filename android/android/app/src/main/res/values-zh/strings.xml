@@ -784,4 +784,7 @@
     <string name="appearance_accent_calibox">calibox</string>
     <string name="appearance_accent_amber">琥珀</string>
     <string name="appearance_accent_red">红</string>
+    <string name="endpoint_allow_lan">允许局域网访问控制接口</string>
+    <string name="profiles_cleartext_warning">明文 HTTP 订阅链接在网络上传输时可能被窃听或篡改。</string>
+    <string name="apps_allow_empty_warning">白名单中没有已安装的应用，当前仅本应用走 VPN。</string>
 </resources>

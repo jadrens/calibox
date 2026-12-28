@@ -4,6 +4,7 @@ import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import { bestDelay, delayColor, formatDelayText, resolveDelay } from '~/utils/format';
+import { isGroupGridEqual } from '~/utils/nodesState';
 import type { FoldedNodeGroup } from '~/utils/relayNames';
 import { isChained } from './Dialers';
 import { NodeName } from './NodeName';
@@ -12,17 +13,42 @@ import { Menu, type MenuState, Spinner } from './ui';
 
 const isSelectable = (type: string) => !['LoadBalance', 'Relay'].includes(type);
 
+type NodeGridProps = {
+  group: ProxyItem;
+  list: FoldedNodeGroup[];
+  nodes: Nodes;
+  onDialer: (info: DialerInfo) => void;
+};
+
+function areNodeGridPropsEqual(prev: NodeGridProps, next: NodeGridProps): boolean {
+  if (
+    prev.group !== next.group ||
+    prev.list !== next.list ||
+    prev.onDialer !== next.onDialer ||
+    prev.nodes.select !== next.nodes.select ||
+    prev.nodes.testNode !== next.nodes.testNode
+  ) {
+    return false;
+  }
+  if (prev.nodes === next.nodes) return true;
+  return isGroupGridEqual(
+    next.group,
+    next.list,
+    prev.nodes.proxies ?? {},
+    next.nodes.proxies ?? {},
+    prev.nodes.dialers,
+    next.nodes.dialers,
+    prev.nodes.testing,
+    next.nodes.testing,
+  );
+}
+
 export const NodeGrid = memo(function NodeGrid({
   group,
   list,
   nodes,
   onDialer,
-}: {
-  group: ProxyItem;
-  list: FoldedNodeGroup[];
-  nodes: Nodes;
-  onDialer: (info: DialerInfo) => void;
-}) {
+}: NodeGridProps) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const proxies = nodes.proxies ?? {};
@@ -126,4 +152,4 @@ export const NodeGrid = memo(function NodeGrid({
       <Menu menu={menu} onClose={() => setMenu(null)} />
     </div>
   );
-});
+}, areNodeGridPropsEqual);

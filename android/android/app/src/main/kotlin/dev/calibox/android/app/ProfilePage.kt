@@ -536,6 +536,18 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         val url = Ui.input(a, "https://…", false)
         if (values != null) url.setText(values.url)
         form.addView(url, Ui.matchWidth())
+        val cleartextHint = Ui.text(a, a.getString(R.string.profiles_cleartext_warning), 12f, R.color.app_warn)
+        cleartextHint.setPadding(0, Ui.dp(a, 4f), 0, 0)
+        val bindCleartext = Runnable {
+            cleartextHint.visibility = if (url.text.toString().trim().startsWith("http://", ignoreCase = true)) View.VISIBLE else View.GONE
+        }
+        url.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { bindCleartext.run() }
+        })
+        bindCleartext.run()
+        form.addView(cleartextHint)
 
         form.addView(Ui.label(a, a.getString(R.string.profile_headers_label)))
         val headers = Ui.input(a, "Authorization: Bearer …\nUser-Agent: clash-verge/v2", false)

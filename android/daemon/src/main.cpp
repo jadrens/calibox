@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -51,7 +52,9 @@ constexpr int kLogBackups = 5;
 constexpr const char* kCgroupRoot = "/sys/fs/cgroup";
 constexpr const char* kCgroupDirectory = "/sys/fs/cgroup/caliboxd";
 constexpr const char* kCgroupProcesses = "/sys/fs/cgroup/caliboxd/cgroup.procs";
-constexpr char kControlSocketName[] = "caliboxd-control-v1";
+constexpr const char* kDaemonRunDir = "/data/adb/calibox/run";
+constexpr const char* kControlSocketPath = "/data/adb/calibox/run/control.sock";
+constexpr const char* kControlLockPath = "/data/adb/calibox/run/control.lock";
 constexpr char kServiceAliveSocket[] = "dev.calibox.tsu.7f3c91.alive";
 constexpr const char* kPanelFile = "/data/user/0/dev.calibox.tsu/files/panel.json";
 constexpr const char* kAppData = "/data/user/0/dev.calibox.tsu";
@@ -259,11 +262,27 @@ struct AbstractSocketAddress {
 };
 
 int listen_control_socket() {
+    if (mkdir(kDaemonRunDir, 0700) != 0 && errno != EEXIST) return -1;
+    struct stat dir_st {};
+    if (lstat(kDaemonRunDir, &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+        dir_st.st_uid != 0 || (dir_st.st_mode & 0777) != 0700) return -1;
+    const int lock_fd = open(kControlLockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+        if (lock_fd >= 0) close(lock_fd);
+        return -1;
+    }
+    unlink(kControlSocketPath);
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-    AbstractSocketAddress endpoint(kControlSocketName);
-    if (bind(fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length) != 0 ||
-        listen(fd, 8) != 0) {
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (strlen(kControlSocketPath) >= sizeof(addr.sun_path)) {
+        close(fd);
+        return -1;
+    }
+    memcpy(addr.sun_path, kControlSocketPath, strlen(kControlSocketPath) + 1);
+    const socklen_t len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + strlen(kControlSocketPath) + 1);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), len) != 0 || chmod(kControlSocketPath, 0600) != 0 || listen(fd, 8) != 0) {
         close(fd);
         return -1;
     }
@@ -273,8 +292,15 @@ int listen_control_socket() {
 int connect_control_socket() {
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-    AbstractSocketAddress endpoint(kControlSocketName);
-    if (connect(fd, reinterpret_cast<sockaddr*>(&endpoint.address), endpoint.length) != 0) {
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (strlen(kControlSocketPath) >= sizeof(addr.sun_path)) {
+        close(fd);
+        return -1;
+    }
+    memcpy(addr.sun_path, kControlSocketPath, strlen(kControlSocketPath) + 1);
+    const socklen_t len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + strlen(kControlSocketPath) + 1);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&addr), len) != 0) {
         close(fd);
         return -1;
     }
@@ -314,9 +340,9 @@ bool has_mcs_categories(const char* label, ssize_t length) {
 }
 
 bool copy_selinux_label(const char* primary_src, const char* fallback_src, const char* dst_path) {
-    char label[4096];
+    char label[4096]{};
     ssize_t length = primary_src != nullptr
-            ? getxattr(primary_src, "security.selinux", label, sizeof(label))
+            ? lgetxattr(primary_src, "security.selinux", label, sizeof(label))
             : -1;
     if (!has_mcs_categories(label, length) && fallback_src != nullptr) {
         char fallback_label[4096];
@@ -328,7 +354,11 @@ bool copy_selinux_label(const char* primary_src, const char* fallback_src, const
         }
     }
     if (length <= 0) return true;
-    return setxattr(dst_path, "security.selinux", label, static_cast<size_t>(length), 0) == 0;
+    const int dst_fd = open(dst_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (dst_fd < 0) return false;
+    const int rc = fsetxattr(dst_fd, "security.selinux", label, static_cast<size_t>(length), 0);
+    close(dst_fd);
+    return rc == 0;
 }
 
 uid_t app_uid() {
@@ -886,8 +916,11 @@ struct Daemon {
         struct stat owner {};
         if (stat(config.profile.c_str(), &owner) == 0 ||
             (!profile_dir.empty() && stat(profile_dir.c_str(), &owner) == 0)) {
-            step = "chown";
-            ok = chown(staged.c_str(), owner.st_uid, owner.st_gid) == 0;
+            const int sfd = open(staged.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            struct stat sst {};
+            step = "fchown";
+            ok = sfd >= 0 && fstat(sfd, &sst) == 0 && S_ISREG(sst.st_mode) && fchown(sfd, owner.st_uid, owner.st_gid) == 0;
+            if (sfd >= 0) close(sfd);
             if (ok) {
                 step = "setxattr security.selinux";
                 ok = copy_selinux_label(

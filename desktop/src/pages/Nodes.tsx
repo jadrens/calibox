@@ -16,6 +16,7 @@ import { hideFailedAtom, nodeSortAtom, openGroupsAtom } from '~/store/nodes';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import { delayColor, formatDelayText, resolveDelay } from '~/utils/format';
 import { groupEntries, listNodes, nameMatches, type NodeFilter, nowChain } from '~/utils/nodeList';
+import { foldedNodeGroupsEqual, isGroupGridEqual } from '~/utils/nodesState';
 import { type FoldedNodeGroup, parseGroupName } from '~/utils/relayNames';
 
 type Shown = { open: boolean; list: FoldedNodeGroup[] };
@@ -80,11 +81,24 @@ function areGroupCardsEqual(prev: GroupCardProps, next: GroupCardProps): boolean
     prev.onToggle !== next.onToggle ||
     prev.onDialer !== next.onDialer ||
     prev.nodes.testGroup !== next.nodes.testGroup ||
-    prev.nodes.unpin !== next.nodes.unpin
+    prev.nodes.unpin !== next.nodes.unpin ||
+    prev.nodes.select !== next.nodes.select ||
+    prev.nodes.testNode !== next.nodes.testNode
   ) {
     return false;
   }
-  return !next.shown.open || prev.nodes === next.nodes;
+  if (!next.shown.open) return true;
+  if (prev.nodes === next.nodes) return true;
+  return isGroupGridEqual(
+    next.group,
+    next.shown.list,
+    prev.nodes.proxies ?? {},
+    next.nodes.proxies ?? {},
+    prev.nodes.dialers,
+    next.nodes.dialers,
+    prev.nodes.testing,
+    next.nodes.testing,
+  );
 }
 
 const GroupCard = memo(function GroupCard({
@@ -201,8 +215,9 @@ export function NodesPage() {
   const queryRef = useRef(query);
   queryRef.current = query;
   const top = useRef<HTMLDivElement>(null);
+  const prevShownRef = useRef<Map<string, Shown>>(new Map());
   useEffect(() => {
-    setFlipped([]);
+    setFlipped((prev) => (prev.length === 0 ? prev : []));
     top.current?.closest('.page-body')?.scrollTo({ top: 0 });
   }, [query]);
 
@@ -210,6 +225,7 @@ export function NodesPage() {
   const flippedSet = useMemo(() => new Set(flipped), [flipped]);
   const names = useMemo(() => groups.map((g) => g.name), [groups]);
   const shown = useMemo(() => {
+    const prevMap = prevShownRef.current;
     const map = new Map<string, Shown>();
     const filter: NodeFilter = { query: '', sort, hideFailed, fold };
     for (const g of groups) {
@@ -217,9 +233,19 @@ export function NodesPage() {
       const open = query ? matched === flippedSet.has(g.name) : openedSet.has(g.name);
       const list = open || !matched ? listNodes(g.all ?? [], proxies ?? {}, { ...filter, query: matched ? '' : query }) : [];
       if (matched || list.length > 0) {
-        map.set(g.name, open || list.length > 0 ? { open, list } : CLOSED_SHOWN);
+        if (!open && list.length === 0) {
+          map.set(g.name, CLOSED_SHOWN);
+        } else {
+          const prevEntry = prevMap.get(g.name);
+          if (prevEntry && prevEntry.open === open && foldedNodeGroupsEqual(prevEntry.list, list)) {
+            map.set(g.name, prevEntry);
+          } else {
+            map.set(g.name, { open, list });
+          }
+        }
       }
     }
+    prevShownRef.current = map;
     return map;
   }, [groups, proxies, openedSet, flippedSet, query, sort, hideFailed, fold]);
   const entries = useMemo(() => groupEntries(names.filter((n) => shown.has(n))), [names, shown]);
@@ -291,7 +317,12 @@ export function NodesPage() {
           <Button
             icon={anyOpen ? t('Collapse all') : t('Expand all')}
             disabled={Boolean(query)}
-            onClick={() => setOpened(anyOpen ? [] : allKeys)}
+            onClick={() =>
+              setOpened((prev) => {
+                const next = anyOpen ? [] : allKeys;
+                return prev.length === next.length && prev.every((k, i) => k === next[i]) ? prev : next;
+              })
+            }
           >
             {anyOpen ? <ChevronsDownUp size={17} /> : <ChevronsUpDown size={17} />}
           </Button>

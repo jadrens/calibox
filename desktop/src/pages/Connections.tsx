@@ -1,102 +1,135 @@
 import { useAtomValue } from 'jotai';
 import { Pause, Play, X } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { useCore, useDocumentVisible } from '~/app/useCore';
 import { RuleDialog } from '~/components/RuleDialog';
 import { Button, CoreStopped, Empty, KeyValue, Modal, Page, SearchBox } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
-import type { ConnectionItem } from '~/types/calibox';
+import type { ConnectionsSnapshot } from '~/types/calibox';
+import {
+  type ConnectionRow,
+  connectionMatches,
+  createSnapshotThrottler,
+  hostOf,
+  reconcileConnectionRows,
+  reconcileNow,
+  reconcileTotals,
+  ruleText,
+} from '~/utils/connections';
 import { formatBytes, formatDuration, formatSpeed } from '~/utils/format';
 
-type Row = ConnectionItem & { up: number; down: number; startMs: number };
 type SortKey = 'time' | 'speed' | 'traffic';
 
-const hostOf = ({ metadata: m }: ConnectionItem) => m.sniffHost || m.host || m.destinationIP;
-
-function connectionMatches(c: Row, q: string): boolean {
-  const m = c.metadata;
-  if (
-    m.host?.toLowerCase().includes(q) ||
-    m.sniffHost?.toLowerCase().includes(q) ||
-    m.destinationIP?.toLowerCase().includes(q) ||
-    m.process?.toLowerCase().includes(q) ||
-    m.protocol?.toLowerCase().includes(q) ||
-    m.asName?.toLowerCase().includes(q) ||
-    c.rule?.toLowerCase().includes(q) ||
-    c.rulePayload?.toLowerCase().includes(q)
-  ) {
-    return true;
-  }
-  for (let i = 0; i < c.chains.length; i++) {
-    if (c.chains[i].toLowerCase().includes(q)) return true;
-  }
-  return false;
-}
+const ConnectionRowItem = memo(function ConnectionRowItem({
+  row: c,
+  ageText,
+  closeLabel,
+  onSelect,
+  onClose,
+}: {
+  row: ConnectionRow;
+  ageText: string;
+  closeLabel: string;
+  onSelect: (row: ConnectionRow) => void;
+  onClose: (id: string) => void;
+}) {
+  const host = hostOf(c);
+  return (
+    <tr className="clickable" onClick={() => onSelect(c)}>
+      <td title={host}>
+        {host}
+        <span className="muted">:{c.metadata.destinationPort}</span>
+        <small>{[c.metadata.process, (c.metadata.protocol ?? c.metadata.network).toUpperCase()].filter(Boolean).join(' · ')}</small>
+      </td>
+      <td title={[...c.chains].reverse().join(' → ')}>
+        {c.chains[0] ?? 'DIRECT'}
+        {c.chains.length > 1 && <small>{c.chains[c.chains.length - 1]}</small>}
+      </td>
+      <td className="wide-only" title={ruleText(c)}>
+        {c.rule || '—'}
+        {c.rulePayload && <small>{c.rulePayload}</small>}
+      </td>
+      <td className="right">
+        ↓ {formatSpeed(c.down)}
+        <small>↑ {formatSpeed(c.up)}</small>
+      </td>
+      <td className="right">
+        ↓ {formatBytes(c.download)}
+        <small>↑ {formatBytes(c.upload)}</small>
+      </td>
+      <td className="right muted">{ageText}</td>
+      <td className="right" onClick={(e) => e.stopPropagation()}>
+        <Button kind="quiet" small icon={closeLabel} onClick={() => onClose(c.id)}>
+          <X size={14} />
+        </Button>
+      </td>
+    </tr>
+  );
+});
 
 export function ConnectionsPage() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const visible = useDocumentVisible();
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<ConnectionRow[]>([]);
   const [totals, setTotals] = useState({ up: 0, down: 0 });
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('time');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedSnap, setSelectedSnap] = useState<Row | null>(null);
   const [draft, setDraft] = useState<{ rule: string; note: string } | null>(null);
+  const rowsRef = useRef<ConnectionRow[]>([]);
+  const selectedIdRef = useRef<string | null>(null);
+  const selectedSnapRef = useRef<ConnectionRow | null>(null);
+  selectedIdRef.current = selectedId;
   const last = useRef<{ at: number; bytes: Map<string, [number, number]> }>({ at: 0, bytes: new Map() });
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running || !visible) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running, visible]);
 
   useEffect(() => {
     if (!running || paused || !visible) return;
     last.current = { at: 0, bytes: new Map() };
-    return caliboxApi.subscribeConnections(api, (snap) => {
-      const at = Date.now();
-      const { at: before, bytes } = last.current;
-      const seconds = Math.max(0.2, (at - before) / 1000);
-      const list = snap.connections ?? [];
-      const nextBytes = new Map<string, [number, number]>();
-      const nextRows: Row[] = [];
-      for (let i = 0; i < list.length; i++) {
-        const c = list[i];
-        const old = bytes.get(c.id);
-        nextBytes.set(c.id, [c.upload, c.download]);
-        nextRows.push({
-          ...c,
-          up: old ? Math.max(0, (c.upload - old[0]) / seconds) : 0,
-          down: old ? Math.max(0, (c.download - old[1]) / seconds) : 0,
-          startMs: Date.parse(c.start) || 0,
-        });
-      }
-      setRows(nextRows);
-      setTotals({ up: snap.uploadTotal ?? 0, down: snap.downloadTotal ?? 0 });
-      last.current = { at, bytes: nextBytes };
+    const throttler = createSnapshotThrottler<ConnectionsSnapshot>(
+      1000,
+      (snap, at) => {
+        const { at: before, bytes } = last.current;
+        const list = snap.connections ?? [];
+        const reconciled = reconcileConnectionRows(rowsRef.current, list, bytes, at, before);
+        rowsRef.current = reconciled.rows;
+        last.current = { at, bytes: reconciled.bytes };
+        setRows((prev) => (prev === reconciled.rows ? prev : reconciled.rows));
+        setTotals((prev) => reconcileTotals(prev, snap.uploadTotal ?? 0, snap.downloadTotal ?? 0));
+        setNow((prev) => reconcileNow(prev, at, list.length > 0 || selectedIdRef.current !== null));
+      },
+      (fn, ms) => window.setTimeout(fn, ms),
+      (id) => window.clearTimeout(id),
+    );
+    const unsub = caliboxApi.subscribeConnections(api, (snap) => {
+      throttler.push(snap, Date.now());
     });
+    return () => {
+      throttler.clear();
+      unsub();
+    };
   }, [api, running, paused, visible]);
 
   const selected = useMemo(() => {
     if (!selectedId) return null;
-    return rows.find((r) => r.id === selectedId) ?? selectedSnap;
-  }, [rows, selectedId, selectedSnap]);
-  useEffect(() => {
-    if (selected) setSelectedSnap(selected);
-  }, [selected]);
+    const live = rows.find((r) => r.id === selectedId);
+    if (live) {
+      selectedSnapRef.current = live;
+      return live;
+    }
+    return selectedSnapRef.current;
+  }, [rows, selectedId]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = q ? rows.filter((c) => connectionMatches(c, q)) : [...rows];
-    const value: Record<SortKey, (c: Row) => number> = {
+    const value: Record<SortKey, (c: ConnectionRow) => number> = {
       time: (c) => c.startMs,
       speed: (c) => c.up + c.down,
       traffic: (c) => c.upload + c.download,
@@ -105,18 +138,30 @@ export function ConnectionsPage() {
     return list.sort((a, b) => metric(b) - metric(a)).slice(0, 200);
   }, [rows, search, sort]);
 
+  const clearSelection = useCallback(() => {
+    selectedSnapRef.current = null;
+    setSelectedId(null);
+  }, []);
+  const selectRow = useCallback((row: ConnectionRow) => {
+    selectedSnapRef.current = row;
+    setSelectedId(row.id);
+  }, []);
+  const close = useCallback(
+    (id: string) => {
+      setRows((prev) => {
+        const next = prev.filter((c) => c.id !== id);
+        rowsRef.current = next;
+        return next.length === prev.length ? prev : next;
+      });
+      void attempt(() => caliboxApi.closeConnection(api, id));
+    },
+    [api],
+  );
+
   const title = t('Connections');
   if (!running) return <CoreStopped title={title} />;
 
-  const clearSelection = () => {
-    setSelectedId(null);
-    setSelectedSnap(null);
-  };
-  const close = (id: string) => {
-    setRows((prev) => prev.filter((c) => c.id !== id));
-    void attempt(() => caliboxApi.closeConnection(api, id));
-  };
-  const makeRule = (c: Row) => {
+  const makeRule = (c: ConnectionRow) => {
     const { sniffHost, host, destinationIP, process } = c.metadata;
     const domain = sniffHost || host;
     clearSelection();
@@ -127,8 +172,8 @@ export function ConnectionsPage() {
       note: process ?? '',
     });
   };
-  const ruleText = (c: Row) => [c.rule, c.rulePayload].filter(Boolean).join(' · ') || '—';
-  const age = (c: Row) => formatDuration(c.startMs > 0 ? Math.max(0, (now - c.startMs) / 1000) : 0, t);
+  const age = (c: ConnectionRow) => formatDuration(c.startMs > 0 ? Math.max(0, (now - c.startMs) / 1000) : 0, t);
+  const closeLabel = t('Close connection');
   const heading = (key: SortKey, label: string) => (
     <button type="button" className={sort === key ? 'on' : ''} title={t('Sort by this column')} onClick={() => setSort(key)}>
       {label}
@@ -190,42 +235,14 @@ export function ConnectionsPage() {
             </thead>
             <tbody>
               {shown.map((c) => (
-                <tr
+                <ConnectionRowItem
                   key={c.id}
-                  className="clickable"
-                  onClick={() => {
-                    setSelectedId(c.id);
-                    setSelectedSnap(c);
-                  }}
-                >
-                  <td title={hostOf(c)}>
-                    {hostOf(c)}
-                    <span className="muted">:{c.metadata.destinationPort}</span>
-                    <small>{[c.metadata.process, (c.metadata.protocol ?? c.metadata.network).toUpperCase()].filter(Boolean).join(' · ')}</small>
-                  </td>
-                  <td title={[...c.chains].reverse().join(' → ')}>
-                    {c.chains[0] ?? 'DIRECT'}
-                    {c.chains.length > 1 && <small>{c.chains[c.chains.length - 1]}</small>}
-                  </td>
-                  <td className="wide-only" title={ruleText(c)}>
-                    {c.rule || '—'}
-                    {c.rulePayload && <small>{c.rulePayload}</small>}
-                  </td>
-                  <td className="right">
-                    ↓ {formatSpeed(c.down)}
-                    <small>↑ {formatSpeed(c.up)}</small>
-                  </td>
-                  <td className="right">
-                    ↓ {formatBytes(c.download)}
-                    <small>↑ {formatBytes(c.upload)}</small>
-                  </td>
-                  <td className="right muted">{age(c)}</td>
-                  <td className="right" onClick={(e) => e.stopPropagation()}>
-                    <Button kind="quiet" small icon={t('Close connection')} onClick={() => close(c.id)}>
-                      <X size={14} />
-                    </Button>
-                  </td>
-                </tr>
+                  row={c}
+                  ageText={age(c)}
+                  closeLabel={closeLabel}
+                  onSelect={selectRow}
+                  onClose={close}
+                />
               ))}
             </tbody>
           </table>
