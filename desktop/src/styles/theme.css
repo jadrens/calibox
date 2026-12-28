@@ -1333,6 +1333,19 @@ textarea.input {
   gap: 6px;
 }
 
+.geodata-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.geodata-progress-head .num {
+  flex: none;
+  font-size: 12.5px;
+  opacity: 0.85;
+}
+
 .progress {
   height: 4px;
   border-radius: 2px;
@@ -1552,6 +1565,45 @@ textarea.input {
 .start .code {
   width: 100%;
   max-height: 200px;
+}
+
+.start-download {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.start-download > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.start-download-body {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.start-download .progress {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--on-surface) 14%, transparent);
+}
+
+.start-download .progress i {
+  background: var(--primary);
+}
+
+.start-download small {
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
 }
 
 .start .btn {

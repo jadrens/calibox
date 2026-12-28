@@ -139,6 +139,15 @@ impl Default for ControllerConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeodataDownload {
+    pub name: String,
+    pub received: u64,
+    /// 0 if it is not known.
+    pub total: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreStatus {
@@ -616,6 +625,7 @@ pub struct AppState {
     pub pac_shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
     pub pending_tun_privilege: Mutex<Option<TunPrivilegeRequest>>,
+    pub geodata_download: std::sync::Mutex<Option<GeodataDownload>>,
     pub close_action: std::sync::Mutex<CloseAction>,
     pub core_lifecycle_gen: AtomicU64,
     pub core_maintenance_depth: AtomicUsize,
@@ -661,6 +671,7 @@ impl AppState {
             pac_shutdown_tx: Mutex::new(None),
             pending_deep_links: Mutex::new(Vec::new()),
             pending_tun_privilege: Mutex::new(None),
+            geodata_download: std::sync::Mutex::new(None),
             close_action: std::sync::Mutex::new(close_action),
             core_lifecycle_gen: AtomicU64::new(0),
             core_maintenance_depth: AtomicUsize::new(0),

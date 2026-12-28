@@ -35,6 +35,7 @@ import {
 export const tauriApi = {
   // Core & platform
   getCoreStatus: () => invoke<CoreStatus>('get_core_status'),
+  getGeodataDownload: () => invoke<GeodataDownload | null>('get_geodata_download'),
   startCore: () => invoke<CoreStatus>('start_core'),
   stopCore: () => invoke<CoreStatus>('stop_core'),
   restartCore: () => invoke<CoreStatus>('restart_core'),

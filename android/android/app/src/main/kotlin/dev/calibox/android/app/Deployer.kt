@@ -3,6 +3,8 @@ package dev.calibox.android.app
 import android.content.Context
 import android.util.Base64
 import dev.calibox.android.AtomicFiles
+import dev.calibox.android.GeoDownload
+import dev.calibox.android.GeoDownloadState
 import dev.calibox.android.Lang
 import dev.calibox.android.R
 import dev.calibox.android.VpnCore
@@ -254,6 +256,10 @@ internal object Deployer {
         status.coreRunning = status.daemonRunning && VpnCore.ready(context)
         status.vpnTun = VpnCore.tunActive(context)
         status.startedAtMillis = VpnCore.startedAtMillis(context)
+        status.geoDownload = if (status.daemonRunning && !status.coreRunning) {
+            GeoDownload.current(context)
+        } else null
+        status.preparing = status.geoDownload != null
         if (!status.daemonRunning) status.vpnError = VpnCore.lastError(context)
         var version = bundledVersion
         if (version == null && status.kernelBundled) {
@@ -515,6 +521,9 @@ internal object Deployer {
             status.daemonRunning = daemon.optBoolean("running")
             status.coreRunning = daemon.optBoolean("core_running")
             status.corePid = daemon.optInt("core_pid")
+            val geo = GeoDownloadState.parseDaemonStatus(value)
+            status.preparing = geo.preparing
+            status.geoDownload = GeoDownload.fromRecord(geo.download)
         } catch (ignored: JSONException) {
         }
     }
@@ -834,6 +843,8 @@ internal object Deployer {
         var daemonRunning: Boolean = false
         var coreRunning: Boolean = false
         var corePid: Int = 0
+        var preparing: Boolean = false
+        var geoDownload: GeoDownload? = null
         var startedAtMillis: Long = 0L
         var kernelVersion: String = ""
 

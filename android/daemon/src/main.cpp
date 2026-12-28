@@ -981,11 +981,88 @@ bool write_prepare_profile_stamp(const std::string& stamp_path,
     return true;
 }
 
+struct GeoDownloadInfo {
+    std::string file;
+    uint64_t received = 0;
+    uint64_t total = 0;
+
+    bool operator==(const GeoDownloadInfo& other) const {
+        return file == other.file && received == other.received && total == other.total;
+    }
+};
+
+std::optional<std::string_view> extract_geo_log_field(std::string_view fields, std::string_view key) {
+    size_t pos = 0;
+    while (pos < fields.size()) {
+        while (pos < fields.size() && (fields[pos] == ' ' || fields[pos] == '\t' || fields[pos] == '\r')) {
+            ++pos;
+        }
+        if (pos >= fields.size()) break;
+        size_t end = pos;
+        while (end < fields.size() && fields[end] != ' ' && fields[end] != '\t' && fields[end] != '\r' &&
+               fields[end] != '\n') {
+            ++end;
+        }
+        const std::string_view token = fields.substr(pos, end - pos);
+        if (token.size() > key.size() + 1 && token.substr(0, key.size()) == key && token[key.size()] == '=') {
+            std::string_view val = token.substr(key.size() + 1);
+            if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
+                val = val.substr(1, val.size() - 2);
+            }
+            return val;
+        }
+        pos = end;
+    }
+    return std::nullopt;
+}
+
+uint64_t parse_u64_or_zero(std::optional<std::string_view> raw) {
+    if (!raw.has_value() || raw->empty()) return 0;
+    uint64_t out = 0;
+    const char* first = raw->data();
+    const char* last = first + raw->size();
+    const auto [ptr, ec] = std::from_chars(first, last, out);
+    return (ec == std::errc() && ptr == last) ? out : 0;
+}
+
+std::optional<GeoDownloadInfo> parse_geo_download_line(std::string_view line) {
+    static constexpr std::string_view kMarker = "downloading a missing database";
+    const size_t idx = line.find(kMarker);
+    if (idx == std::string_view::npos) return std::nullopt;
+    const std::string_view fields = line.substr(idx + kMarker.size());
+    const auto file = extract_geo_log_field(fields, "file");
+    if (!file.has_value() || file->empty()) return std::nullopt;
+    return GeoDownloadInfo{
+        std::string(*file),
+        parse_u64_or_zero(extract_geo_log_field(fields, "received")),
+        parse_u64_or_zero(extract_geo_log_field(fields, "total")),
+    };
+}
+
+std::optional<std::string> parse_geo_installed_line(std::string_view line) {
+    static constexpr std::string_view kMarker = "database installed";
+    const size_t idx = line.find(kMarker);
+    if (idx == std::string_view::npos) return std::nullopt;
+    const std::string_view fields = line.substr(idx + kMarker.size());
+    const auto file = extract_geo_log_field(fields, "file");
+    if (!file.has_value() || file->empty()) return std::nullopt;
+    return std::string(*file);
+}
+
+struct Daemon;
+void handle_client(int server, Daemon& daemon);
+
 struct Daemon {
     Config config;
     DashboardConfig dashboard;
     pid_t core_pid = -1;
     bool app_config_written = false;
+    bool preparing = false;
+    std::optional<GeoDownloadInfo> geo_download;
+    off_t core_log_scan_offset = 0;
+    std::string core_log_partial;
+    Clock::time_point core_spawned_at{};
+    Clock::time_point last_geo_activity{};
     Clock::time_point next_core_start = Clock::now();
     Clock::time_point next_app_check = Clock::now();
     Clock::time_point next_log_rotate = Clock::now() + std::chrono::milliseconds(kLogRotateIntervalMs);
@@ -1021,7 +1098,69 @@ struct Daemon {
         closedir(dir);
     }
 
-    Prepared prepare_profile() {
+    void ingest_geo_log_chunk(std::string& partial, std::string_view chunk, bool* saw_activity = nullptr) {
+        for (char ch : chunk) {
+            if (ch != '\n') {
+                if (partial.size() < 4096) partial.push_back(ch);
+                continue;
+            }
+            if (const auto dl = parse_geo_download_line(partial)) {
+                geo_download = *dl;
+                last_geo_activity = Clock::now();
+                if (saw_activity) *saw_activity = true;
+            } else if (parse_geo_installed_line(partial).has_value()) {
+                geo_download.reset();
+                last_geo_activity = Clock::now();
+                if (saw_activity) *saw_activity = true;
+            }
+            partial.clear();
+        }
+    }
+
+    void refresh_core_startup_geo(const char* log_path = kLogFile) {
+        if (preparing) return;
+        if (core_pid <= 0) {
+            geo_download.reset();
+            core_log_partial.clear();
+            return;
+        }
+        const auto now = Clock::now();
+        const bool within_boot_window = (now - core_spawned_at) < std::chrono::seconds(180);
+        if (!within_boot_window && !geo_download.has_value()) return;
+
+        const int fd = open(log_path, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            struct stat st {};
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+                if (st.st_size < core_log_scan_offset) {
+                    core_log_scan_offset = 0;
+                    core_log_partial.clear();
+                }
+                if (st.st_size > core_log_scan_offset) {
+                    const off_t max_step = 128 * 1024;
+                    if (st.st_size - core_log_scan_offset > max_step) {
+                        core_log_scan_offset = st.st_size - max_step;
+                        core_log_partial.clear();
+                    }
+                    if (lseek(fd, core_log_scan_offset, SEEK_SET) == core_log_scan_offset) {
+                        char buf[4096];
+                        ssize_t n = 0;
+                        while ((n = read(fd, buf, sizeof(buf))) > 0) {
+                            core_log_scan_offset += n;
+                            ingest_geo_log_chunk(core_log_partial,
+                                                 std::string_view(buf, static_cast<size_t>(n)));
+                        }
+                    }
+                }
+            }
+            close(fd);
+        }
+        if (geo_download.has_value() && (now - last_geo_activity) > std::chrono::seconds(90)) {
+            geo_download.reset();
+        }
+    }
+
+    Prepared prepare_profile(int server_fd = -1) {
         if (access(config.profile_helper.c_str(), X_OK) != 0) {
             std::cerr << "Profile helper unavailable (" << config.profile_helper << ": " << strerror(errno)
                       << ")\n";
@@ -1046,18 +1185,35 @@ struct Daemon {
             return Prepared::Failed;
         }
         close(staged_fd);
+
+        int pipefd[2]{-1, -1};
+        if (pipe2(pipefd, O_CLOEXEC) == 0) {
+            const int flags = fcntl(pipefd[0], F_GETFL, 0);
+            if (flags >= 0) (void)fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+        }
+
         const pid_t parent = getpid();
         const pid_t helper = fork();
         if (helper < 0) {
             std::cerr << "Cannot start profile helper: " << strerror(errno) << '\n';
+            if (pipefd[0] >= 0) close(pipefd[0]);
+            if (pipefd[1] >= 0) close(pipefd[1]);
             unlink(staged.c_str());
             return Prepared::Failed;
         }
         if (helper == 0) {
             unblock_daemon_signals();
             if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(126);
-            const int logfd = open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-            if (logfd >= 0) { dup2(logfd, STDOUT_FILENO); dup2(logfd, STDERR_FILENO); }
+            if (pipefd[0] >= 0) close(pipefd[0]);
+            if (pipefd[1] >= 0) {
+                dup2(pipefd[1], STDOUT_FILENO);
+                dup2(pipefd[1], STDERR_FILENO);
+                close(pipefd[1]);
+            } else {
+                const int logfd = open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+                if (logfd >= 0) { dup2(logfd, STDOUT_FILENO); dup2(logfd, STDERR_FILENO); }
+            }
+            setenv("NO_COLOR", "1", 1);
             setenv("CALIBOX_PREPARE_INPUT", config.profile.c_str(), 1);
             setenv("CALIBOX_PREPARE_OUTPUT", staged.c_str(), 1);
             setenv("CALIBOX_PREPARE_WORKDIR", config.workdir.c_str(), 1);
@@ -1075,20 +1231,95 @@ struct Daemon {
             execl(config.profile_helper.c_str(), config.profile_helper.c_str(), "-V", static_cast<char*>(nullptr));
             _exit(127);
         }
-        // Bounded, and abandoned on SIGTERM or a removed .enabled so stopping is not held up.
-        const auto deadline = Clock::now() + std::chrono::seconds(15);
+        if (pipefd[1] >= 0) close(pipefd[1]);
+        const int logfd = pipefd[0] >= 0
+                ? open(kLogFile, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)
+                : -1;
+
+        struct PrepareReset {
+            Daemon& d;
+            int read_fd;
+            int out_log_fd;
+            ~PrepareReset() {
+                d.preparing = false;
+                d.geo_download.reset();
+                if (read_fd >= 0) close(read_fd);
+                if (out_log_fd >= 0) close(out_log_fd);
+            }
+        } reset_guard{*this, pipefd[0], logfd};
+
+        preparing = true;
+        geo_download.reset();
+        std::string partial;
+
+        auto drain_pipe = [&]() -> bool {
+            if (pipefd[0] < 0) return false;
+            bool saw_geo = false;
+            char buf[4096];
+            while (true) {
+                const ssize_t n = read(pipefd[0], buf, sizeof(buf));
+                if (n > 0) {
+                    if (logfd >= 0) (void)write_all(logfd, std::string_view(buf, static_cast<size_t>(n)));
+                    ingest_geo_log_chunk(partial, std::string_view(buf, static_cast<size_t>(n)), &saw_geo);
+                    continue;
+                }
+                if (n < 0 && errno == EINTR) continue;
+                break;
+            }
+            return saw_geo;
+        };
+
+        // Bounded, extended while downloading missing rule databases, and abandoned on SIGTERM or
+        // a removed .enabled so stopping is never held up. Also services control.sock STATUS/STOP.
+        const auto started_tp = Clock::now();
+        const auto hard_deadline = started_tp + std::chrono::seconds(600);
+        auto deadline = started_tp + std::chrono::seconds(20);
         int status = 0;
         bool finished = false;
         while (!(finished = reap_process(helper, &status))) {
+            if (drain_pipe() || geo_download.has_value()) {
+                deadline = std::min(hard_deadline, Clock::now() + std::chrono::seconds(90));
+            }
             if (Clock::now() >= deadline || stop_requested() || !enabled()) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            pollfd wait_fds[2]{};
+            nfds_t wait_nfds = 0;
+            nfds_t pipe_idx = 2;
+            nfds_t srv_idx = 2;
+            if (pipefd[0] >= 0) {
+                pipe_idx = wait_nfds++;
+                wait_fds[pipe_idx] = {pipefd[0], POLLIN, 0};
+            }
+            if (server_fd >= 0) {
+                srv_idx = wait_nfds++;
+                wait_fds[srv_idx] = {server_fd, POLLIN, 0};
+            }
+            if (wait_nfds > 0) {
+                (void)poll(wait_fds, wait_nfds, 50);
+                if (pipe_idx < wait_nfds && (wait_fds[pipe_idx].revents & (POLLIN | POLLHUP))) {
+                    if (drain_pipe() || geo_download.has_value()) {
+                        deadline = std::min(hard_deadline, Clock::now() + std::chrono::seconds(90));
+                    }
+                }
+                if (srv_idx < wait_nfds && (wait_fds[srv_idx].revents & POLLIN)) {
+                    handle_client(server_fd, *this);
+                }
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
         }
+        (void)drain_pipe();
         if (!finished) {
             kill(helper, SIGKILL);
             while (waitpid(helper, &status, 0) < 0 && errno == EINTR) {}
+            (void)drain_pipe();
             unlink(staged.c_str());
-            std::cerr << (stopping || !enabled() ? "Profile helper cancelled by stop\n"
-                                                 : "Profile helper timed out after 15 s\n");
+            const auto elapsed_s =
+                    std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started_tp).count();
+            if (stopping || !enabled()) {
+                std::cerr << "Profile helper cancelled by stop\n";
+            } else {
+                std::cerr << "Profile helper timed out after " << elapsed_s << " s\n";
+            }
             return Prepared::Failed;
         }
         if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {
@@ -1151,9 +1382,9 @@ struct Daemon {
         return ok ? Prepared::Ready : Prepared::Failed;
     }
 
-    void start_core() {
+    void start_core(int server_fd = -1) {
         std::string profile = runtime_profile();
-        switch (prepare_profile()) {
+        switch (prepare_profile(server_fd)) {
         case Prepared::Ready:
             break;
         case Prepared::HelperMissing:
@@ -1166,6 +1397,10 @@ struct Daemon {
             next_core_start = Clock::now() + std::chrono::milliseconds(config.core_restart_ms);
             return;
         }
+        struct stat log_st {};
+        core_log_scan_offset = (stat(kLogFile, &log_st) == 0 && S_ISREG(log_st.st_mode)) ? log_st.st_size : 0;
+        core_log_partial.clear();
+        core_spawned_at = Clock::now();
         const pid_t parent = getpid();
         const pid_t child = fork();
         if (child < 0) {
@@ -1184,6 +1419,7 @@ struct Daemon {
                 dup2(logfd, STDOUT_FILENO);
                 dup2(logfd, STDERR_FILENO);
             }
+            setenv("NO_COLOR", "1", 1);
             execl(config.binary.c_str(), config.binary.c_str(), "-d", config.workdir.c_str(),
                   "-c", profile.c_str(), static_cast<char*>(nullptr));
             _exit(127);
@@ -1198,6 +1434,8 @@ struct Daemon {
     void reap_core() {
         if (core_pid <= 0 || !reap_process(core_pid)) return;
         core_pid = -1;
+        geo_download.reset();
+        core_log_partial.clear();
         cleanup_kernel_routing();
         next_core_start = Clock::now() +
                 std::chrono::milliseconds(config.core_restart_ms);
@@ -1209,9 +1447,9 @@ struct Daemon {
                 std::chrono::milliseconds(config.app_start_grace_ms);
     }
 
-    void start() {
+    void start(int server_fd = -1) {
         remove_stale_staged_files();
-        start_core();
+        start_core(server_fd);
         // A core that never started has already logged why; maintain() retries both.
         if (core_pid > 0 && !app_config_written) {
             std::cerr << "Cannot write APK configuration: " << kPanelFile << '\n';
@@ -1219,14 +1457,15 @@ struct Daemon {
         }
     }
 
-    void maintain() {
+    void maintain(int server_fd = -1) {
         const auto now = Clock::now();
         reap_core();
+        refresh_core_startup_geo();
         if (now >= next_log_rotate) {
             rotate_log();
             next_log_rotate = now + std::chrono::milliseconds(kLogRotateIntervalMs);
         }
-        if (core_pid <= 0 && now >= next_core_start && enabled()) start_core();
+        if (core_pid <= 0 && now >= next_core_start && enabled()) start_core(server_fd);
         if (now < next_app_check) return;
 
         if (!app_config_written) {
@@ -1246,13 +1485,21 @@ struct Daemon {
     }
 
     std::string status() const {
-        return Json{{"running", true},
-                    {"core_running", core_pid > 0},
-                    {"core_pid", core_pid > 0 ? core_pid : 0}}
-                .dump() + "\n";
+        Json obj{{"running", true},
+                 {"core_running", core_pid > 0},
+                 {"core_pid", core_pid > 0 ? core_pid : 0},
+                 {"preparing", preparing}};
+        if (geo_download.has_value()) {
+            obj["geo_download"] = {{"file", geo_download->file},
+                                   {"received", geo_download->received},
+                                   {"total", geo_download->total}};
+        }
+        return obj.dump() + "\n";
     }
 
     void stop_core() {
+        geo_download.reset();
+        core_log_partial.clear();
         if (core_pid <= 0) {
             cleanup_kernel_routing();
             return;
@@ -1288,7 +1535,10 @@ void handle_client(int server, Daemon& daemon) {
         const std::string command = trim(
                 std::string(buffer, static_cast<size_t>(count)));
         std::string reply;
-        if (command == "STATUS") reply = daemon.status();
+        if (command == "STATUS") {
+            daemon.refresh_core_startup_geo();
+            reply = daemon.status();
+        }
         else if (command == "STOP") {
             stopping = 1;
             reply = "OK\n";
@@ -1346,7 +1596,7 @@ int main(int argc, char** argv) {
                   << " (" << strerror(errno) << "); continuing in inherited cgroup\n";
     }
 
-    daemon.start();
+    daemon.start(server);
     while (!stopping && daemon.enabled()) {
         pollfd fds[3]{};
         nfds_t nfds = 0;
@@ -1371,7 +1621,7 @@ int main(int argc, char** argv) {
         if (sig_idx < nfds && (fds[sig_idx].revents & POLLIN)) drain_signal_fd(sigfd);
         if (inotify_idx < nfds && (fds[inotify_idx].revents & POLLIN)) drain_inotify(inotify_fd);
         if (stopping || !daemon.enabled()) break;
-        daemon.maintain();
+        daemon.maintain(server);
     }
 
     if (inotify_fd >= 0) close(inotify_fd);

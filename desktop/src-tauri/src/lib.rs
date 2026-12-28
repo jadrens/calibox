@@ -404,6 +404,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // Core lifecycle & platform
             commands::core::get_core_status,
+            commands::core::get_geodata_download,
             commands::core::start_core,
             commands::core::stop_core,
             commands::core::restart_core,
