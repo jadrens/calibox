@@ -53,12 +53,11 @@ internal object CoreApi {
                         code = parseStatusCode(bytes, headerEnd)
                         if (code == 204 || code >= 400) return Response(code, null)
                         if (isChunkedHeader(bytes, headerEnd)) {
+                            // Streams such as /traffic never end, so take the first object, as below.
                             val rest = ByteArrayInputStream(bytes, headerEnd, size - headerEnd)
-                            val decoded = readBoundedUtf8(ChunkedStream(SequenceInputStream(rest, input)), MAX_RESPONSE_BYTES)
+                            val json = firstObject(ChunkedStream(SequenceInputStream(rest, input)), MAX_RESPONSE_BYTES)
                                 ?: return Response(code, null)
-                            val start = decoded.indexOf('{')
-                            if (start < 0) return Response(code, null)
-                            return Response(code, JSONObject(decoded.substring(start)))
+                            return Response(code, JSONObject(json))
                         }
                         scanned = headerEnd
                     }
@@ -224,17 +223,43 @@ internal object CoreApi {
         return false
     }
 
+    /** The first complete top-level JSON object in [input], without waiting for the stream to end. */
     @Throws(IOException::class)
-    private fun readBoundedUtf8(input: InputStream, maxBytes: Int): String? {
+    internal fun firstObject(input: InputStream, maxBytes: Int): String? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            if (out.size() + n > maxBytes) return null
-            out.write(buf, 0, n)
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var read = 0
+        while (read < maxBytes) {
+            val n = input.read(buf, 0, min(buf.size, maxBytes - read))
+            if (n < 0) return null
+            read += n
+            for (i in 0..<n) {
+                val ch = buf[i]
+                if (depth == 0) {
+                    if (ch != '{'.code.toByte()) continue
+                    depth = 1
+                    out.write(ch.toInt())
+                    continue
+                }
+                out.write(ch.toInt())
+                if (escaped) {
+                    escaped = false
+                } else if (quoted) {
+                    if (ch == '\\'.code.toByte()) escaped = true
+                    else if (ch == '"'.code.toByte()) quoted = false
+                } else if (ch == '"'.code.toByte()) {
+                    quoted = true
+                } else if (ch == '{'.code.toByte()) {
+                    depth++
+                } else if (ch == '}'.code.toByte() && --depth == 0) {
+                    return String(out.toByteArray(), StandardCharsets.UTF_8)
+                }
+            }
         }
-        return String(out.toByteArray(), StandardCharsets.UTF_8)
+        return null
     }
 
     private class ChunkedStream(input: InputStream) : FilterInputStream(input) {
