@@ -139,6 +139,15 @@ impl Default for ControllerConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeodataDownload {
+    pub name: String,
+    pub received: u64,
+    /// 0 if it is not known.
+    pub total: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreStatus {
@@ -322,6 +331,23 @@ pub struct WebDavConfig {
     pub file_name: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkSwitchRule {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub cidr: String,
+    pub gateway: String,
+    pub ssid: String,
+    pub fingerprint: String,
+    pub target_kind: String,
+    pub target_name: String,
+    pub choice: String,
+    pub fallback_choice: String,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CloseAction {
@@ -366,6 +392,14 @@ pub struct AppSettings {
     pub config_overrides: CaliboxConfigOverrides,
     pub window_geometry: Option<WindowGeometry>,
     pub webdav: WebDavConfig,
+    pub auto_background_probe: bool,
+    #[serde(default = "default_probe_interval_mins")]
+    pub background_probe_interval_mins: u32,
+    pub network_switch_rules: Vec<NetworkSwitchRule>,
+}
+
+fn default_probe_interval_mins() -> u32 {
+    15
 }
 
 impl Default for AppSettings {
@@ -406,6 +440,9 @@ impl Default for AppSettings {
                 file_name: "calibox-backup.json".to_string(),
                 ..WebDavConfig::default()
             },
+            auto_background_probe: false,
+            background_probe_interval_mins: 15,
+            network_switch_rules: Vec::new(),
         }
     }
 }
@@ -616,6 +653,7 @@ pub struct AppState {
     pub pac_shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub pending_deep_links: Mutex<Vec<DeepLinkImportPayload>>,
     pub pending_tun_privilege: Mutex<Option<TunPrivilegeRequest>>,
+    pub geodata_download: std::sync::Mutex<Option<GeodataDownload>>,
     pub close_action: std::sync::Mutex<CloseAction>,
     pub core_lifecycle_gen: AtomicU64,
     pub core_maintenance_depth: AtomicUsize,
@@ -661,6 +699,7 @@ impl AppState {
             pac_shutdown_tx: Mutex::new(None),
             pending_deep_links: Mutex::new(Vec::new()),
             pending_tun_privilege: Mutex::new(None),
+            geodata_download: std::sync::Mutex::new(None),
             close_action: std::sync::Mutex::new(close_action),
             core_lifecycle_gen: AtomicU64::new(0),
             core_maintenance_depth: AtomicUsize::new(0),

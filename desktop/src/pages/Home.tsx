@@ -1,18 +1,19 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { ChevronRight, Copy, RefreshCw } from 'lucide-react';
+import { ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
-import { Button, Page, Select, Spinner } from '~/components/ui';
+import { Button, GeodataProgressView, Page, Select, Spinner } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
   appSettingsAtom,
   attempt,
+  geodataDownloadAtom,
   memorySampleAtom,
   notify,
   platformInfoAtom,
@@ -130,30 +131,37 @@ function FirstRun() {
   );
 }
 
-function NotRunning() {
+export function NotRunning() {
   const { t } = useI18n();
   const { status, busy, tun, start, startWithoutTun } = useCore();
+  const geodata = useAtomValue(geodataDownloadAtom);
   const setTab = useSetAtom(activeTabAtom);
   const failed = status.state === 'error';
+  const starting = busy || (!failed && geodata !== null);
   return (
     <div className="start">
       <h1>
         {failed
           ? t('It did not start')
-          : busy
+          : starting
             ? t('Starting…')
             : t('The core is not running')}
       </h1>
       {failed ? (
         <div className="code">{status.error}</div>
+      ) : geodata ? (
+        <div className="start-download" role="status" aria-live="polite">
+          <Download size={18} />
+          <GeodataProgressView geodata={geodata} className="start-download-body" />
+        </div>
       ) : (
         <p className="muted">
           {t('System proxy and TUN on the left take effect once it runs.')}
         </p>
       )}
       <div className="row wrap">
-        <Button kind="primary" disabled={busy} onClick={() => void start()}>
-          {busy ? t('Please wait…') : failed ? t('Retry') : t('Start')}
+        <Button kind="primary" disabled={starting} onClick={() => void start()}>
+          {starting ? t('Please wait…') : failed ? t('Retry') : t('Start')}
         </Button>
         {failed && (
           <>

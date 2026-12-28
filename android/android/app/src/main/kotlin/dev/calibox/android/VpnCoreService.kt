@@ -307,14 +307,14 @@ class VpnCoreService : VpnService() {
         }
     }
 
-    private fun startingNotification(detail: String? = null): Notification? {
+    private fun startingNotification(detail: String? = null, progress: GeoDownload? = null): Notification? {
         StatusService.createChannel(this)
         val open = PendingIntent.getActivity(
             this, 3,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Builder(this, StatusService.CHANNEL)
+        val builder = Notification.Builder(this, StatusService.CHANNEL)
             .setSmallIcon(R.drawable.ic_calibox_status)
             .setContentTitle(getString(R.string.app_name) + " · " + getString(R.string.vpn_notif_starting))
             .setContentText(detail)
@@ -322,14 +322,18 @@ class VpnCoreService : VpnService() {
             .setOngoing(true)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
+        if (progress != null) {
+            val permille = progress.permille()
+            builder.setProgress(1000, permille ?: 0, permille == null)
+        }
+        return builder.build()
     }
 
-    private fun showDownload(progress: GeoDownload) {
+    private fun showDownload(progress: GeoDownload?) {
         synchronized(lock) {
             if (!activeWorker()) return
             getSystemService<NotificationManager?>(NotificationManager::class.java)!!
-                .notify(StatusService.NOTIFICATION_ID, startingNotification(progress.text()))
+                .notify(StatusService.NOTIFICATION_ID, startingNotification(progress?.text(), progress))
         }
     }
 
@@ -364,13 +368,15 @@ class VpnCoreService : VpnService() {
                 try {
                     val withTun = synchronized(lock) { tun != null }
                     val controller = try {
-                        GeoDownload.listener = { progress -> if (progress != null) showDownload(progress) }
+                        GeoDownload.listener = { progress -> showDownload(progress) }
                         VpnCore.writeLaunchConfig(this, withTun)
                     } finally {
                         GeoDownload.listener = null
                     }
+                    val logFile = VpnCore.log(this)
+                    val logOffset = if (logFile.isFile()) logFile.length() else 0L
                     process = launch(controller, withTun)
-                    answered = waitForApi(process, controller, withTun)
+                    answered = waitForApi(process, controller, withTun, logOffset)
                 } catch (e: IOException) {
                     // A restart that killed the kernel mid-launch is not a failure.
                     if (restartPending()) continue
@@ -716,6 +722,13 @@ class VpnCoreService : VpnService() {
             CoreApi.request(controller.port, controller.secret, "/network/changed", "POST", "{}")
         } catch (_: Exception) {
         }
+        dev.calibox.android.app.NetworkRuntime.onDaemonTick(
+            context = this,
+            port = controller.port,
+            secret = controller.secret,
+            deviceIdle = false,
+            forceImmediate = true
+        )
     }
 
     /** Opens the VPN when it is wanted and closes it when not.  */
@@ -956,10 +969,20 @@ class VpnCoreService : VpnService() {
 
     /** The controller may open before the core starts its TUN listener.  */
     @Throws(IOException::class, InterruptedException::class)
-    private fun waitForApi(process: java.lang.Process, controller: VpnCore.ControllerInfo, withTun: Boolean): Boolean {
+    private fun waitForApi(
+        process: java.lang.Process,
+        controller: VpnCore.ControllerInfo,
+        withTun: Boolean,
+        initialLogOffset: Long = 0L
+    ): Boolean {
+        val logFile = VpnCore.log(this)
+        var logOffset = initialLogOffset
+        var activeDownload: GeoDownload? = null
+        var sawRuntimeDownload = false
         try {
             return CoreReadiness.await(
-                process, BooleanSupplier {
+                process,
+                BooleanSupplier {
                     val response = CoreApi.request(
                         controller.port,
                         controller.secret, "/configs", "GET", ""
@@ -969,12 +992,27 @@ class VpnCoreService : VpnService() {
                     val activeTun = response.json.optJSONObject("tun")
                     activeTun != null && activeTun.optBoolean("enable")
                 },
-                BooleanSupplier { activeWorker() && !restartPending() }, CORE_READY_TIMEOUT_MS
+                BooleanSupplier { activeWorker() && !restartPending() },
+                CORE_READY_TIMEOUT_MS,
+                BooleanSupplier {
+                    val scan = GeoDownloadState.scanLogTail(logFile, logOffset)
+                    logOffset = scan.nextOffset
+                    if (scan.hasUpdate) {
+                        val next = GeoDownload.fromRecord(scan.latest)
+                        if (next != null) sawRuntimeDownload = true
+                        activeDownload = next
+                        showDownload(next)
+                        GeoDownload.report(this, next)
+                    }
+                    scan.sawActivity || activeDownload != null
+                }
             )
         } catch (e: TimeoutException) {
             val details = VpnCore.tail(readLog(), 4)
             val message: String? = getString(R.string.vpn_api_timeout)
             throw IOException(if (details.isEmpty()) message else message + "\n" + details, e)
+        } finally {
+            if (sawRuntimeDownload) GeoDownload.report(this, null)
         }
     }
 
@@ -1033,6 +1071,7 @@ class VpnCoreService : VpnService() {
             dozeReceiverRegistered = false
             VpnCore.clearReady(this)
             VpnCore.markTun(this, false)
+            GeoDownload.snapshotFile(this).delete()
             process = kernel
             pid = kernelPid
             descriptor = tun

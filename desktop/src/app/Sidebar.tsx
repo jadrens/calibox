@@ -23,7 +23,15 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
 import { ensureLanguage, LANGUAGES, msg, resolveLanguage, useI18n } from '~/i18n';
-import { activeTabAtom, appSettingsAtom, attempt, captureActiveAtom, darkThemeAtom, type AppTab } from '~/store/app';
+import {
+  activeTabAtom,
+  appSettingsAtom,
+  attempt,
+  captureActiveAtom,
+  darkThemeAtom,
+  geodataDownloadAtom,
+  type AppTab,
+} from '~/store/app';
 import { formatDuration } from '~/utils/format';
 import { useCore, useDocumentVisible } from './useCore';
 
@@ -88,7 +96,14 @@ export function Sidebar({
   const [tab, setTab] = useAtom(activeTabAtom);
   const [settings, setSettings] = useAtom(appSettingsAtom);
   const capturing = useAtomValue(captureActiveAtom);
+  const geodata = useAtomValue(geodataDownloadAtom);
   const [menu, setMenu] = useState<MenuState | null>(null);
+
+  const geodataHint = geodata
+    ? geodata.total > 0
+      ? `${geodata.name} · ${Math.min(100, Math.round((geodata.received / geodata.total) * 100))}%`
+      : geodata.name
+    : null;
 
   const stateText = {
     running: t('Running'),
@@ -148,7 +163,9 @@ export function Sidebar({
         </button>
         <div className="grow">
           <b className="clip">{stateText}</b>
-          <small className="num clip">{running ? <Uptime startedAt={status.startedAt} /> : !busy && action}</small>
+          <small className="num clip">
+            {running ? <Uptime startedAt={status.startedAt} /> : geodataHint ?? (!busy && action)}
+          </small>
         </div>
         {running && (
           <Button kind="quiet" icon={t('Restart the core')} disabled={busy} onClick={() => void core.restart()}>

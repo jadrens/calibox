@@ -25,6 +25,7 @@ function areNodeGridPropsEqual(prev: NodeGridProps, next: NodeGridProps): boolea
     prev.group !== next.group ||
     prev.list !== next.list ||
     prev.onDialer !== next.onDialer ||
+    prev.nodes.health !== next.nodes.health ||
     prev.nodes.select !== next.nodes.select ||
     prev.nodes.testNode !== next.nodes.testNode
   ) {
@@ -86,6 +87,13 @@ export const NodeGrid = memo(function NodeGrid({
         const node = chosen?.name ?? f.primary;
         const item = proxies[node];
         const dialer = nodes.dialers[node];
+        const health = nodes.health?.[node];
+        const healthColor =
+          health?.grade === 'good'
+            ? 'var(--success)'
+            : health?.grade === 'bad'
+              ? 'var(--danger)'
+              : 'var(--warning)';
         const targets = folded && !chosen ? f.variants.map((v) => v.name) : [node];
         const delay = bestDelay(proxies, targets);
         const busy = targets.some((n) => nodes.testing.has(n));
@@ -131,6 +139,21 @@ export const NodeGrid = memo(function NodeGrid({
               <small>
                 <TypeLabel type={item?.type} />
               </small>
+              {health && health.samples >= 2 && (
+                <span
+                  className="node-badge num"
+                  style={{ color: healthColor }}
+                  title={t(
+                    'Stability {0}% · P50 {1} ms · P95 {2} ms ({3} probes)',
+                    health.successRate,
+                    health.p50Ms ?? 0,
+                    health.p95Ms ?? 0,
+                    health.samples,
+                  )}
+                >
+                  {health.successRate}%
+                </span>
+              )}
               {dialer && !(folded && !chosen) && (
                 <button
                   type="button"

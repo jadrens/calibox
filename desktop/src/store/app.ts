@@ -99,6 +99,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     password: '',
     fileName: 'calibox-backup.json',
   },
+  autoBackgroundProbe: false,
+  backgroundProbeIntervalMins: 15,
+  networkSwitchRules: [],
 };
 
 export const DEFAULT_CORE_STATUS: CoreStatus = {

@@ -3,7 +3,9 @@ use tauri::{AppHandle, State};
 use crate::core::{manager, release};
 use crate::error::AppResult;
 use crate::platform;
-use crate::state::{AppState, CoreRelease, CoreStatus, CoreUpdate, LogTailResult, PlatformInfo};
+use crate::state::{
+    AppState, CoreRelease, CoreStatus, CoreUpdate, GeodataDownload, LogTailResult, PlatformInfo,
+};
 
 #[tauri::command]
 pub async fn get_core_status(state: State<'_, AppState>) -> AppResult<CoreStatus> {
@@ -15,6 +17,13 @@ pub async fn get_core_status(state: State<'_, AppState>) -> AppResult<CoreStatus
         status.uptime_secs = elapsed.max(0) as u64;
     }
     Ok(status)
+}
+
+#[tauri::command]
+pub async fn get_geodata_download(
+    state: State<'_, AppState>,
+) -> AppResult<Option<GeodataDownload>> {
+    Ok(manager::current_geodata_download(&state))
 }
 
 #[tauri::command]

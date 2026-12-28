@@ -90,6 +90,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     private val revealed: MutableMap<String?, Long?> = HashMap<String?, Long?>()
     private val selections: MutableMap<String?, SelectionQueue> = HashMap<String?, SelectionQueue>()
     private val groupTestNodes: MutableMap<String?, MutableSet<String?>> = HashMap<String?, MutableSet<String?>>()
+    private val nodeHealth: MutableMap<String, NodeHealth.Summary> = HashMap()
+    private var currentFingerprint: String = "offline"
 
     @Volatile
     private var contextVersion = 0
@@ -378,7 +380,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val groups: MutableList<String?>,
         val providers: MutableList<Provider>,
         val landingNodes: MutableSet<String?>,
-        val configs: JSONObject
+        val configs: JSONObject,
+        val fingerprint: String = "offline",
+        val health: Map<String, NodeHealth.Summary> = emptyMap()
     )
 
     private fun load() {
@@ -388,7 +392,18 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val api = activity.api()
         activity.async<ParsedProxies>(
             Work {
-                parseSnapshot(api.json("/proxies"), providersOrEmpty(api), configsOrEmpty(api))
+                val base = parseSnapshot(api.json("/proxies"), providersOrEmpty(api), configsOrEmpty(api))
+                val env = NetworkRuntime.detectEnvironment(activity)
+                val summaries = NodeHealth.loadSummaries(NetworkRuntime.healthFile(activity), env.fingerprint)
+                ParsedProxies(
+                    base.proxies,
+                    base.groups,
+                    base.providers,
+                    base.landingNodes,
+                    base.configs,
+                    env.fingerprint,
+                    summaries
+                )
             },
             Done { parsed: ParsedProxies ->
                 if (version != loadVersion) return@Done
@@ -406,6 +421,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 providers.addAll(parsed.providers)
                 landingNodes.clear()
                 landingNodes.addAll(parsed.landingNodes)
+                currentFingerprint = parsed.fingerprint
+                nodeHealth.clear()
+                nodeHealth.putAll(parsed.health)
                 message = if (groups.isEmpty()) activity.getString(R.string.proxies_none) else null
                 rebuild()
             }, Done { e: Exception ->
@@ -783,20 +801,41 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val timeout = testTimeout()
         val path = ("/proxies/" + Controller.encode(target) + "/delay?url="
                 + Controller.encode(url) + "&timeout=" + timeout)
-        activity.async<Int?>(Work {
+        class NodeProbeResult(
+            val delay: Int,
+            val fingerprint: String,
+            val summaries: Map<String, NodeHealth.Summary>
+        )
+        activity.async<NodeProbeResult>(Work {
             val result = api.call("GET", path, null, timeout + 5000)
-            if (!result.ok()) {
-                if (LatencyResults.probeFailed(result.code, result.json().optString("message"))) return@Work 0
-                throw IOException(result.error())
+            val delayVal = if (!result.ok()) {
+                if (LatencyResults.probeFailed(result.code, result.json().optString("message"))) {
+                    0
+                } else {
+                    throw IOException(result.error())
+                }
+            } else {
+                LatencyResults.value(result.json().opt("delay"))
+                    ?: throw IOException(activity.getString(R.string.proxies_invalid_delay))
             }
-            val value = LatencyResults.value(result.json().opt("delay"))
-            if (value == null) throw IOException(activity.getString(R.string.proxies_invalid_delay))
-            value
-        }, Done { value: Int? ->
+            val fp = NetworkRuntime.detectEnvironment(activity).fingerprint
+            val summaries = NodeHealth.recordProbes(
+                NetworkRuntime.healthFile(activity),
+                fp,
+                mapOf(target to delayVal)
+            )
+            NodeProbeResult(delayVal, fp, summaries)
+        }, Done { probe: NodeProbeResult ->
             if (version != contextVersion) return@Done
             testing.remove("node:" + key)
-            tested.put(key, value)
+            tested.put(key, probe.delay)
             revealed.put(key, SystemClock.uptimeMillis())
+            val fpChanged = currentFingerprint != probe.fingerprint
+            currentFingerprint = probe.fingerprint
+            if (fpChanged || probe.summaries.isNotEmpty()) {
+                nodeHealth.clear()
+                nodeHealth.putAll(probe.summaries)
+            }
             rebuild()
         }, Done { e: Exception ->
             if (version != contextVersion) return@Done
@@ -834,32 +873,58 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val timeout = testTimeout()
         val path = ("/group/" + Controller.encode(checkNotNull(name)) + "/delay?url="
                 + Controller.encode(url) + "&timeout=" + timeout)
-        activity.async<JSONObject?>(Work {
+        class GroupProbeResult(
+            val values: JSONObject,
+            val fingerprint: String,
+            val summaries: Map<String, NodeHealth.Summary>
+        )
+        activity.async<GroupProbeResult>(Work {
             val result = api.call("GET", path, null, timeout + 5000)
-            if (!result.ok()) {
+            val json = if (!result.ok()) {
                 if (result.code == 504 && (result.json().optString("message")
                             == "get delay: all proxies timeout")
                 ) {
                     val failed = JSONObject()
                     for (member in targets.keys) failed.put(member, 0)
-                    return@Work failed
+                    failed
+                } else {
+                    throw IOException(result.error())
                 }
-                throw IOException(result.error())
+            } else {
+                result.json()
             }
-            result.json()
-        }, Done { values: JSONObject? ->
+            val measured = LinkedHashMap<String, Int>()
+            for ((member, leafTarget) in targets) {
+                if (member == null || leafTarget == null) continue
+                val v = LatencyResults.value(json.opt(member)) ?: continue
+                measured[leafTarget] = v
+            }
+            val fp = NetworkRuntime.detectEnvironment(activity).fingerprint
+            val summaries = if (measured.isNotEmpty()) {
+                NodeHealth.recordProbes(NetworkRuntime.healthFile(activity), fp, measured)
+            } else {
+                NodeHealth.loadSummaries(NetworkRuntime.healthFile(activity), fp)
+            }
+            GroupProbeResult(json, fp, summaries)
+        }, Done { probe: GroupProbeResult ->
             if (version != contextVersion) return@Done
             testing.remove("group:" + name)
             groupTestNodes.remove(name)
             val now = SystemClock.uptimeMillis()
             for (entry in targets.entries) {
                 if (entry.value != testTarget(entry.key)) continue
-                val value = LatencyResults.value(values!!.opt(entry.key))
+                val value = LatencyResults.value(probe.values.opt(entry.key))
                 if (value == null) continue  // Omitted entries do not mean a failed probe.
 
                 val key: String = resultKeys.get(entry.key)!!
                 tested.put(key, value)
                 revealed.put(key, now)
+            }
+            val fpChanged = currentFingerprint != probe.fingerprint
+            currentFingerprint = probe.fingerprint
+            if (fpChanged || probe.summaries.isNotEmpty()) {
+                nodeHealth.clear()
+                nodeHealth.putAll(probe.summaries)
             }
             rebuild()
         }, Done { e: Exception ->
@@ -1354,13 +1419,48 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         cell.name!!.setTypeface(if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
     }
 
+    private fun healthGradeColor(grade: String): Int {
+        val res = when (grade) {
+            "good" -> R.color.status_enabled
+            "bad" -> R.color.status_error
+            else -> R.color.status_pending
+        }
+        return activity.getColor(res)
+    }
+
+    private fun bindHealthBadge(badge: TextView, target: String?) {
+        val summary = if (target != null) nodeHealth[target] else null
+        if (summary == null || summary.samples < 2) {
+            badge.setVisibility(View.GONE)
+            badge.setTooltipText(null)
+            return
+        }
+        val fg = healthGradeColor(summary.grade)
+        val bg = (fg and 0x00FFFFFF) or 0x22000000
+        badge.setText("${summary.successRate}%")
+        badge.setTextColor(fg)
+        badge.setBackground(Ui.rounded(bg, Ui.dp(activity, 6f).toFloat()))
+        val p50 = summary.p50Ms?.let { "${it}ms" } ?: "—"
+        val p95 = summary.p95Ms?.let { "${it}ms" } ?: "—"
+        badge.setTooltipText(
+            activity.getString(
+                R.string.proxies_health_tooltip,
+                summary.successRate,
+                summary.successCount,
+                summary.samples,
+                p50,
+                p95
+            )
+        )
+        badge.setVisibility(View.VISIBLE)
+    }
+
     /** One node; inside a dialer menu, base is the node it was folded into and onPick closes it.  */
     private fun bindNode(cell: Cell, groupName: String?, name: String, base: String?, onPick: Runnable?) {
         val group = if (groupName == null) null else proxies.get(groupName)
         val selectable = group != null && SELECTABLE.contains(group.type)
         val proxy = proxies.get(name)
         styleCell(cell, group != null && name == group.now)
-        cell.badge!!.setVisibility(View.GONE)
         if (base == null) {
             cell.name!!.setText(name)
             cell.type!!.setText(typeText(proxy))
@@ -1376,6 +1476,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         }
         val measurable = proxy == null || !NO_LATENCY.contains(proxy.type)
         val target = testTarget(name)
+        bindHealthBadge(cell.badge!!, if (measurable) target else null)
         bindLatency(
             cell.bottom, nodeTestKey(groupName, name),
             if (measurable) delay(groupName, name, 0) else -1
@@ -1411,6 +1512,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         styleCell(cell, now != null)
         cell.name!!.setText(base)
         cell.badge!!.setText((if (hasBase) "+" else "") + variants.size + " ▾")
+        cell.badge!!.setTextColor(Ui.color(activity, R.color.app_on_surface_variant))
+        cell.badge!!.setTooltipText(null)
         cell.badge!!.setBackground(
             Ui.rounded(
                 Ui.color(
@@ -1422,12 +1525,12 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             )
         )
         cell.badge!!.setVisibility(View.VISIBLE)
-        if (now != null && now != base) {
+        val baseTypeText = if (now != null && now != base) {
             val picked = proxies.get(now)
             val suffix = now.substring(base.length)
-            cell.type!!.setText(if (picked == null || picked.dialer.isEmpty()) suffix else suffix + " → " + picked.dialer)
+            if (picked == null || picked.dialer.isEmpty()) suffix else suffix + " → " + picked.dialer
         } else {
-            cell.type!!.setText(typeText(if (hasBase) proxies.get(base) else proxies.get(variants.get(0))))
+            typeText(if (hasBase) proxies.get(base) else proxies.get(variants.get(0)))
         }
         // Only the selected member's latency is shown; the spinner follows whichever is measured.
         var shown = now
@@ -1439,6 +1542,21 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                     break
                 }
             }
+        }
+        val shownHealth = testTarget(shown)?.let { nodeHealth[it] }
+        if (shownHealth != null && shownHealth.samples >= 2) {
+            val prefix = if (baseTypeText.isNullOrEmpty()) "" else "$baseTypeText · "
+            val rateStr = "${shownHealth.successRate}%"
+            val span = SpannableString(prefix + rateStr)
+            span.setSpan(
+                ForegroundColorSpan(healthGradeColor(shownHealth.grade)),
+                prefix.length,
+                prefix.length + rateStr.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            cell.type!!.setText(span)
+        } else {
+            cell.type!!.setText(baseTypeText)
         }
         bindLatency(
             cell.bottom, nodeTestKey(groupName, shown),

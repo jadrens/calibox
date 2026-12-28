@@ -486,8 +486,8 @@ pub async fn preview_compiled_profile(
     let raw_yaml = {
         let _guard = state.profile_lock.lock().await;
         match id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(pid) => store::read_profile_yaml(&state.paths, pid).await?,
-            None => store::read_active_profile_yaml(&state.paths).await?,
+            Some(pid) => store::read_effective_profile_yaml(&state.paths, pid).await?,
+            None => store::read_active_effective_profile_yaml(&state.paths).await?,
         }
     };
     let settings = state.settings.lock().await.clone();

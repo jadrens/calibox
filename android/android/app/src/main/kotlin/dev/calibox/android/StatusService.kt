@@ -442,6 +442,14 @@ class StatusService : Service() {
 
         val now = SystemClock.elapsedRealtime()
         val notifVisible = notificationsVisible()
+        if (!deviceIdle && knownTun != null) {
+            dev.calibox.android.app.NetworkRuntime.onDaemonTick(
+                context = this,
+                port = reqPort,
+                secret = reqSecret,
+                deviceIdle = deviceIdle
+            )
+        }
         val plan = StatusMonitorPolicy.planPoll(
             screenInteractive = screenInteractive,
             deviceIdle = deviceIdle,

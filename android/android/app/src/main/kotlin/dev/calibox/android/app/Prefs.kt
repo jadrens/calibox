@@ -39,6 +39,10 @@ internal object Prefs {
     const val THEME_ACCENT: String = "theme_accent"
     const val STUN_SERVER: String = "stun_server"
     const val HOME_IP_CARD: String = "home_ip_card"
+    const val AUTO_BG_PROBE: String = "auto_background_probe"
+    const val BG_PROBE_INTERVAL_MINS: String = "background_probe_interval_mins"
+    const val NETWORK_SWITCH_RULES: String = "network_switch_rules"
+    const val BACKUP_SKIP_INVALID: String = "backup_skip_invalid"
 
     const val DEFAULT_TEST_URL: String = "https://www.gstatic.com/generate_204"
 

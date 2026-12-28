@@ -26,7 +26,7 @@ use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
 use crate::state::{
     AppState, ControllerConfig, ControllerSource, CoreRunState, CoreStatus, CoreStatusEvent,
-    CoreUpdate, LogTailResult, TunPrivilegeRequest,
+    CoreUpdate, GeodataDownload, LogTailResult, TunPrivilegeRequest,
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
@@ -440,14 +440,6 @@ fn check_error_detail(stderr: &str, stdout: &str) -> String {
         .join(": ")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-struct GeodataDownload {
-    name: String,
-    received: u64,
-    /// 0 if it is not known.
-    total: u64,
-}
-
 /// Reads the progress of a database download from a log line of the core.
 fn geodata_download(line: &str) -> Option<GeodataDownload> {
     let (_, fields) = line.split_once("downloading a missing database")?;
@@ -463,6 +455,92 @@ fn geodata_download(line: &str) -> Option<GeodataDownload> {
         received: number("received").unwrap_or(0),
         total: number("total").unwrap_or(0),
     })
+}
+
+/// Reads the name of a database that finished installing from a log line of the core.
+fn geodata_installed(line: &str) -> Option<&str> {
+    let (_, fields) = line.split_once("database installed")?;
+    fields
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("file="))
+        .map(|value| value.trim_matches('"'))
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn current_geodata_download(state: &AppState) -> Option<GeodataDownload> {
+    state
+        .geodata_download
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn update_geodata_state(
+    slot: &std::sync::Mutex<Option<GeodataDownload>>,
+    next: Option<GeodataDownload>,
+) -> Option<Option<GeodataDownload>> {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if *guard == next {
+        return None;
+    }
+    *guard = next.clone();
+    Some(next)
+}
+
+pub(crate) fn set_geodata_download(
+    app: &AppHandle,
+    state: &AppState,
+    progress: Option<GeodataDownload>,
+) {
+    if let Some(payload) = update_geodata_state(&state.geodata_download, progress) {
+        let _ = app.emit("geodata-download", payload);
+    }
+}
+
+/// Incrementally scans newly appended complete lines in `log_path` starting at `*offset`
+/// for rule database download progress or completion.
+fn scan_core_log_geodata(
+    log_path: &Path,
+    offset: &mut u64,
+) -> (Option<Option<GeodataDownload>>, bool) {
+    let Ok(mut file) = std::fs::File::open(log_path) else {
+        return (None, false);
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return (None, false);
+    };
+    if len < *offset {
+        *offset = 0;
+    }
+    if len == *offset {
+        return (None, false);
+    }
+    let read_len = (len - *offset).min(256 * 1024) as usize;
+    if file.seek(SeekFrom::Start(*offset)).is_err() {
+        return (None, false);
+    }
+    let mut buf = vec![0u8; read_len];
+    if file.read_exact(&mut buf).is_err() {
+        return (None, false);
+    }
+    let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
+        return (None, false);
+    };
+    let complete = &buf[..=last_nl];
+    *offset += complete.len() as u64;
+
+    let mut latest: Option<Option<GeodataDownload>> = None;
+    let mut saw_activity = false;
+    for line in String::from_utf8_lossy(complete).lines() {
+        if let Some(progress) = geodata_download(line) {
+            saw_activity = true;
+            latest = Some(Some(progress));
+        } else if geodata_installed(line).is_some() {
+            saw_activity = true;
+            latest = Some(None);
+        }
+    }
+    (latest, saw_activity)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -650,6 +728,8 @@ where
         let part = String::from_utf8_lossy(&line);
         if let Some(progress) = geodata_download(&part) {
             on_progress(Some(progress));
+        } else if geodata_installed(&part).is_some() {
+            on_progress(None);
         }
         text.push_str(&part);
         line.clear();
@@ -793,7 +873,7 @@ async fn check_config_if_needed(
         compiled_yaml,
         extra_data_dir,
         |progress| {
-            let _ = app.emit("geodata-download", progress);
+            set_geodata_download(app, state, progress);
         },
     )
     .await
@@ -816,7 +896,7 @@ pub async fn fetch_rule_databases(app: &AppHandle, state: &AppState) {
     let Some(active) = profiles.into_iter().find(|p| p.active) else {
         return;
     };
-    if let Ok(yaml) = profile_store::read_profile_yaml(&state.paths, &active.id).await {
+    if let Ok(yaml) = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await {
         let _ = validate_profile_yaml(app, state, &yaml).await;
     }
 }
@@ -883,7 +963,7 @@ async fn tun_needs_privilege(app: &AppHandle, state: &AppState) -> AppResult<boo
         if settings.tun_enabled == Some(false) {
             return Ok(false);
         }
-        profile_store::read_profile_yaml(&state.paths, &active.id).await?
+        profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?
     };
     tun_needs_privilege_with_yaml(app, state, &settings, &raw_yaml).await
 }
@@ -962,6 +1042,65 @@ async fn wait_for_controller_ready(
         }
         tokio::time::sleep(Duration::from_millis(180)).await;
     }
+    None
+}
+
+/// Polls controller `/version` while tailing `core.log` for rule database download progress.
+/// Extends the startup readiness deadline whenever `calibox-core` is actively downloading geodata.
+async fn wait_for_controller_ready_with_geodata(
+    app: &AppHandle,
+    state: &AppState,
+    controller: &ControllerConfig,
+    log_tail: Option<(&Path, u64)>,
+    base_timeout: Duration,
+) -> Option<String> {
+    let client = controller_http_client();
+    let url = format!("{}/version", controller_base_url(controller));
+    let now = tokio::time::Instant::now();
+    let mut deadline = now + base_timeout;
+    let hard_cap = now + Duration::from_secs(300);
+    let mut log_cursor = log_tail.map(|(p, off)| (p.to_path_buf(), off));
+
+    while tokio::time::Instant::now() < deadline {
+        if let Some((ref path, ref mut offset)) = log_cursor {
+            let p = path.clone();
+            let cur_off = *offset;
+            if let Ok((next_off, latest, saw_activity)) = tokio::task::spawn_blocking(move || {
+                let mut off = cur_off;
+                let (latest, saw_activity) = scan_core_log_geodata(&p, &mut off);
+                (off, latest, saw_activity)
+            })
+            .await
+            {
+                *offset = next_off;
+                if let Some(next_progress) = latest {
+                    set_geodata_download(app, state, next_progress);
+                }
+                if saw_activity || current_geodata_download(state).is_some() {
+                    let extended = tokio::time::Instant::now() + Duration::from_secs(45);
+                    deadline = deadline.max(extended).min(hard_cap);
+                }
+            }
+        }
+
+        let mut req = client.get(&url).timeout(Duration::from_millis(700));
+        if !controller.secret.is_empty() {
+            req = req.bearer_auth(&controller.secret);
+        }
+        if let Ok(resp) = req.send().await {
+            if resp.status().is_success() {
+                set_geodata_download(app, state, None);
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let Some(v) = val.get("version").and_then(serde_json::Value::as_str) {
+                        return Some(v.to_string());
+                    }
+                }
+                return Some("unknown".to_string());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(180)).await;
+    }
+    set_geodata_download(app, state, None);
     None
 }
 
@@ -1351,6 +1490,7 @@ fn spawn_windows_service_exit_watcher(app: AppHandle, watched_gen: u64) {
 }
 
 async fn fail(app: &AppHandle, state: &AppState, reason: String) {
+    set_geodata_download(app, state, None);
     let _ = tokio::fs::remove_file(state.paths.core_session_file()).await;
     *state.core_started_at.lock().await = None;
     {
@@ -1548,7 +1688,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
                 "No active profile selected. Import or activate a profile first.".to_string(),
             )
         })?;
-        let yaml = profile_store::read_profile_yaml(&state.paths, &active.id).await?;
+        let yaml = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?;
         (active, yaml)
     };
 
@@ -1604,6 +1744,23 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
         None => compiled.controller.clone(),
     };
 
+    {
+        let mut status = state.core_status.lock().await;
+        status.state = CoreRunState::Starting;
+        status.pid = None;
+        status.started_at = None;
+        status.uptime_secs = 0;
+        status.binary_path = Some(binary.to_string_lossy().to_string());
+        status.active_profile_id = Some(active_meta.id.clone());
+        status.active_profile_name = Some(active_meta.name.clone());
+        status.controller = effective_controller.clone();
+        status.proxy_port = compiled.proxy_port;
+        status.tun_enabled = compiled.tun_enabled;
+        status.error = None;
+        emit_core_status(app, &status);
+    }
+    crate::tray::rebuild_or_sync_tray(app).await;
+
     if let Some(ref cfg) = check_yaml {
         let _ =
             check_config_if_needed(app, state, &binary, None, cfg, Some(&target_work_dir)).await?;
@@ -1629,19 +1786,6 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     })
     .await
     .unwrap_or(0);
-
-    {
-        let mut status = state.core_status.lock().await;
-        status.state = CoreRunState::Starting;
-        status.binary_path = Some(binary.to_string_lossy().to_string());
-        status.active_profile_id = Some(active_meta.id.clone());
-        status.active_profile_name = Some(active_meta.name.clone());
-        status.controller = effective_controller.clone();
-        status.proxy_port = compiled.proxy_port;
-        status.tun_enabled = compiled.tun_enabled;
-        status.error = None;
-        emit_core_status(app, &status);
-    }
 
     let pid: Option<u32>;
     if use_windows_service {
@@ -1700,9 +1844,19 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
 
     *state.active_proxy_port.lock().await = compiled.proxy_port;
 
+    let log_tail = (!use_windows_service).then_some((log_path.as_path(), log_start));
     let api_version = tokio::select! {
-        version = wait_for_controller_ready(&effective_controller, Duration::from_secs(6)) => version,
-        () = wait_for_exit(state), if !use_windows_service => None,
+        version = wait_for_controller_ready_with_geodata(
+            app,
+            state,
+            &effective_controller,
+            log_tail,
+            Duration::from_secs(6),
+        ) => version,
+        () = wait_for_exit(state), if !use_windows_service => {
+            set_geodata_download(app, state, None);
+            None
+        }
     };
     let bin_version = probe_core_version(&binary).await;
     let started_at = Utc::now();
@@ -1778,6 +1932,7 @@ pub async fn stop_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatu
 
 async fn stop_core_locked(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
     state.bump_core_lifecycle();
+    set_geodata_download(app, state, None);
     // Withdraw OS system proxy BEFORE stopping calibox-core so applications never hit a closed proxy port
     crate::sysproxy::sync_system_proxy_with_core(app, state, false).await;
 
@@ -1884,7 +2039,7 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
         let Some(active) = profiles.into_iter().find(|p| p.active) else {
             return Ok(());
         };
-        let yaml = profile_store::read_profile_yaml(&state.paths, &active.id).await?;
+        let yaml = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?;
         (active, yaml)
     };
 
@@ -2134,8 +2289,9 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
 #[cfg(test)]
 mod check_tests {
     use super::{
-        check_error_detail, exit_reason, geodata_download, without_privilege_errors,
-        GeodataDownload, Language,
+        check_error_detail, exit_reason, geodata_download, geodata_installed,
+        scan_core_log_geodata, update_geodata_state, without_privilege_errors, GeodataDownload,
+        Language,
     };
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2175,6 +2331,100 @@ mod check_tests {
             })
         );
         assert_eq!(geodata_download("INFO database installed file=\"a\""), None);
+        assert_eq!(
+            geodata_installed(
+                "2026-12-27T03:56:25Z  INFO calibox::upgrade: database installed file=\"geosite.dat\"\n"
+            ),
+            Some("geosite.dat")
+        );
+        assert_eq!(geodata_installed(line), None);
+    }
+
+    #[test]
+    fn geodata_state_deduplicates_and_log_scanner_tracks_streaming_and_completion() {
+        let slot = std::sync::Mutex::new(None);
+        let p1 = GeodataDownload {
+            name: "geosite.dat".to_string(),
+            received: 0,
+            total: 0,
+        };
+        assert_eq!(update_geodata_state(&slot, None), None);
+        assert_eq!(
+            update_geodata_state(&slot, Some(p1.clone())),
+            Some(Some(p1.clone()))
+        );
+        assert_eq!(update_geodata_state(&slot, Some(p1)), None);
+        assert_eq!(update_geodata_state(&slot, None), Some(None));
+
+        let log = std::env::temp_dir().join(format!("calibox-geolog-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&log, b"boot line\n").unwrap();
+        let mut offset = std::fs::metadata(&log).unwrap().len();
+        assert_eq!(scan_core_log_geodata(&log, &mut offset), (None, false));
+
+        // Partial line without newline waits for completion
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+            write!(
+                f,
+                "2026-12-28T00:00:01Z INFO calibox::upgrade: downloading a missing database file=\"geosite.dat\" received=2048"
+            )
+            .unwrap();
+        }
+        assert_eq!(scan_core_log_geodata(&log, &mut offset), (None, false));
+
+        // Finishing the line emits progress
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+            writeln!(f, " total=8192").unwrap();
+        }
+        assert_eq!(
+            scan_core_log_geodata(&log, &mut offset),
+            (
+                Some(Some(GeodataDownload {
+                    name: "geosite.dat".to_string(),
+                    received: 2048,
+                    total: 8192,
+                })),
+                true
+            )
+        );
+
+        // Installed followed by second database (`geoip.dat`) surfaces `geoip.dat`, then `None` on install
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+            writeln!(
+                f,
+                "2026-12-28T00:00:02Z INFO calibox::upgrade: database installed file=\"geosite.dat\""
+            )
+            .unwrap();
+            writeln!(
+                f,
+                "2026-12-28T00:00:02Z INFO calibox::upgrade: downloading a missing database file=\"geoip.dat\" received=512 total=1024"
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            scan_core_log_geodata(&log, &mut offset),
+            (
+                Some(Some(GeodataDownload {
+                    name: "geoip.dat".to_string(),
+                    received: 512,
+                    total: 1024,
+                })),
+                true
+            )
+        );
+
+        {
+            let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+            writeln!(
+                f,
+                "2026-12-28T00:00:03Z INFO calibox::upgrade: database installed file=\"geoip.dat\""
+            )
+            .unwrap();
+        }
+        assert_eq!(scan_core_log_geodata(&log, &mut offset), (Some(None), true));
+        let _ = std::fs::remove_file(&log);
     }
 
     #[test]

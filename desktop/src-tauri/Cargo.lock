@@ -395,8 +395,10 @@ dependencies = [
 name = "calibox-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs 6.0.0",
+ "getrandom 0.3.4",
  "libc",
  "reqwest 0.12.28",
  "serde",
@@ -418,6 +420,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

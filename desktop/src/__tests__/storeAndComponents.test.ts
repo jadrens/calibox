@@ -7,8 +7,10 @@ import { CalendarView, DayBars, HoursView, LineView } from '~/components/History
 import { NodeName } from '~/components/NodeName';
 import { TrafficChart } from '~/components/TrafficChart';
 import { TypeLabel } from '~/components/TypeLabel';
-import { Button, Empty, Segmented, Switch, Tag } from '~/components/ui';
+import { Button, Empty, GeodataProgressView, Segmented, Switch, Tag, ToastHost } from '~/components/ui';
+import { NotRunning } from '~/pages/Home';
 import {
+  activeTabAtom,
   apiConfigAtom,
   appSettingsAtom,
   askConfirm,
@@ -19,7 +21,9 @@ import {
   DEFAULT_CORE_STATUS,
   DEFAULT_SETTINGS,
   dismissToast,
+  geodataDownloadAtom,
   notify,
+  profilesAtom,
   refreshAll,
   toastsAtom,
   trafficHistoryAtom,
@@ -316,5 +320,79 @@ describe('Jotai state store & UI component rendering', () => {
     expect(uiHtml).toContain('aria-checked="true"');
     expect(uiHtml).toContain('tag success');
     expect(uiHtml).toContain('No data');
+  });
+
+  it('renders startup geodata download progress inline on Home and deduplicates ToastHost', () => {
+    const store = createStore();
+    store.set(appSettingsAtom, { ...DEFAULT_SETTINGS, language: 'en-US' });
+    store.set(activeTabAtom, 'overview');
+    store.set(profilesAtom, [
+      {
+        id: 'p1',
+        name: 'Default',
+        kind: 'local',
+        active: true,
+        url: null,
+        downloadProxy: { mode: 'direct' },
+        updateIntervalHours: 24,
+        autoUpdate: false,
+        updatedAt: '2026-12-28T00:00:00Z',
+        subscriptionInfo: null,
+      },
+    ]);
+
+    // 1. Connecting state (received=0, total=0) puts NotRunning into Starting + indeterminate bar
+    store.set(coreStatusAtom, { ...DEFAULT_CORE_STATUS, state: 'starting' });
+    store.set(geodataDownloadAtom, { name: 'geosite.dat', received: 0, total: 0 });
+    const connectingHtml = renderToStaticMarkup(
+      createElement(Provider, { store }, createElement(NotRunning)),
+    );
+    expect(connectingHtml).toContain('Starting…');
+    expect(connectingHtml).toContain('geosite.dat');
+    expect(connectingHtml).toContain('Connecting…');
+    expect(connectingHtml).not.toContain('aria-valuenow=');
+    expect(connectingHtml).toContain('Please wait…');
+
+    // ToastHost hides duplicate floating toast while inline Home card is shown
+    const hiddenToastHtml = renderToStaticMarkup(
+      createElement(Provider, { store }, createElement(ToastHost)),
+    );
+    expect(hiddenToastHtml).not.toContain('geosite.dat');
+
+    // 2. Determinate streaming state (received=5 MiB, total=10 MiB -> 50%)
+    store.set(geodataDownloadAtom, {
+      name: 'geoip.dat',
+      received: 5 * 1024 * 1024,
+      total: 10 * 1024 * 1024,
+    });
+    const streamingHtml = renderToStaticMarkup(
+      createElement(Provider, { store }, createElement(NotRunning)),
+    );
+    expect(streamingHtml).toContain('geoip.dat');
+    expect(streamingHtml).toContain('50%');
+    expect(streamingHtml).toContain('aria-valuenow="50"');
+    expect(streamingHtml).toContain('width:50%');
+
+    // Switching to another tab shows the floating ToastHost progress card
+    store.set(activeTabAtom, 'settings');
+    const shownToastHtml = renderToStaticMarkup(
+      createElement(Provider, { store }, createElement(ToastHost)),
+    );
+    expect(shownToastHtml).toContain('geoip.dat');
+    expect(shownToastHtml).toContain('50%');
+
+    // Indeterminate streaming with unknown Content-Length (received > 0, total === 0)
+    const unknownTotalHtml = renderToStaticMarkup(
+      createElement(
+        Provider,
+        { store },
+        createElement(GeodataProgressView, {
+          geodata: { name: 'ASN.mmdb', received: 2 * 1024 * 1024, total: 0 },
+        }),
+      ),
+    );
+    expect(unknownTotalHtml).toContain('ASN.mmdb');
+    expect(unknownTotalHtml).not.toContain('aria-valuenow=');
+    expect(unknownTotalHtml).not.toContain('%');
   });
 });
