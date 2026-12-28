@@ -1,4 +1,3 @@
-import { open, save } from '@tauri-apps/plugin-dialog';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -14,7 +13,7 @@ import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, no
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
 import type { RuntimeOverrideItem } from '~/types/calibox';
 import type { AppSettings, CloseAction, ResourceFileInfo, ThemeMode } from '~/types/ipc';
-import { formatBytes } from '~/utils/format';
+import { formatBytes, isPublicPlaintextHttpUrl } from '~/utils/format';
 
 function TextSetting({ value, placeholder, label, width = 260, type, onSave }: {
   value: string;
@@ -155,6 +154,16 @@ function NetworkSettings() {
               { value: 'manual', label: t('Address and port') },
               { value: 'pac', label: t('PAC script') },
             ]}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t('Allow LAN')}
+          hint={t('Let other devices on the local network connect to the proxy ports.')}
+        >
+          <Switch
+            checked={settings.allowLan}
+            label={t('Allow LAN')}
+            onChange={(allowLan) => void update({ allowLan })}
           />
         </SettingRow>
         <SettingRow label={t('Addresses that skip the proxy')}>
@@ -332,6 +341,7 @@ function CoreSettings() {
   const { t } = useI18n();
   const api = useAtomValue(apiConfigAtom);
   const { settings, update } = useSettings();
+  const setSettings = useSetAtom(appSettingsAtom);
   const { running, status } = useCore();
   const platform = useAtomValue(platformInfoAtom);
   const [config, setConfig] = useState<Record<string, unknown> | null>(null);
@@ -437,18 +447,22 @@ function CoreSettings() {
       )}
       <section className="section">
         <h2>{t('Program')}</h2>
-        <SettingRow label={t('Core location')} hint={t('Leave empty to use the bundled core.')}>
-          <TextSetting
-            width={250}
-            label={t('Core location')}
-            value={settings.coreBinaryPath ?? ''}
-            onSave={(v) => void update({ coreBinaryPath: v || null })}
-          />
+        <SettingRow label={t('Core location')} hint={t('Choose a file to override the bundled core.')}>
+          {settings.coreBinaryPath && (
+            <span className="muted mono clip" style={{ maxWidth: 240 }} title={settings.coreBinaryPath}>
+              {settings.coreBinaryPath}
+            </span>
+          )}
+          {settings.coreBinaryPath && (
+            <Button onClick={() => void update({ coreBinaryPath: null })}>
+              {t('Use bundled')}
+            </Button>
+          )}
           <Button
             onClick={() =>
               void attempt(async () => {
-                const path = await open({ multiple: false });
-                if (typeof path === 'string') await update({ coreBinaryPath: path });
+                const next = await tauriApi.selectCoreBinary();
+                if (next) setSettings(next);
               })
             }
           >
@@ -508,7 +522,7 @@ function Backup() {
   const confirmRestore = (action: () => Promise<unknown>) =>
     askConfirm({
       title: t('Restore a backup?'),
-      body: t('Current settings and profiles are replaced by the backup.'),
+      body: t('Profiles and shared preferences are replaced. Settings for this computer are kept: core location, controller, startup and close actions, system proxy and PAC script, TUN, LAN access, rule database URLs, and update settings.'),
       action: t('Restore'),
       run: () => run(action),
     });
@@ -534,10 +548,7 @@ function Backup() {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                const dest = await save({ defaultPath: 'calibox-backup.json' });
-                if (!dest) return;
-                await tauriApi.exportBackup(dest);
-                notify(t('Backup exported'), 'success');
+                if (await tauriApi.exportBackup()) notify(t('Backup exported'), 'success');
               })
             }
           >
@@ -547,18 +558,26 @@ function Backup() {
             disabled={busy}
             onClick={() =>
               confirmRestore(async () => {
-                const src = await open({ multiple: false });
-                if (typeof src === 'string') restored(await tauriApi.importBackup(src));
+                const next = await tauriApi.importBackup();
+                if (next) restored(next);
               })
             }
           >
             {t('Restore')}
           </Button>
         </SettingRow>
+        <p className="muted" style={{ marginTop: 10 }}>
+          {t('Restore keeps device settings on this computer: core location, controller, startup and close actions, system proxy and PAC script, TUN, LAN access, rule database URLs, and update settings.')}
+        </p>
       </section>
       <section className="section stack">
         <h2>WebDAV</h2>
         {field('url', t('Address'), undefined, 'https://')}
+        {isPublicPlaintextHttpUrl(dav.url) && (
+          <small style={{ color: 'var(--warning)' }}>
+            {t('Use HTTPS for public WebDAV servers. Plain HTTP with a password is only allowed on private network addresses.')}
+          </small>
+        )}
         <div className="pair">
           {field('username', t('User name'))}
           {field('password', t('Password'), 'password')}

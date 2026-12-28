@@ -147,6 +147,53 @@ export function formatProfileSource(source: string, t: Translate): string {
   return source;
 }
 
+export function isPlaintextHttpUrl(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim();
+  if (!trimmed) return false;
+  try {
+    return new URL(trimmed).protocol === 'http:';
+  } catch {
+    return /^http:\/\//i.test(trimmed);
+  }
+}
+
+export function isPrivateOrLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1') return true;
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    if ([a, b, c, d].some((n) => n > 255)) return false;
+    if (a === 127 || a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (host.includes(':')) {
+    if (host.startsWith('::ffff:')) {
+      return isPrivateOrLoopbackHostname(host.slice(7));
+    }
+    const first = Number.parseInt(host.split(':')[0] || '0', 16);
+    if (Number.isNaN(first)) return false;
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  }
+  return false;
+}
+
+export function isPublicPlaintextHttpUrl(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' && !isPrivateOrLoopbackHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function formatTunStackLabel(stack: string, t: Translate): string {
   switch (stack.toLowerCase()) {
     case 'smoltcp':

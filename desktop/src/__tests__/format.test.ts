@@ -9,6 +9,9 @@ import {
   formatProxyType,
   formatRelativeUpdate,
   formatTunStackLabel,
+  isPlaintextHttpUrl,
+  isPrivateOrLoopbackHostname,
+  isPublicPlaintextHttpUrl,
   orderProxyGroups,
   quotaBarColor,
   bestDelay,
@@ -120,5 +123,27 @@ describe('format utilities', () => {
     expect(bestDelay(proxies, ['slow', 'untested', 'failed', 'fast'])).toBe(80);
     expect(bestDelay(proxies, ['failed', 'untested'])).toBe(0);
     expect(bestDelay(proxies, ['untested'])).toBeNull();
+  });
+
+  it('classifies plaintext HTTP URLs and private network hosts', () => {
+    expect(isPlaintextHttpUrl('http://sub.example.com/profile.yaml')).toBe(true);
+    expect(isPlaintextHttpUrl('HTTP://sub.example.com/profile.yaml')).toBe(true);
+    expect(isPlaintextHttpUrl('https://sub.example.com/profile.yaml')).toBe(false);
+    expect(isPlaintextHttpUrl('')).toBe(false);
+
+    expect(isPrivateOrLoopbackHostname('localhost')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('127.0.0.1')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('192.168.1.20')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('10.0.0.5')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('172.16.0.1')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('[::1]')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('[fd00::1]')).toBe(true);
+    expect(isPrivateOrLoopbackHostname('dav.example.com')).toBe(false);
+
+    expect(isPublicPlaintextHttpUrl('http://dav.example.com/dav')).toBe(true);
+    expect(isPublicPlaintextHttpUrl('https://dav.example.com/dav')).toBe(false);
+    expect(isPublicPlaintextHttpUrl('http://192.168.1.20:8080/dav')).toBe(false);
+    expect(isPublicPlaintextHttpUrl('http://localhost:8080/dav')).toBe(false);
+    expect(isPublicPlaintextHttpUrl('http://[::1]:8080/dav')).toBe(false);
   });
 });
