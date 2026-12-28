@@ -80,7 +80,7 @@ function General() {
           options={Object.entries(closing).map(([key, [name]]) => ({ value: key as CloseAction, label: name }))}
         />
       </SettingRow>
-      <SettingRow label={t('Open at login')}>
+      <SettingRow label={t('Open at login')} hint={t('Starts in the tray without opening the window.')}>
         <Switch
           checked={autostart}
           label={t('Open at login')}

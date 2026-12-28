@@ -79,6 +79,7 @@ pub async fn request_privilege(app: &AppHandle, state: &AppState, request: TunPr
 }
 
 pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
+    let _maintenance = state.enter_core_maintenance();
     let settings_snap = state.settings.lock().await.clone();
     let language = Language::from_setting(&settings_snap.language);
     let listen_addr = format!(
@@ -107,6 +108,7 @@ pub async fn prepare_tun_privilege(app: &AppHandle, state: &AppState) -> AppResu
 }
 
 pub async fn remove_tun_service(app: &AppHandle, state: &AppState) -> AppResult<TunStatus> {
+    let _maintenance = state.enter_core_maintenance();
     let should_stop = *state.windows_service_managed.lock().await
         || (cfg!(target_os = "windows") && {
             let st = state.core_status.lock().await;

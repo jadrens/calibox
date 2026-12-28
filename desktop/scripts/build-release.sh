@@ -189,8 +189,12 @@ repack_appimage_with_static_core() {
 mkdir -p "${LICENSES_DIR}" "${DIST_RELEASE_DIR}"
 cp "${ROOT_DIR}/../LICENSE" "${LICENSES_DIR}/LICENSE.txt"
 
+rm -f "${LICENSES_DIR}"/calibox-core-LICENSE*
 if [[ -n "${CORE_PACKAGE}" ]]; then
-  cp "${CORE_PACKAGE}"/LICENSE* "${LICENSES_DIR}/calibox-core-LICENSE.txt"
+  # The core with tsubasa has a second licence.
+  for license in "${CORE_PACKAGE}"/LICENSE*; do
+    cp "${license}" "${LICENSES_DIR}/calibox-core-$(basename "${license}" .txt).txt"
+  done
   cp "${CORE_PACKAGE}"/NOTICE* "${LICENSES_DIR}/NOTICE.txt"
 elif [[ -f "${CORE_DIR}/NOTICE" ]]; then
   cp "${CORE_DIR}/LICENSE" "${LICENSES_DIR}/calibox-core-LICENSE.txt"
@@ -336,12 +340,15 @@ entries = {
     "Calibox/WinDivert64.sys": drv_dir / "WinDivert64.sys",
     "Calibox/wintun.dll": drv_dir / "wintun.dll",
     "Calibox/licenses/LICENSE.txt": lic_dir / "LICENSE.txt",
-    "Calibox/licenses/calibox-core-LICENSE.txt": lic_dir / "calibox-core-LICENSE.txt",
     "Calibox/licenses/NOTICE.txt": lic_dir / "NOTICE.txt",
     "Calibox/licenses/WinDivert-LICENSE.txt": lic_dir / "WinDivert-LICENSE.txt",
     "Calibox/licenses/Wintun-LICENSE.txt": lic_dir / "Wintun-LICENSE.txt",
     "Calibox/licenses/THIRD-PARTY-NOTICES.md": lic_dir / "THIRD-PARTY-NOTICES.md",
 }
+core_licenses = sorted(lic_dir.glob("calibox-core-LICENSE*.txt"))
+if not core_licenses:
+    sys.exit("The licence of calibox-core is missing")
+entries |= {f"Calibox/licenses/{file.name}": file for file in core_licenses}
 if not (drv_dir / "WinDivert.dll").is_file():
     entries = {name: src for name, src in entries.items() if "WinDivert" not in name}
 if b"WebView2Loader.dll" in app_exe.read_bytes():

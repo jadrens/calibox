@@ -21,6 +21,21 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 use state::{AppPaths, AppState, CloseAction, DeepLinkImportPayload, WindowGeometry};
 
+pub const AUTOSTART_ARG: &str = "--autostart";
+
+pub fn should_start_silently<S: AsRef<str>>(args: &[S]) -> bool {
+    let mut has_silent_flag = false;
+    for raw in args {
+        let arg = raw.as_ref().trim();
+        if matches!(arg, "--autostart" | "--silent" | "--minimized") {
+            has_silent_flag = true;
+        } else if parse_deep_link_url(arg).is_some() {
+            return false;
+        }
+    }
+    has_silent_flag
+}
+
 pub fn handle_early_cli_args() -> Option<i32> {
     #[cfg(target_os = "linux")]
     if std::env::var_os("SUDO_UID").is_some() && platform::linux::is_running_as_root() {
@@ -123,17 +138,28 @@ pub fn enter_lightweight_mode_now(app: &AppHandle) {
 }
 
 pub fn show_or_recreate_main_window(app: &AppHandle) {
+    let geometry = app
+        .try_state::<AppState>()
+        .and_then(|s| s.settings.try_lock().ok()?.window_geometry.clone());
+
     if let Some(window) = app.get_webview_window("main") {
+        let needs_initial_placement = app
+            .try_state::<AppState>()
+            .is_some_and(|s| s.initial_placement_pending.swap(false, Ordering::SeqCst));
         let _ = window.unminimize();
-        window_placement::clamp_existing_window_to_work_area(&window);
+        if needs_initial_placement {
+            window_placement::apply_initial_window_placement(&window, geometry.as_ref());
+        } else {
+            window_placement::clamp_existing_window_to_work_area(&window);
+        }
         let _ = window.show();
         let _ = window.set_focus();
         return;
     }
 
-    let geometry = app
-        .try_state::<AppState>()
-        .and_then(|s| s.settings.try_lock().ok()?.window_geometry.clone());
+    if let Some(s) = app.try_state::<AppState>() {
+        s.initial_placement_pending.store(false, Ordering::SeqCst);
+    }
 
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Calibox")
@@ -156,6 +182,12 @@ pub fn show_or_recreate_main_window(app: &AppHandle) {
 }
 
 fn save_window_geometry(app: &AppHandle, window: &tauri::WebviewWindow) {
+    if app
+        .try_state::<AppState>()
+        .is_some_and(|s| s.initial_placement_pending.load(Ordering::SeqCst))
+    {
+        return;
+    }
     if window.is_minimized().unwrap_or(false) {
         return;
     }
@@ -248,24 +280,33 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     platform::linux::fix_appimage_autostart_entry();
 
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    let silent_launch = should_start_silently(&cli_args);
+
     let loaded_settings = settings::load_settings(&paths);
     let start_on_launch = loaded_settings.start_core_on_launch;
     let initial_window_geometry = loaded_settings.window_geometry.clone();
     let state = AppState::new(paths, loaded_settings);
+    state
+        .initial_placement_pending
+        .store(silent_launch, Ordering::SeqCst);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            show_or_recreate_main_window(app);
-            for arg in args {
+            let tail = args.get(1..).unwrap_or(&[]);
+            if !should_start_silently(tail) {
+                show_or_recreate_main_window(app);
+            }
+            for arg in tail {
                 if arg.contains("://") {
-                    dispatch_deep_link(app, &arg);
+                    dispatch_deep_link(app, arg);
                 }
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![AUTOSTART_ARG]),
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -293,13 +334,21 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            if let Some(main_window) = app.get_webview_window("main") {
-                window_placement::apply_initial_window_placement(
-                    &main_window,
-                    initial_window_geometry.as_ref(),
-                );
-                let _ = main_window.show();
-                let _ = main_window.set_focus();
+            if !silent_launch {
+                if let Some(main_window) = app.get_webview_window("main") {
+                    window_placement::apply_initial_window_placement(
+                        &main_window,
+                        initial_window_geometry.as_ref(),
+                    );
+                    let _ = main_window.show();
+                    let _ = main_window.set_focus();
+                }
+            }
+
+            for arg in &cli_args {
+                if arg.contains("://") {
+                    dispatch_deep_link(&handle, arg);
+                }
             }
 
             let dl_handle = handle.clone();
@@ -311,7 +360,26 @@ pub fn run() {
 
             let tray_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let _ = tray::init_tray(&tray_handle).await;
+                match tray::init_tray(&tray_handle).await {
+                    Ok(()) if silent_launch => {
+                        let s = tray_handle.state::<AppState>();
+                        let close_action = s.close_action.lock().map(|a| *a).unwrap_or_default();
+                        if close_action == CloseAction::Light
+                            && s.initial_placement_pending.load(Ordering::SeqCst)
+                        {
+                            if let Some(window) = tray_handle.get_webview_window("main") {
+                                let _ = window.destroy();
+                            }
+                        }
+                    }
+                    Ok(()) => {}
+                    Err(err) => {
+                        tracing::warn!("System tray unavailable ({err}); showing main window");
+                        if silent_launch {
+                            show_or_recreate_main_window(&tray_handle);
+                        }
+                    }
+                }
             });
 
             let start_handle = handle.clone();
@@ -415,8 +483,12 @@ pub fn run() {
         } => api.prevent_exit(),
         RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                state.quitting_flag.store(true, Ordering::SeqCst);
+                state.bump_core_lifecycle();
                 if !state.detached.load(Ordering::SeqCst) {
                     sysproxy::recover_stale_system_proxy(&state.paths);
+                    platform::cleanup_verified_pid_file(&state.paths.core_pid_file());
+                    let _ = std::fs::remove_file(state.paths.core_session_file());
                 }
             }
         }
@@ -459,5 +531,23 @@ mod tests {
 
         assert!(parse_deep_link_url("calibox://install-config?name=OnlyName").is_none());
         assert!(parse_deep_link_url("calibox://install-config?url=https://").is_none());
+    }
+
+    #[test]
+    fn should_start_silently_honors_autostart_flags_unless_deep_link_present() {
+        let empty: [&str; 0] = [];
+        assert!(!should_start_silently(&empty));
+        assert!(!should_start_silently(&["--unrelated"]));
+        assert!(should_start_silently(&[AUTOSTART_ARG]));
+        assert!(should_start_silently(&["--silent"]));
+        assert!(should_start_silently(&["--minimized"]));
+        assert!(should_start_silently(&[
+            AUTOSTART_ARG,
+            "https://example.com/not-a-deep-link"
+        ]));
+        assert!(!should_start_silently(&[
+            AUTOSTART_ARG,
+            "calibox://install-config?url=https%3A%2F%2Fexample.com%2Fsub.yaml"
+        ]));
     }
 }

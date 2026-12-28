@@ -190,12 +190,47 @@ fn spawn_crash_guard(paths: &AppPaths) -> Option<std::process::ChildStdin> {
     stdin
 }
 
+async fn has_active_child_core(state: &AppState) -> bool {
+    if state.core_child.lock().await.is_some() {
+        return true;
+    }
+    let pid_file = state.paths.core_pid_file();
+    tokio::task::spawn_blocking(move || platform::verified_core_pid(&pid_file).is_some())
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn ensure_crash_guard(state: &AppState) {
+    if state.sysproxy_guard_stdin.lock().await.is_some() {
+        return;
+    }
+    let paths = state.paths.clone();
+    let spawned = tokio::task::spawn_blocking(move || spawn_crash_guard(&paths))
+        .await
+        .ok()
+        .flatten();
+    let mut guard_stdin = state.sysproxy_guard_stdin.lock().await;
+    if guard_stdin.is_none() {
+        *guard_stdin = spawned;
+    } else if let Some(mut extra) = spawned {
+        let _ = tokio::task::spawn_blocking(move || disarm_guard_writer(&mut extra)).await;
+    }
+}
+
 async fn disarm_crash_guard(state: &AppState) {
     if let Some(mut stdin) = state.sysproxy_guard_stdin.lock().await.take() {
         let _ = tokio::task::spawn_blocking(move || {
             disarm_guard_writer(&mut stdin);
         })
         .await;
+    }
+}
+
+pub async fn disarm_crash_guard_if_idle(state: &AppState) {
+    let proxy_managed =
+        *state.system_proxy_managed.lock().await || state.paths.sysproxy_backup_file().is_file();
+    if !proxy_managed && !has_active_child_core(state).await {
+        disarm_crash_guard(state).await;
     }
 }
 
@@ -227,8 +262,6 @@ fn apply_manual_proxy(port: u16, bypass: String) -> AppResult<()> {
 }
 
 async fn withdraw_os_system_proxy(state: &AppState) {
-    disarm_crash_guard(state).await;
-
     let bypass = state.settings.lock().await.system_proxy_bypass.clone();
     let port = *state.active_proxy_port.lock().await;
     let backup_file = state.paths.sysproxy_backup_file();
@@ -253,6 +286,7 @@ async fn withdraw_os_system_proxy(state: &AppState) {
     .await;
 
     *state.system_proxy_managed.lock().await = false;
+    disarm_crash_guard_if_idle(state).await;
 }
 
 async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
@@ -274,19 +308,7 @@ async fn apply_os_system_proxy(state: &AppState) -> AppResult<()> {
         })
         .await;
     }
-    if state.sysproxy_guard_stdin.lock().await.is_none() {
-        let paths = state.paths.clone();
-        let spawned = tokio::task::spawn_blocking(move || spawn_crash_guard(&paths))
-            .await
-            .ok()
-            .flatten();
-        let mut guard_stdin = state.sysproxy_guard_stdin.lock().await;
-        if guard_stdin.is_none() {
-            *guard_stdin = spawned;
-        } else if let Some(mut extra) = spawned {
-            let _ = tokio::task::spawn_blocking(move || disarm_guard_writer(&mut extra)).await;
-        }
-    }
+    ensure_crash_guard(state).await;
 
     if settings.system_proxy_mode == "pac" {
         let script = settings
@@ -570,5 +592,54 @@ mod tests {
             should_guard_cleanup(&mut crashed_eof),
             "unexpected parent EOF must trigger crash recovery"
         );
+    }
+
+    #[tokio::test]
+    async fn disarm_crash_guard_if_idle_keeps_guard_while_child_core_runs() {
+        let root =
+            std::env::temp_dir().join(format!("calibox-guard-idle-test-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        paths.ensure_dirs().unwrap();
+        let state = AppState::new(paths.clone(), crate::state::AppSettings::default());
+
+        #[cfg(unix)]
+        let mut sink_cmd = Command::new("sh");
+        #[cfg(unix)]
+        sink_cmd.args(["-c", "cat >/dev/null"]);
+        #[cfg(windows)]
+        let mut sink_cmd = Command::new("cmd");
+        #[cfg(windows)]
+        sink_cmd.args(["/C", "more >NUL"]);
+
+        sink_cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        platform::configure_std_command(&mut sink_cmd);
+        let mut sink_child = sink_cmd.spawn().unwrap();
+        *state.sysproxy_guard_stdin.lock().await = sink_child.stdin.take();
+        let mut core_cmd = tokio::process::Command::from(sink_cmd);
+        *state.core_child.lock().await = Some(core_cmd.kill_on_drop(true).spawn().unwrap());
+
+        // System proxy is OFF, but child core is still active -> guard MUST remain armed
+        disarm_crash_guard_if_idle(&state).await;
+        assert!(
+            state.sysproxy_guard_stdin.lock().await.is_some(),
+            "crash guard must stay armed while child calibox-core is running even with sysproxy off"
+        );
+
+        // Once child core stops and sysproxy is off -> guard disarms cleanly
+        drop(state.core_child.lock().await.take());
+        disarm_crash_guard_if_idle(&state).await;
+        assert!(state.sysproxy_guard_stdin.lock().await.is_none());
+
+        let _ = sink_child.kill();
+        let _ = sink_child.wait();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

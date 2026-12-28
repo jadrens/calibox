@@ -4,13 +4,13 @@ Cross-platform desktop client for **`calibox-core`** on **Windows** and **Linux*
 
 ## Features
 
-- **Sidebar**: Start, stop and retry, system proxy, TUN and `Rule` / `Global` / `Direct` stay visible on every page. If the core fails to start, Home shows the reason and you can retry right away.
+- **Sidebar**: Start, stop and retry, system proxy, TUN and `Rule` / `Global` / `Direct` stay visible on every page. If the core fails to start or exits unexpectedly after automatic retry attempts, Home shows the reason and you can retry right away.
 - **Home**: Live traffic, policy groups, runtime notices, exit IP and connectivity check, proxy addresses.
 - **Nodes**: Expandable group cards in two columns, node tiles with flags, `[tag]` group drawers, `{tag}` relay folding, latency tests, per-node front hops.
 - **Profiles**: Subscriptions with scheduled updates, local files, automatic Clash / Xray / sing-box conversion, validation, preview of the compiled profile with secrets removed, and `calibox://`, `clash://`, `flclash://` links that ask before importing.
-- **Connections, Rules, Logs, Statistics**: Sortable live connections, active and added route rules, DNS query, live and file logs, traffic by node, app, domain, inbound and user.
+- **Connections, Rules, Logs, Statistics**: Sortable live connections, active and added route rules, DNS query, live and file logs (with automatic 10 MiB live rotation), traffic by node, app, domain, inbound and user.
 - **Capture**: HTTP/HTTPS capture and decryption, rewrite rules, root CA.
-- **Settings**: Language, login start, system proxy (address and port, or PAC), TUN, core options, geodata, local and WebDAV backup, theme.
+- **Settings**: Language, silent login autostart to the tray, system proxy (address and port, or PAC), TUN, core options, geodata, local and WebDAV backup, theme.
 
 ## Leaving the Window
 
@@ -34,14 +34,14 @@ After detached mode, opening the app again takes over the running core. While de
   - **Virtual Adapter (TUN)**: Uses official Wintun `0.14.1` amd64 `wintun.dll` (bundled alongside `calibox-core.exe` and verified by SHA-256 before loading) with `stack: smoltcp`, `iphlpapi` routes, and dynamic WFP DNS leak protection. (`stack: mixed` and `stack: system` are Linux/Android-only and hidden on Windows.)
   - **Fake-TCP & `syn-bait`**: Bundles unmodified `WinDivert.dll` and `WinDivert64.sys` (`WinDivert 2.2.2`) next to `calibox-core.exe` for `adtp-ftcp` and `direct-lab` `syn-bait`.
   - **Core-Only UAC Elevation**: The desktop UI always runs as a standard user. When Administrator privileges are needed (such as TUN or WinDivert), Calibox installs verified copies of `calibox-core.exe`, `wintun.dll`, WinDivert, and licenses into a dedicated `Program Files\Calibox Service` directory (or reuses a permission-verified `Program Files` installation directory without ever altering user directory permissions), locks ownership to `Administrators` with verified admin-only write ACLs and a dedicated `service-data` subdirectory, and allows clean one-click removal via **Settings → Remove Background Service** or uninstallation.
-  - **Crash & Stop Safety**: OS system proxy settings are snapshotted before activation, withdrawn automatically whenever the core stops or exits, and guarded by an independent `--sysproxy-guard` watchdog process if the UI terminates abnormally.
+  - **Crash & Stop Safety**: OS system proxy settings are snapshotted before activation, withdrawn automatically whenever the core stops or exits unexpectedly, and guarded by an independent `--sysproxy-guard` watchdog process if the UI terminates abnormally. Unexpected core exits automatically retry with stepped backoff and surface the error if retries are exhausted.
 - **Windows SmartScreen Notice**: Unsigned Windows builds (`-setup.exe` and `-portable.zip`) will trigger a Windows Defender SmartScreen prompt (*"Windows protected your PC"*) on first launch because they do not carry an EV/OV Authenticode signature. Verify the file's SHA-256 against `SHA256SUMS`, then click **More info → Run anyway** (or build with Authenticode signing variables configured).
 
 ### Linux
 
 - Supports `.deb`, `.rpm`, and `.AppImage` distributions.
 - **Capability Elevation (`setcap`)**: Grants `cap_net_admin,cap_net_bind_service,cap_net_raw` to `calibox-core` via `pkexec`. The `.deb` and `.rpm` packages keep the core in `/usr/lib/calibox/`. For an `.AppImage`, Calibox puts a root-owned copy in `~/.local/share/dev.calibox.desktop/core/`, checks its SHA-256 before granting capabilities and on every launch, and writes nothing to system directories. The UI never runs as `root`; starting it with `sudo` is refused.
-- **Autostart & Tray**: Automatically rewrites ephemeral `/tmp/.mount_*` paths in `~/.config/autostart/*.desktop` to `$APPIMAGE`.
+- **Autostart & Tray**: Login autostart launches silently into the system tray (`--autostart`) without flashing the window, and automatically rewrites ephemeral `/tmp/.mount_*` paths in `~/.config/autostart/*.desktop` to `$APPIMAGE`.
 
 ## Development
 
