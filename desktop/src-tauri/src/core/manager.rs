@@ -1578,6 +1578,69 @@ fn cleanup_stale_pid(pid_file: &Path) {
 }
 
 /// The core may first download databases for the rules, so this waits for minutes.
+/// The log entries of the core, for a service whose output the app cannot read.
+async fn open_core_log(controller: &ControllerConfig) -> Option<reqwest::Response> {
+    let url = format!("{}/logs?level=info", controller_base_url(controller));
+    let mut req = controller_http_client().get(&url);
+    if !controller.secret.is_empty() {
+        req = req.bearer_auth(&controller.secret);
+    }
+    let resp = tokio::time::timeout(Duration::from_secs(2), req.send()).await;
+    resp.ok()?.ok().filter(|resp| resp.status().is_success())
+}
+
+/// Takes the complete lines from `buffer` and returns the last progress of a download in them.
+fn take_log_geodata(buffer: &mut Vec<u8>) -> Option<Option<GeodataDownload>> {
+    let end = buffer.iter().rposition(|&b| b == b'\n')? + 1;
+    let mut latest = None;
+    for line in buffer
+        .drain(..end)
+        .collect::<Vec<u8>>()
+        .split(|&b| b == b'\n')
+    {
+        let Ok(entry) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(text) = entry.get("payload").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if let Some(progress) = geodata_download(text) {
+            latest = Some(Some(progress));
+        } else if geodata_installed(text).is_some() {
+            latest = Some(None);
+        }
+    }
+    latest
+}
+
+/// Loads a profile into the running service, which downloads the databases that it lacks.
+async fn push_payload_with_progress(
+    app: &AppHandle,
+    state: &AppState,
+    controller: &ControllerConfig,
+    yaml_payload: &str,
+) -> AppResult<()> {
+    let log = open_core_log(controller).await;
+    let follow = async {
+        if let Some(mut log) = log {
+            let mut buffer = Vec::new();
+            while let Ok(Some(chunk)) = log.chunk().await {
+                buffer.extend_from_slice(&chunk);
+                if let Some(progress) = take_log_geodata(&mut buffer) {
+                    set_geodata_download(app, state, progress);
+                }
+            }
+        }
+        std::future::pending::<()>().await
+    };
+    let result = tokio::select! {
+        result = push_payload_reload(controller, yaml_payload) => result,
+        () = follow => unreachable!(),
+    };
+    set_geodata_download(app, state, None);
+    result
+}
+
 async fn push_payload_reload(controller: &ControllerConfig, yaml_payload: &str) -> AppResult<()> {
     let failed = |e: reqwest::Error| AppError::Core(e.without_url().to_string());
     let client = controller_http_client();
@@ -1633,6 +1696,8 @@ async fn start_service_and_find_controller(
 /// from the app settings and not the one in the profile.
 #[cfg(target_os = "windows")]
 async fn start_service_with_profile(
+    app: &AppHandle,
+    state: &AppState,
     settings: &crate::state::AppSettings,
     profile_controller: &ControllerConfig,
     yaml: &str,
@@ -1644,13 +1709,15 @@ async fn start_service_with_profile(
         ..ControllerConfig::default()
     };
     let controller = start_service_and_find_controller(&[own, profile_controller.clone()]).await?;
-    push_payload_reload(&controller, yaml).await.map_err(|e| {
-        AppError::Core(tr(
-            Language::from_setting(&settings.language),
-            "The Windows service started, but it did not accept the profile: {0}",
-            &[&e.to_string()],
-        ))
-    })
+    push_payload_with_progress(app, state, &controller, yaml)
+        .await
+        .map_err(|e| {
+            AppError::Core(tr(
+                Language::from_setting(&settings.language),
+                "The Windows service started, but it did not accept the profile: {0}",
+                &[&e.to_string()],
+            ))
+        })
 }
 
 pub async fn start_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus> {
@@ -1791,7 +1858,14 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
     if use_windows_service {
         #[cfg(target_os = "windows")]
         {
-            start_service_with_profile(&settings, &effective_controller, &compiled.yaml).await?;
+            start_service_with_profile(
+                app,
+                state,
+                &settings,
+                &effective_controller,
+                &compiled.yaml,
+            )
+            .await?;
             *state.windows_service_managed.lock().await = true;
             pid = None;
         }
@@ -2095,7 +2169,7 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
 
     let controller = state.core_status.lock().await.controller.clone();
     let reload_ok = if svc_managed {
-        push_payload_reload(&controller, &compiled.yaml)
+        push_payload_with_progress(app, state, &controller, &compiled.yaml)
             .await
             .is_ok()
     } else {
@@ -2290,8 +2364,8 @@ pub async fn read_core_log_tail(state: &AppState, max_lines: usize) -> AppResult
 mod check_tests {
     use super::{
         check_error_detail, exit_reason, geodata_download, geodata_installed,
-        scan_core_log_geodata, update_geodata_state, without_privilege_errors, GeodataDownload,
-        Language,
+        scan_core_log_geodata, take_log_geodata, update_geodata_state, without_privilege_errors,
+        GeodataDownload, Language,
     };
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2338,6 +2412,27 @@ mod check_tests {
             Some("geosite.dat")
         );
         assert_eq!(geodata_installed(line), None);
+    }
+
+    #[test]
+    fn log_stream_of_the_service_gives_the_download_progress() {
+        let mut buffer = concat!(
+            r#"{"type":"info","payload":"downloading a missing database file=geoip.dat received=5 total=9"}"#,
+            "\n",
+            r#"{"type":"info","payload":"other"}"#,
+            "\n{\"type\":\"info\",\"pay",
+        )
+        .as_bytes()
+        .to_vec();
+        let progress = GeodataDownload {
+            name: "geoip.dat".to_string(),
+            received: 5,
+            total: 9,
+        };
+        assert_eq!(take_log_geodata(&mut buffer), Some(Some(progress)));
+        buffer.extend_from_slice(b"load\":\"database installed file=geoip.dat\"}\n");
+        assert_eq!(take_log_geodata(&mut buffer), Some(None));
+        assert!(buffer.is_empty());
     }
 
     #[test]
