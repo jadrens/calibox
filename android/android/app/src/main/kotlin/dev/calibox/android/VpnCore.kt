@@ -634,14 +634,22 @@ object VpnCore {
             }
             if (staged.length() == 0L) throw IOException(Lang.text(R.string.err_profile_empty))
             prepareProfile(context, staged, test, vpn, override)
+            val checkStampFile = profileCheckStampFile(context)
+            val checkStamp = ProfileCheckCache.buildCheckStamp(test, kernel(context), workDir(context))
             val output: String
-            try {
-                output = exec(
-                    context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
-                    "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
-                )
-            } catch (e: ExecException) {
-                throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)
+            if (ProfileCheckCache.isVerified(checkStampFile, checkStamp)) {
+                output = ""
+            } else {
+                try {
+                    output = exec(
+                        context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
+                        "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
+                    )
+                } catch (e: ExecException) {
+                    ProfileCheckCache.clearVerified(checkStampFile)
+                    throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)
+                }
+                ProfileCheckCache.recordVerified(checkStampFile, checkStamp)
             }
             AtomicFiles.replaceWithBackup(staged, store)
             if (activate && store != current) {
@@ -718,12 +726,15 @@ object VpnCore {
     }
 
     private fun fileStamp(file: File?): String {
-        return if (file != null && file.isFile()) "${file.lastModified()}:${file.length()}" else "missing"
+        return ProfileCheckCache.fileStamp(file)
     }
 
     private fun geoFiles(context: Context): String {
-        val names = workDir(context).list().orEmpty().map { it.lowercase() }
-        return listOf("geoip.dat", "geosite.dat", "asn.mmdb").filter { it in names }.joinToString(",")
+        return ProfileCheckCache.geoStamp(workDir(context))
+    }
+
+    private fun profileCheckStampFile(context: Context): File {
+        return File(dir(context), "profile_check.stamp")
     }
 
     @Throws(IOException::class)
@@ -775,13 +786,19 @@ object VpnCore {
         val test = File(dir, "config.test.${System.nanoTime()}.yaml")
         try {
             prepareProfile(context, store, test, vpn, override)
-            try {
-                exec(
-                    context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
-                    "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
-                )
-            } catch (e: ExecException) {
-                throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)
+            val checkStampFile = profileCheckStampFile(context)
+            val checkStamp = ProfileCheckCache.buildCheckStamp(test, kernel(context), workDir(context))
+            if (!ProfileCheckCache.isVerified(checkStampFile, checkStamp)) {
+                try {
+                    exec(
+                        context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "-t",
+                        "-d", workDir(context).getAbsolutePath(), "-c", test.getAbsolutePath()
+                    )
+                } catch (e: ExecException) {
+                    ProfileCheckCache.clearVerified(checkStampFile)
+                    throw IOException(Lang.text(R.string.err_profile_test, tail(e.output, 32)), e)
+                }
+                ProfileCheckCache.recordVerified(checkStampFile, checkStamp)
             }
         } finally {
             test.delete()

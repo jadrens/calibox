@@ -169,4 +169,14 @@ internal object AppLabels {
             }
         }
     }
+
+    fun trimMemory(clearIcons: Boolean, clearMetadata: Boolean) {
+        if (clearIcons) {
+            iconCache.evictAll()
+        }
+        if (clearMetadata) {
+            metaCache.clear()
+            missingIcons.clear()
+        }
+    }
 }

@@ -291,6 +291,10 @@ internal class OwnerResolver(
         }
     }
 
+    fun clearCache() {
+        cache.clear()
+    }
+
     @Synchronized
     override fun close() {
         closed = true
