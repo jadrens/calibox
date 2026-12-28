@@ -15,6 +15,7 @@ import java.io.File
 import java.net.Inet4Address
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Android physical network detector, cross-process config bridge (`:service` <-> UI),
@@ -25,11 +26,17 @@ internal object NetworkRuntime {
     private const val HEALTH_FILE = "node-health.json"
     private val PROBE_GROUP_TYPES = setOf("Selector", "URLTest", "Fallback", "LoadBalance")
 
+    /** How often a switch is tried, for a core that is not ready yet. */
+    private const val SWITCH_ATTEMPTS = 3
+
     private val tickBusy = AtomicBoolean(false)
     private val stateLock = Any()
     private var lastFingerprint: String = ""
     private var lastConfigMtime: Long = -1L
     private var lastAutoProbeElapsedMs: Long = -1L
+    private var cachedConfig: Pair<Long, Config>? = null
+    private var pendingActions: List<NetworkSwitchRules.SwitchAction> = emptyList()
+    private var attemptsLeft = 0
     private val activeRulesByTarget = LinkedHashMap<String, Pair<String, String>>()
 
     data class Config(
@@ -281,24 +288,34 @@ internal object NetworkRuntime {
         try {
             val file = configFile(context)
             val mtime = if (file.isFile) file.lastModified() else 0L
-            val cfg = loadConfig(context)
+            val cfg: Config
+            synchronized(stateLock) {
+                cfg = cachedConfig?.takeIf { it.first == mtime }?.second
+                    ?: loadConfig(context).also { cachedConfig = mtime to it }
+                if (cfg.rules.isEmpty() && activeRulesByTarget.isEmpty() && !cfg.autoBackgroundProbe) {
+                    pendingActions = emptyList()
+                    return
+                }
+            }
             val env = detectEnvironment(context)
 
             val actions: List<NetworkSwitchRules.SwitchAction>
             synchronized(stateLock) {
-                val changed = forceImmediate || env.fingerprint != lastFingerprint || mtime != lastConfigMtime
+                if (forceImmediate || env.fingerprint != lastFingerprint || mtime != lastConfigMtime) {
+                    pendingActions = NetworkSwitchRules.evaluate(env, cfg.rules, activeRulesByTarget)
+                    attemptsLeft = SWITCH_ATTEMPTS
+                }
                 lastFingerprint = env.fingerprint
                 lastConfigMtime = mtime
-                actions = if (changed && (cfg.rules.isNotEmpty() || activeRulesByTarget.isNotEmpty())) {
-                    NetworkSwitchRules.evaluate(env, cfg.rules, activeRulesByTarget)
-                } else {
-                    emptyList()
-                }
+                actions = if (attemptsLeft > 0) pendingActions else emptyList()
+                if (attemptsLeft > 0) attemptsLeft--
             }
-
-            for (action in actions) {
-                applySwitchAction(port, secret, action)
+            if (actions.isNotEmpty()) {
+                val failed = actions.filterNot { applySwitchAction(port, secret, it) }
+                synchronized(stateLock) { pendingActions = failed }
             }
+            // The network callback must not wait for a probe. The next poll does it.
+            if (forceImmediate) return
 
             if (!cfg.autoBackgroundProbe || deviceIdle || env.transport == "offline") {
                 return
@@ -315,7 +332,12 @@ internal object NetworkRuntime {
                 }
             }
             if (due) {
-                runBackgroundGroupProbe(context, port, secret, env.fingerprint, cfg)
+                thread(name = "calibox-probe") {
+                    try {
+                        runBackgroundGroupProbe(context, port, secret, env.fingerprint, cfg)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -395,7 +417,7 @@ internal object NetworkRuntime {
         val timeout = cfg.testTimeoutMs
         for (group in candidateGroups) {
             val path = "/group/${Controller.encode(group)}/delay?url=$urlEnc&timeout=$timeout"
-            val res = CoreApi.request(port, secret, path, "GET", "")
+            val res = CoreApi.request(port, secret, path, "GET", "", timeout + 2000)
             if (res.code == 200 && res.json != null) {
                 val mIter = res.json.keys()
                 while (mIter.hasNext()) {

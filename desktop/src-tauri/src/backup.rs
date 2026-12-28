@@ -1,19 +1,14 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chrono::Utc;
-use flate2::read::DeflateDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 
 use crate::error::{AppError, AppResult};
 use crate::profile::store as profile_store;
 use crate::settings;
-use crate::state::{
-    AppPaths, AppSettings, DownloadProxyConfig, DownloadProxyMode, NetworkSwitchRule, ProfileMeta,
-    ProfileSourceKind, WebDavConfig,
-};
+use crate::state::{AppPaths, AppSettings, NetworkSwitchRule, ProfileMeta, WebDavConfig};
 
 pub const BACKUP_FORMAT_V2: &str = "calibox-backup";
 pub const BACKUP_FORMAT_ENCRYPTED: &str = "calibox-backup-encrypted";
@@ -436,9 +431,9 @@ pub fn decrypt_backup_envelope(
         .ok_or_else(|| {
             AppError::InvalidInput("Backup is encrypted; enter the backup password".to_string())
         })?;
-    if env.version > BACKUP_VERSION_V2 {
+    if env.version != BACKUP_VERSION_V2 {
         return Err(AppError::InvalidInput(
-            "Backup was created by a newer version of Calibox".to_string(),
+            "Backup was created by another version of Calibox".to_string(),
         ));
     }
     if env.kdf != BACKUP_KDF_PBKDF2 || env.cipher != BACKUP_CIPHER_CHACHA20 {
@@ -518,17 +513,6 @@ pub struct BackupEnvelopeV2 {
     pub device_hints: BackupDeviceHintsV2,
     #[serde(default)]
     pub checksums: HashMap<String, String>,
-}
-
-/// Legacy Desktop v1 JSON bundle.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LegacyDesktopBundleV1 {
-    version: u32,
-    exported_at: String,
-    settings: AppSettings,
-    profiles: Vec<ProfileMeta>,
-    yamls: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -639,326 +623,11 @@ pub fn serialize_backup_bytes(
     }
 }
 
-/// Minimal pure-Rust ZIP reader supporting Stored (0) and Deflate (8) entries so Desktop can
-/// directly import legacy `calibox-android-backup.zip` backups without extra crates.
-fn read_zip_entries(raw: &[u8]) -> AppResult<HashMap<String, Vec<u8>>> {
-    if raw.len() > MAX_BACKUP_BYTES {
-        return Err(AppError::InvalidInput(
-            "Backup archive is too large".to_string(),
-        ));
-    }
-    // Locate End of Central Directory (EOCD) signature 0x06054b50
-    let min_eocd = 22usize;
-    if raw.len() < min_eocd {
-        return Err(AppError::InvalidInput("Truncated ZIP archive".to_string()));
-    }
-    let search_start = raw.len().saturating_sub(65557);
-    let mut eocd_pos = None;
-    for i in (search_start..=raw.len() - min_eocd).rev() {
-        if raw[i..i + 4] == [0x50, 0x4b, 0x05, 0x06] {
-            eocd_pos = Some(i);
-            break;
-        }
-    }
-    let eocd = eocd_pos
-        .ok_or_else(|| AppError::InvalidInput("Invalid ZIP central directory".to_string()))?;
-    let total_entries = u16::from_le_bytes(raw[eocd + 10..eocd + 12].try_into().unwrap()) as usize;
-    let cd_offset = u32::from_le_bytes(raw[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
-
-    let mut pos = cd_offset;
-    let mut total_uncompressed = 0usize;
-    let mut out = HashMap::new();
-
-    for _ in 0..total_entries {
-        if pos + 46 > raw.len() || raw[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
-            return Err(AppError::InvalidInput(
-                "Corrupted ZIP central directory entry".to_string(),
-            ));
-        }
-        let method = u16::from_le_bytes(raw[pos + 10..pos + 12].try_into().unwrap());
-        let comp_size = u32::from_le_bytes(raw[pos + 20..pos + 24].try_into().unwrap()) as usize;
-        let name_len = u16::from_le_bytes(raw[pos + 28..pos + 30].try_into().unwrap()) as usize;
-        let extra_len = u16::from_le_bytes(raw[pos + 30..pos + 32].try_into().unwrap()) as usize;
-        let comment_len = u16::from_le_bytes(raw[pos + 32..pos + 34].try_into().unwrap()) as usize;
-        let lfh_offset = u32::from_le_bytes(raw[pos + 42..pos + 46].try_into().unwrap()) as usize;
-
-        if pos + 46 + name_len > raw.len() {
-            return Err(AppError::InvalidInput("Truncated ZIP filename".to_string()));
-        }
-        let name = String::from_utf8(raw[pos + 46..pos + 46 + name_len].to_vec())
-            .map_err(|_| AppError::InvalidInput("Non-UTF8 ZIP entry name".to_string()))?;
-        pos += 46 + name_len + extra_len + comment_len;
-
-        if name.ends_with('/') {
-            continue;
-        }
-        if lfh_offset + 30 > raw.len()
-            || raw[lfh_offset..lfh_offset + 4] != [0x50, 0x4b, 0x03, 0x04]
-        {
-            return Err(AppError::InvalidInput(
-                "Invalid ZIP local file header".to_string(),
-            ));
-        }
-        let lfh_name_len =
-            u16::from_le_bytes(raw[lfh_offset + 26..lfh_offset + 28].try_into().unwrap()) as usize;
-        let lfh_extra_len =
-            u16::from_le_bytes(raw[lfh_offset + 28..lfh_offset + 30].try_into().unwrap()) as usize;
-        let data_start = lfh_offset + 30 + lfh_name_len + lfh_extra_len;
-        if data_start + comp_size > raw.len() {
-            return Err(AppError::InvalidInput(
-                "Truncated ZIP entry payload".to_string(),
-            ));
-        }
-        let slice = &raw[data_start..data_start + comp_size];
-        let data = match method {
-            0 => slice.to_vec(),
-            8 => {
-                let mut decoder = DeflateDecoder::new(slice);
-                let mut buf = Vec::new();
-                decoder
-                    .read_to_end(&mut buf)
-                    .map_err(|e| AppError::InvalidInput(format!("Deflate error in {name}: {e}")))?;
-                buf
-            }
-            other => {
-                return Err(AppError::InvalidInput(format!(
-                    "Unsupported ZIP compression method {other}"
-                )))
-            }
-        };
-        total_uncompressed = total_uncompressed.saturating_add(data.len());
-        if total_uncompressed > MAX_BACKUP_BYTES {
-            return Err(AppError::InvalidInput(
-                "Backup uncompressed size exceeds limit".to_string(),
-            ));
-        }
-        if out.insert(name.clone(), data).is_some() {
-            return Err(AppError::InvalidInput(format!(
-                "Duplicate ZIP entry: {name}"
-            )));
-        }
-    }
-    Ok(out)
-}
-
-fn parse_android_headers_text(raw: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in raw.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            let kt = k.trim();
-            let vt = v.trim();
-            if !kt.is_empty() {
-                out.insert(kt.to_string(), vt.to_string());
-            }
-        }
-    }
-    out
-}
-
-fn parse_legacy_android_zip(raw: &[u8]) -> AppResult<BackupEnvelopeV2> {
-    let mut entries = read_zip_entries(raw)?;
-    let manifest_bytes = entries
-        .remove("manifest.json")
-        .ok_or_else(|| AppError::InvalidInput("Not a Calibox backup archive".to_string()))?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
-    if manifest.get("format").and_then(|v| v.as_str()) != Some("calibox-android-backup") {
-        return Err(AppError::InvalidInput(
-            "Unrecognized ZIP backup format".to_string(),
-        ));
-    }
-    let sums = manifest
-        .get("files")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| AppError::InvalidInput("Backup manifest missing checksums".to_string()))?;
-    if sums.len() != entries.len() {
-        return Err(AppError::InvalidInput(
-            "Backup archive is incomplete".to_string(),
-        ));
-    }
-    for (name, data) in &entries {
-        let expected = sums.get(name).and_then(|v| v.as_str()).unwrap_or("");
-        if expected != sha256_hex(data) {
-            return Err(AppError::InvalidInput(format!(
-                "Checksum mismatch in backup entry: {name}"
-            )));
-        }
-    }
-    let profiles_idx_bytes = entries
-        .get("profiles/profiles.json")
-        .ok_or_else(|| AppError::InvalidInput("Backup has no profile list".to_string()))?;
-    let profiles_idx: serde_json::Value = serde_json::from_slice(profiles_idx_bytes)?;
-    let active_id = profiles_idx
-        .get("active")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let mut profiles = Vec::new();
-    let mut yamls = HashMap::new();
-    let mut profile_overrides = HashMap::new();
-    let mut checksums = HashMap::new();
-
-    if let Some(arr) = profiles_idx.get("profiles").and_then(|v| v.as_array()) {
-        for item in arr {
-            let id = item
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if id.is_empty() {
-                continue;
-            }
-            let name = item
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&id)
-                .to_string();
-            let url_raw = item
-                .get("url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let is_sub = !url_raw.is_empty();
-            let headers = parse_android_headers_text(
-                item.get("headers").and_then(|v| v.as_str()).unwrap_or(""),
-            );
-            let proxy_mode = match item
-                .get("proxyMode")
-                .and_then(|v| v.as_str())
-                .unwrap_or("direct")
-            {
-                "vpn" | "core" => DownloadProxyMode::Core,
-                "custom" => DownloadProxyMode::Custom,
-                _ => DownloadProxyMode::Direct,
-            };
-            let custom_url = item
-                .get("proxy")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let updated_ms = item.get("updated").and_then(|v| v.as_i64()).unwrap_or(0);
-            let updated_at = chrono::DateTime::from_timestamp_millis(updated_ms)
-                .unwrap_or_else(Utc::now)
-                .to_rfc3339();
-            let interval_mins = item.get("interval").and_then(|v| v.as_u64()).unwrap_or(0);
-            let update_interval_hours = if interval_mins > 0 {
-                Some((interval_mins / 60).max(1))
-            } else {
-                None
-            };
-
-            let yaml_key = format!("profiles/{id}.yaml");
-            let yaml_bytes = entries.get(&yaml_key).cloned().unwrap_or_default();
-            let yaml_str = String::from_utf8(yaml_bytes)
-                .map_err(|_| AppError::InvalidInput(format!("Profile {id} is not valid UTF-8")))?;
-            let byte_size = yaml_str.len() as u64;
-            checksums.insert(format!("yaml:{id}"), sha256_hex(yaml_str.as_bytes()));
-            yamls.insert(id.clone(), yaml_str);
-
-            let ov_key = format!("profiles/{id}.override.yaml");
-            if let Some(ov_bytes) = entries.get(&ov_key) {
-                if let Ok(ov_str) = String::from_utf8(ov_bytes.clone()) {
-                    checksums.insert(format!("override:{id}"), sha256_hex(ov_str.as_bytes()));
-                    profile_overrides.insert(id.clone(), ov_str);
-                }
-            }
-
-            profiles.push(ProfileMeta {
-                id: id.clone(),
-                name,
-                source: if is_sub {
-                    ProfileSourceKind::Subscription
-                } else {
-                    ProfileSourceKind::Local
-                },
-                url: if is_sub { Some(url_raw) } else { None },
-                headers,
-                download_proxy: DownloadProxyConfig {
-                    mode: proxy_mode,
-                    custom_url,
-                },
-                updated_at,
-                active: id == active_id,
-                byte_size,
-                subscription_info: None,
-                update_interval_hours,
-                auto_update: interval_mins > 0 || !is_sub,
-            });
-        }
-    }
-
-    let created_ms = manifest
-        .get("created")
-        .and_then(|v| v.as_i64())
-        .unwrap_or_else(|| Utc::now().timestamp_millis());
-    let exported_at = chrono::DateTime::from_timestamp_millis(created_ms)
-        .unwrap_or_else(Utc::now)
-        .to_rfc3339();
-
-    let mut shared = SharedBackupSettingsV2::default();
-    let mut android_hint = serde_json::Map::new();
-    if let Some(prefs_bytes) = entries.get("prefs.json") {
-        if let Ok(prefs_json) = serde_json::from_slice::<serde_json::Value>(prefs_bytes) {
-            if let Some(ud) = prefs_json
-                .get("unified_delay")
-                .and_then(|v| v.get("value"))
-                .and_then(|v| v.as_bool())
-            {
-                shared.unified_delay = Some(ud);
-            }
-            if let Some(fr) = prefs_json
-                .get("fold_relay_variants")
-                .and_then(|v| v.get("value"))
-                .and_then(|v| v.as_bool())
-            {
-                shared.fold_relay_nodes = Some(fr);
-            }
-            android_hint.insert("prefs".to_string(), prefs_json);
-        }
-    }
-    if let Some(opt_bytes) = entries.get("profile-options.json") {
-        if let Ok(opt_json) = serde_json::from_slice::<serde_json::Value>(opt_bytes) {
-            android_hint.insert("profileOptions".to_string(), opt_json);
-        }
-    }
-
-    Ok(BackupEnvelopeV2 {
-        format: BACKUP_FORMAT_V2.to_string(),
-        version: 1,
-        exported_at,
-        created_ms,
-        source_platform: "android".to_string(),
-        active_profile_id: if active_id.is_empty() {
-            None
-        } else {
-            Some(active_id)
-        },
-        profiles,
-        yamls,
-        profile_overrides,
-        shared_settings: shared,
-        device_hints: BackupDeviceHintsV2 {
-            desktop: None,
-            android: if android_hint.is_empty() {
-                None
-            } else {
-                Some(serde_json::Value::Object(android_hint))
-            },
-        },
-        checksums,
-    })
-}
-
-pub fn decode_any_backup(raw: &[u8], password: Option<&str>) -> AppResult<BackupEnvelopeV2> {
+pub fn decode_backup(raw: &[u8], password: Option<&str>) -> AppResult<BackupEnvelopeV2> {
     if raw.len() > MAX_BACKUP_BYTES {
         return Err(AppError::InvalidInput(
             "Backup file exceeds 64 MiB limit".to_string(),
         ));
-    }
-    if raw.starts_with(b"PK\x03\x04") {
-        return parse_legacy_android_zip(raw);
     }
     let root: serde_json::Value = serde_json::from_slice(raw)
         .map_err(|e| AppError::InvalidInput(format!("Invalid backup format: {e}")))?;
@@ -967,66 +636,19 @@ pub fn decode_any_backup(raw: &[u8], password: Option<&str>) -> AppResult<Backup
         Some(BACKUP_FORMAT_ENCRYPTED) => {
             let enc: EncryptedBackupEnvelope = serde_json::from_value(root)?;
             let plain = decrypt_backup_envelope(&enc, password)?;
-            decode_any_backup(&plain, None)
+            decode_backup(&plain, None)
         }
         Some(BACKUP_FORMAT_V2) => {
             let ver = root.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-            if ver > BACKUP_VERSION_V2 as u64 {
+            if ver != BACKUP_VERSION_V2 as u64 {
                 return Err(AppError::InvalidInput(
-                    "Backup was created by a newer version of Calibox".to_string(),
+                    "Backup was created by another version of Calibox".to_string(),
                 ));
             }
             let env: BackupEnvelopeV2 = serde_json::from_value(root)?;
             Ok(env)
         }
-        Some(other) => Err(AppError::InvalidInput(format!(
-            "Unsupported backup format: {other}"
-        ))),
-        None => {
-            // Legacy Desktop v1 JSON bundle
-            let legacy: LegacyDesktopBundleV1 = serde_json::from_value(root)?;
-            let active_profile_id = legacy
-                .profiles
-                .iter()
-                .find(|p| p.active)
-                .map(|p| p.id.clone());
-            let shared = SharedBackupSettingsV2 {
-                language: Some(legacy.settings.language.clone()),
-                theme_mode: Some(legacy.settings.theme_mode.clone()),
-                accent_preset: Some(legacy.settings.accent_preset.clone()),
-                pure_black: Some(legacy.settings.pure_black),
-                custom_accent_hex: legacy.settings.custom_accent_hex.clone(),
-                auto_update_profiles: Some(legacy.settings.auto_update_profiles),
-                show_region_flags: Some(legacy.settings.show_region_flags),
-                fold_relay_nodes: Some(legacy.settings.fold_relay_nodes),
-                unified_delay: legacy.settings.config_overrides.unified_delay,
-                prepend_rules: legacy.settings.config_overrides.prepend_rules.clone(),
-                append_rules: legacy.settings.config_overrides.append_rules.clone(),
-                custom_yaml: legacy.settings.config_overrides.custom_yaml.clone(),
-                auto_background_probe: Some(legacy.settings.auto_background_probe),
-                background_probe_interval_mins: Some(
-                    legacy.settings.background_probe_interval_mins,
-                ),
-                network_switch_rules: legacy.settings.network_switch_rules.clone(),
-            };
-            Ok(BackupEnvelopeV2 {
-                format: BACKUP_FORMAT_V2.to_string(),
-                version: legacy.version,
-                exported_at: legacy.exported_at,
-                created_ms: Utc::now().timestamp_millis(),
-                source_platform: "desktop".to_string(),
-                active_profile_id,
-                profiles: legacy.profiles,
-                yamls: legacy.yamls,
-                profile_overrides: HashMap::new(),
-                shared_settings: shared,
-                device_hints: BackupDeviceHintsV2 {
-                    desktop: Some(legacy.settings),
-                    android: None,
-                },
-                checksums: HashMap::new(),
-            })
-        }
+        _ => Err(AppError::InvalidInput("Not a Calibox backup".to_string())),
     }
 }
 
@@ -1034,7 +656,6 @@ pub fn apply_shared_settings_to_desktop(
     base: &mut AppSettings,
     shared: &SharedBackupSettingsV2,
     authoritative_override_lists: bool,
-    authoritative_net_switch_rules: bool,
 ) {
     if let Some(ref v) = shared.language {
         base.language = v.clone();
@@ -1080,9 +701,7 @@ pub fn apply_shared_settings_to_desktop(
             base.background_probe_interval_mins = v;
         }
     }
-    if authoritative_net_switch_rules || !shared.network_switch_rules.is_empty() {
-        base.network_switch_rules = shared.network_switch_rules.clone();
-    }
+    base.network_switch_rules = shared.network_switch_rules.clone();
 }
 
 pub fn validate_profile_yaml_basic(yaml: &str) -> bool {
@@ -1129,7 +748,6 @@ where
 {
     let authoritative_override_lists =
         envelope.source_platform == "desktop" || envelope.device_hints.desktop.is_some();
-    let authoritative_net_switch_rules = envelope.version >= BACKUP_VERSION_V2;
     let mut target_settings = if let Some(desktop) = envelope.device_hints.desktop {
         desktop
     } else {
@@ -1139,7 +757,6 @@ where
         &mut target_settings,
         &envelope.shared_settings,
         authoritative_override_lists,
-        authoritative_net_switch_rules,
     );
     strip_overrides_fn(&mut target_settings.config_overrides.custom_yaml)?;
     merge_settings_fn(&mut target_settings, existing_settings);
@@ -1480,8 +1097,7 @@ pub fn parse_webdav_propfind_snapshots(
             .unwrap_or("");
         let file_name = percent_decode_path_segment(raw_base);
         let is_latest = file_name == primary_file_name;
-        let is_legacy_zip = file_name == "calibox-android-backup.zip";
-        if !is_latest && !is_legacy_zip && !is_snapshot_filename(&file_name) {
+        if !is_latest && !is_snapshot_filename(&file_name) {
             continue;
         }
         if !seen.insert(file_name.clone()) {
@@ -1625,11 +1241,11 @@ mod tests {
         .unwrap();
 
         // Missing password rejected
-        assert!(decode_any_backup(&encrypted_bytes, None).is_err());
+        assert!(decode_backup(&encrypted_bytes, None).is_err());
         // Wrong password rejected
-        assert!(decode_any_backup(&encrypted_bytes, Some("wrong-pass")).is_err());
+        assert!(decode_backup(&encrypted_bytes, Some("wrong-pass")).is_err());
         // Correct password succeeds
-        let decoded = decode_any_backup(&encrypted_bytes, Some("correct-horse-battery")).unwrap();
+        let decoded = decode_backup(&encrypted_bytes, Some("correct-horse-battery")).unwrap();
         assert_eq!(decoded.format, BACKUP_FORMAT_V2);
         assert_eq!(decoded.version, 2);
     }
@@ -1665,17 +1281,14 @@ mod tests {
             ]
         );
 
-        // Literal '+' and legacy Android ZIP recognition in PROPFIND
+        // Literal '+' in PROPFIND, other files are left out
         let plus_xml = r#"<?xml version="1.0" encoding="utf-8"?>
         <D:multistatus xmlns:D="DAV:">
-          <D:response><D:href>/dav/calibox/calibox-android-backup.zip</D:href></D:response>
+          <D:response><D:href>/dav/calibox/notes.zip</D:href></D:response>
           <D:response><D:href>/dav/calibox/calibox-backup-20261227+100000.enc.json</D:href></D:response>
         </D:multistatus>"#;
         let plus_parsed = parse_webdav_propfind_snapshots(plus_xml, "calibox-backup.json");
-        assert_eq!(plus_parsed.len(), 2);
-        assert!(plus_parsed
-            .iter()
-            .any(|s| s.file_name == "calibox-android-backup.zip"));
+        assert_eq!(plus_parsed.len(), 1);
         assert!(plus_parsed
             .iter()
             .any(|s| s.file_name == "calibox-backup-20261227+100000.enc.json"));

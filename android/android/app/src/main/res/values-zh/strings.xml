@@ -347,7 +347,7 @@
     <string name="profiles_override_hint">每次运行这份配置时叠加的 YAML，订阅更新后仍然生效。映射逐项合并，其他值直接替换；prepend-rules 和 append-rules 把规则加在原有规则之前或之后。留空即删除覆写。</string>
     <string name="profiles_override_saved">覆写已保存</string>
     <string name="backup_title">备份与还原</string>
-    <string name="backup_hint">导出桌面端与 Android 通用的 v2 备份容器（兼容导入旧版 v1 JSON/ZIP），还原前逐项校验 SHA-256，支持可选端到端密码加密。本地密钥与 WebDAV 密码绝不外传。</string>
+    <string name="backup_hint">导出桌面端与 Android 通用的 v2 备份容器，还原前逐项校验 SHA-256，支持可选端到端密码加密。本地密钥与 WebDAV 密码绝不外传。</string>
     <string name="backup_export">保存到文件</string>
     <string name="backup_import">从文件还原</string>
     <string name="backup_webdav">WebDAV</string>

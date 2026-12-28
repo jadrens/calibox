@@ -354,7 +354,7 @@
     <string name="profiles_override_hint">YAML laid over this profile each time it runs, also after subscription updates. Mappings merge key by key, other values replace; prepend-rules and append-rules add rules before or after the profile\'s own. Empty removes the override.</string>
     <string name="profiles_override_saved">Override saved</string>
     <string name="backup_title">Backup &amp; restore</string>
-    <string name="backup_hint">Cross-platform v2 JSON backup of profiles, overrides and shared settings (also imports legacy v1 JSON/ZIP), verified by SHA-256 with optional ChaCha20-Poly1305 encryption. Local credentials never leave the device.</string>
+    <string name="backup_hint">Cross-platform v2 JSON backup of profiles, overrides and shared settings, verified by SHA-256 with optional ChaCha20-Poly1305 encryption. Local credentials never leave the device.</string>
     <string name="backup_export">Save to file</string>
     <string name="backup_import">Restore from file</string>
     <string name="backup_webdav">WebDAV</string>

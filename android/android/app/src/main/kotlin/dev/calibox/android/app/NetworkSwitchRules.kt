@@ -195,12 +195,15 @@ internal object NetworkSwitchRules {
             }
         }
 
+        // Keep the fallbacks while offline: a change from Wi-Fi to cellular passes through it.
+        if (env.transport == "offline") return ArrayList(decided.values)
+
         val prevKeys = ArrayList(previouslyActiveByTarget.keys)
         for (key in prevKeys) {
             if (!decided.containsKey(key)) {
                 val removed = previouslyActiveByTarget.remove(key)
                 val fallback = removed?.second.orEmpty()
-                if (fallback.isNotEmpty() && env.transport != "offline") {
+                if (fallback.isNotEmpty()) {
                     val colon = key.indexOf(':')
                     val kind = key.substring(0, colon)
                     val target = key.substring(colon + 1)

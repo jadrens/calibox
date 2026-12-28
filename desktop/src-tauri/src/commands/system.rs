@@ -1,10 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-#[cfg(test)]
-use serde::Serialize;
 use std::collections::HashMap;
-#[cfg(test)]
-use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -17,11 +13,7 @@ use crate::core::manager;
 use crate::error::{AppError, AppResult};
 use crate::network::{self, NetworkEnvironment, NodeHealthSnapshot};
 use crate::platform;
-#[cfg(test)]
-use crate::profile::store as profile_store;
 use crate::settings;
-#[cfg(test)]
-use crate::state::ProfileMeta;
 use crate::state::{
     AppSettings, AppState, ConnectivityTargetResult, CoreRunState, OutboundIpInfo,
     ResourceFileInfo, SystemProxyStatus, TunPrivilegeRequest, TunStatus, WebDavConfig,
@@ -585,40 +577,6 @@ pub async fn open_dns_leak_docs(app: AppHandle, zh: bool) -> AppResult<()> {
         .map_err(|e| AppError::Core(format!("Failed to open the browser: {e}")))
 }
 
-#[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BackupBundle {
-    version: u32,
-    exported_at: String,
-    settings: AppSettings,
-    profiles: Vec<ProfileMeta>,
-    yamls: HashMap<String, String>,
-}
-
-#[cfg(test)]
-async fn build_backup_bundle(
-    paths: &crate::state::AppPaths,
-    mut settings: AppSettings,
-) -> AppResult<BackupBundle> {
-    settings.webdav.password.clear();
-    settings.controller_secret.clear();
-    let profiles = profile_store::list_profiles(paths).await?;
-    let mut yamls = HashMap::new();
-    for p in &profiles {
-        if let Ok(yaml) = profile_store::read_profile_yaml(paths, &p.id).await {
-            yamls.insert(p.id.clone(), yaml);
-        }
-    }
-    Ok(BackupBundle {
-        version: 1,
-        exported_at: Utc::now().to_rfc3339(),
-        settings,
-        profiles,
-        yamls,
-    })
-}
-
 fn merge_preserved_webdav(restored: &mut AppSettings, existing: &WebDavConfig) {
     if restored.webdav.url.trim().is_empty() && !existing.url.trim().is_empty() {
         restored.webdav = existing.clone();
@@ -680,69 +638,14 @@ fn strip_device_overrides(custom_yaml: &mut Option<String>) -> AppResult<()> {
     Ok(())
 }
 
-#[cfg(test)]
-async fn restore_backup_bundle(
-    paths: &crate::state::AppPaths,
-    mut bundle: BackupBundle,
-    existing_settings: Option<&AppSettings>,
-) -> AppResult<(AppSettings, usize)> {
-    strip_device_overrides(&mut bundle.settings.config_overrides.custom_yaml)?;
-    if let Some(prev) = existing_settings {
-        merge_preserved_webdav(&mut bundle.settings, &prev.webdav);
-        merge_preserved_device_settings(&mut bundle.settings, prev);
-    } else {
-        let defaults = AppSettings::default();
-        merge_preserved_device_settings(&mut bundle.settings, &defaults);
+fn merge_preserved(target: &mut AppSettings, existing: Option<&AppSettings>) {
+    match existing {
+        Some(existing) => {
+            merge_preserved_webdav(target, &existing.webdav);
+            merge_preserved_device_settings(target, existing);
+        }
+        None => merge_preserved_device_settings(target, &AppSettings::default()),
     }
-
-    let mut seen = HashSet::new();
-    for p in &bundle.profiles {
-        profile_store::validate_profile_id(&p.id)?;
-        if !seen.insert(p.id.clone()) {
-            return Err(AppError::InvalidInput(format!(
-                "Duplicate profile id in backup: {}",
-                p.id
-            )));
-        }
-        if !bundle.yamls.contains_key(&p.id) {
-            return Err(AppError::InvalidInput(format!(
-                "Backup missing YAML for profile: {}",
-                p.id
-            )));
-        }
-    }
-
-    if !bundle.profiles.is_empty() {
-        let mut found_active = false;
-        for p in &mut bundle.profiles {
-            if p.active {
-                if !found_active {
-                    found_active = true;
-                } else {
-                    p.active = false;
-                }
-            }
-        }
-        if !found_active {
-            bundle.profiles[0].active = true;
-        }
-    }
-
-    let count = bundle.profiles.len();
-    for p in &bundle.profiles {
-        if let Some(yaml) = bundle.yamls.get(&p.id) {
-            profile_store::write_profile_file_atomic(paths, &p.id, yaml).await?;
-        }
-    }
-    profile_store::save_profiles_index(paths, &bundle.profiles).await?;
-    let paths_for_save = paths.clone();
-    let settings_for_save = bundle.settings.clone();
-    tokio::task::spawn_blocking(move || {
-        settings::save_settings(&paths_for_save, &settings_for_save)
-    })
-    .await
-    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    Ok((bundle.settings, count))
 }
 
 async fn apply_restored_state(
@@ -816,7 +719,7 @@ pub async fn import_backup(
         let raw = tokio::fs::read(&src).await?;
         let pwd = password.clone();
         let envelope =
-            tokio::task::spawn_blocking(move || backup::decode_any_backup(&raw, pwd.as_deref()))
+            tokio::task::spawn_blocking(move || backup::decode_backup(&raw, pwd.as_deref()))
                 .await
                 .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
         backup::restore_v2_envelope(
@@ -825,15 +728,7 @@ pub async fn import_backup(
             Some(&existing_settings),
             skip,
             strip_device_overrides,
-            |target, prev| {
-                if let Some(p) = prev {
-                    merge_preserved_webdav(target, &p.webdav);
-                    merge_preserved_device_settings(target, p);
-                } else {
-                    let defaults = AppSettings::default();
-                    merge_preserved_device_settings(target, &defaults);
-                }
-            },
+            merge_preserved,
         )
         .await?
     };
@@ -1106,29 +1001,9 @@ pub async fn webdav_restore_backup(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
-    let mut resp = apply_webdav_auth(client.get(&target_url), &cfg)
+    let resp = apply_webdav_auth(client.get(&target_url), &cfg)
         .send()
         .await?;
-    if resp.status().as_u16() == 404
-        && snapshot_file
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .is_none()
-    {
-        if let Ok(legacy_url) =
-            backup::resolve_snapshot_url(&dir_url, "calibox-android-backup.zip", &cfg)
-        {
-            if let Ok(fallback_resp) = apply_webdav_auth(client.get(&legacy_url), &cfg)
-                .send()
-                .await
-            {
-                if fallback_resp.status().is_success() {
-                    resp = fallback_resp;
-                }
-            }
-        }
-    }
     if !resp.status().is_success() {
         return Err(AppError::Core(format!(
             "WebDAV restore failed with HTTP {}",
@@ -1138,10 +1013,9 @@ pub async fn webdav_restore_backup(
     let raw = resp.bytes().await?.to_vec();
     let skip = skip_invalid.unwrap_or(true);
     let pwd = password.clone();
-    let envelope =
-        tokio::task::spawn_blocking(move || backup::decode_any_backup(&raw, pwd.as_deref()))
-            .await
-            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    let envelope = tokio::task::spawn_blocking(move || backup::decode_backup(&raw, pwd.as_deref()))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
 
     let (restored, count, skipped_profiles) = {
         let _guard = state.profile_lock.lock().await;
@@ -1151,15 +1025,7 @@ pub async fn webdav_restore_backup(
             Some(&existing_settings),
             skip,
             strip_device_overrides,
-            |target, prev| {
-                if let Some(p) = prev {
-                    merge_preserved_webdav(target, &p.webdav);
-                    merge_preserved_device_settings(target, p);
-                } else {
-                    let defaults = AppSettings::default();
-                    merge_preserved_device_settings(target, &defaults);
-                }
-            },
+            merge_preserved,
         )
         .await?
     };
@@ -1226,10 +1092,28 @@ pub async fn clear_node_health(state: State<'_, AppState>) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::store as profile_store;
     use crate::state::{AppPaths, DownloadProxyConfig, ProfileSourceKind};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use uuid::Uuid;
+
+    async fn restore(
+        paths: &AppPaths,
+        envelope: backup::BackupEnvelopeV2,
+        existing: Option<&AppSettings>,
+    ) -> AppResult<(AppSettings, usize)> {
+        backup::restore_v2_envelope(
+            paths,
+            envelope,
+            existing,
+            false,
+            strip_device_overrides,
+            merge_preserved,
+        )
+        .await
+        .map(|(settings, count, _)| (settings, count))
+    }
 
     fn temp_paths() -> (std::path::PathBuf, AppPaths) {
         let root = std::env::temp_dir().join(format!("calibox-sys-cmd-test-{}", Uuid::new_v4()));
@@ -1359,10 +1243,17 @@ mod tests {
             file_name: "calibox-backup.json".to_string(),
         };
 
-        let mut bundle = build_backup_bundle(&src_paths, exported_settings.clone())
+        let mut bundle = backup::build_v2_envelope(&src_paths, exported_settings.clone())
             .await
             .unwrap();
-        assert!(bundle.settings.webdav.password.is_empty());
+        assert!(bundle
+            .device_hints
+            .desktop
+            .as_ref()
+            .unwrap()
+            .webdav
+            .password
+            .is_empty());
         assert_eq!(bundle.profiles.len(), 2);
         assert!(bundle.yamls.contains_key(&p1.id));
         assert!(bundle.yamls.contains_key(&p2.id));
@@ -1371,10 +1262,9 @@ mod tests {
         bundle.profiles[0].active = true;
         bundle.profiles[1].active = true;
 
-        let (restored, count) =
-            restore_backup_bundle(&dst_paths, bundle.clone(), Some(&exported_settings))
-                .await
-                .unwrap();
+        let (restored, count) = restore(&dst_paths, bundle.clone(), Some(&exported_settings))
+            .await
+            .unwrap();
         assert_eq!(count, 2);
         assert_eq!(restored.language, "en-US");
         assert_eq!(restored.webdav.password, "must-not-be-exported");
@@ -1385,16 +1275,12 @@ mod tests {
         // Reject duplicate profile IDs
         let mut dup_bundle = bundle.clone();
         dup_bundle.profiles[1].id = dup_bundle.profiles[0].id.clone();
-        assert!(restore_backup_bundle(&dst_paths, dup_bundle, None)
-            .await
-            .is_err());
+        assert!(restore(&dst_paths, dup_bundle, None).await.is_err());
 
         // Reject missing YAML entry
         let mut missing_yaml = bundle.clone();
         missing_yaml.yamls.remove("beta");
-        assert!(restore_backup_bundle(&dst_paths, missing_yaml, None)
-            .await
-            .is_err());
+        assert!(restore(&dst_paths, missing_yaml, None).await.is_err());
 
         // Reject path-traversal profile ID
         let mut traversal = bundle;
@@ -1402,9 +1288,7 @@ mod tests {
         traversal
             .yamls
             .insert("../escape".to_string(), "outbounds: []\n".to_string());
-        assert!(restore_backup_bundle(&dst_paths, traversal, None)
-            .await
-            .is_err());
+        assert!(restore(&dst_paths, traversal, None).await.is_err());
 
         let _ = std::fs::remove_dir_all(&src_root);
         let _ = std::fs::remove_dir_all(&dst_root);
@@ -1511,11 +1395,12 @@ mod tests {
             maximized: true,
         });
 
-        let mut bundle = build_backup_bundle(&src_paths, backup_settings)
+        let mut bundle = backup::build_v2_envelope(&src_paths, backup_settings)
             .await
             .unwrap();
-        assert!(bundle.settings.controller_secret.is_empty());
-        bundle.settings.controller_secret = "injected-secret".to_string();
+        let settings = bundle.device_hints.desktop.as_mut().unwrap();
+        assert!(settings.controller_secret.is_empty());
+        settings.controller_secret = "injected-secret".to_string();
 
         let mut local = AppSettings::default();
         local.language = "en-US".to_string();
@@ -1551,9 +1436,7 @@ mod tests {
             maximized: false,
         });
 
-        let (restored, count) = restore_backup_bundle(&dst_paths, bundle, Some(&local))
-            .await
-            .unwrap();
+        let (restored, count) = restore(&dst_paths, bundle, Some(&local)).await.unwrap();
         assert_eq!(count, 1);
         assert_eq!(restored.language, "ja");
         assert!(restored.pure_black);

@@ -598,12 +598,11 @@ object RegressionTests {
               <D:response><D:href>/dav/calibox/calibox-backup-20261225-100000.enc.json</D:href></D:response>
               <D:response><D:href>/dav/calibox/calibox-backup-20261226-100000.enc.json</D:href></D:response>
               <D:response><D:href>/dav/calibox/calibox-backup-20261227+100000.enc.json</D:href></D:response>
-              <D:response><D:href>/dav/calibox/calibox-android-backup.zip</D:href></D:response>
+              <D:response><D:href>/dav/calibox/notes.zip</D:href></D:response>
             </D:multistatus>
         """.trimIndent()
         val parsed = BackupCrypto.parseWebdavPropfindSnapshots(xml, "calibox-backup.json")
-        check(parsed.size == 9 && parsed[0].isLatest, "PROPFIND parses primary + 7 snapshots + legacy zip")
-        check(parsed.any { it.fileName == "calibox-android-backup.zip" }, "PROPFIND recognizes legacy Android zip")
+        check(parsed.size == 8 && parsed[0].isLatest, "PROPFIND parses primary + 7 snapshots only")
         check(parsed.any { it.fileName == "calibox-backup-20261227+100000.enc.json" }, "PROPFIND preserves literal '+'")
         val pruned = BackupCrypto.snapshotsToPrune(parsed, 5)
         check(
@@ -670,6 +669,8 @@ object RegressionTests {
             joinActions.size == 1 && joinActions[0].targetName == "HomeNAS" && joinActions[0].choice == "DIRECT",
             "switches group to DIRECT on matching home LAN"
         )
+        val offline = NetworkSwitchRules.Environment(fingerprint = "offline", transport = "offline")
+        check(NetworkSwitchRules.evaluate(offline, rules, activeState).isEmpty(), "waits for the next network while offline")
         val leaveActions = NetworkSwitchRules.evaluate(cellEnv, rules, activeState)
         check(
             leaveActions.size == 1 && leaveActions[0].targetName == "HomeNAS" && leaveActions[0].choice == "TW-ADTP",

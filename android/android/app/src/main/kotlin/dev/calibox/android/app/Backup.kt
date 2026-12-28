@@ -6,7 +6,6 @@ import dev.calibox.android.AtomicFiles
 import dev.calibox.android.VpnCore
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -19,12 +18,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.zip.ZipInputStream
 
 /**
  * Cross-platform Calibox backups (`calibox-backup` v2 JSON + optional RFC 8439 ChaCha20-Poly1305
- * `calibox-backup-encrypted` v2 envelope), with full backward compatibility when importing legacy
- * Android v1 ZIP archives (`calibox-android-backup.zip`) and legacy Desktop v1 JSON bundles.
+ * `calibox-backup-encrypted` v2 envelope).
  *
  * WebDAV uploads update the primary `calibox-backup.json` pointer, create a timestamped snapshot
  * (`calibox-backup-YYYYMMDD-HHmmss.v2.json` or `.enc.json`), and retain the latest 5 snapshots.
@@ -33,22 +30,18 @@ import java.util.zip.ZipInputStream
 internal object Backup {
     const val FORMAT: String = BackupCrypto.FORMAT_V2
     const val FORMAT_ENCRYPTED: String = BackupCrypto.FORMAT_ENCRYPTED
-    const val LEGACY_ZIP_FORMAT: String = "calibox-android-backup"
     const val VERSION: Int = BackupCrypto.VERSION_V2
     const val WEBDAV_URL: String = "webdav_url"
     const val WEBDAV_USER: String = "webdav_user"
     const val WEBDAV_PASSWORD: String = "webdav_password"
     const val WEBDAV_FILE: String = "calibox-backup.json"
-    const val LEGACY_WEBDAV_FILE: String = "calibox-android-backup.zip"
 
-    private const val MANIFEST = "manifest.json"
     private const val OPTIONS = "profile-options.json"
     private const val PREFS = "prefs.json"
     private const val DESKTOP_HINTS_FILE = ".desktop-backup-hints.json"
     private const val DESKTOP_SHARED_HINTS_FILE = ".desktop-shared-hints.json"
     private const val LIMIT = 64L * 1024 * 1024
     private val SAFE_PROFILE_ID = Regex("^[A-Za-z0-9_-]+$")
-    private val NAME = Regex("^profiles/[A-Za-z0-9_-]+(\\.override)?\\.yaml$|^profiles/profiles\\.json$")
     private val KEPT = setOf(
         WEBDAV_URL,
         WEBDAV_USER,
@@ -209,14 +202,6 @@ internal object Backup {
 
     fun read(data: ByteArray, password: String? = null, skipInvalidProfiles: Boolean = false): Contents {
         if (data.size > LIMIT) throw IOException("backup too large")
-        if (data.size >= 4 &&
-            data[0] == 0x50.toByte() &&
-            data[1] == 0x4b.toByte() &&
-            data[2] == 0x03.toByte() &&
-            data[3] == 0x04.toByte()
-        ) {
-            return readLegacyZip(ByteArrayInputStream(data))
-        }
 
         val outer = try {
             JSONObject(String(data, StandardCharsets.UTF_8))
@@ -241,12 +226,8 @@ internal object Backup {
         }
 
         val innerFormat = root.optString("format", "")
-        return when {
-            innerFormat == FORMAT -> parseV2Json(root, encrypted, skipInvalidProfiles)
-            root.has("profiles") && root.has("yamls") && root.has("settings") ->
-                parseLegacyDesktopV1Json(root, encrypted, skipInvalidProfiles)
-            else -> throw IOException("not a calibox backup")
-        }
+        if (innerFormat != FORMAT) throw IOException("not a calibox backup")
+        return parseV2Json(root, encrypted, skipInvalidProfiles)
     }
 
     private fun parseV2Json(
@@ -401,87 +382,6 @@ internal object Backup {
             sharedSettings = sharedSettings,
             desktopHint = desktopHint,
             preSkippedProfiles = preSkipped
-        )
-    }
-
-    private fun parseLegacyDesktopV1Json(
-        root: JSONObject,
-        encrypted: Boolean,
-        skipInvalidProfiles: Boolean = false
-    ): Contents {
-        val settings = root.optJSONObject("settings") ?: JSONObject()
-        val configOv = settings.optJSONObject("configOverrides")
-        val shared = JSONObject()
-            .put("language", settings.optString("language", ""))
-            .put("themeMode", settings.optString("themeMode", "system"))
-            .put("accentPreset", settings.optString("accentPreset", "calibox"))
-            .put("pureBlack", settings.optBoolean("pureBlack", false))
-            .put("foldRelayNodes", settings.optBoolean("foldRelayNodes", true))
-        if (settings.has("autoBackgroundProbe") && !settings.isNull("autoBackgroundProbe")) {
-            shared.put("autoBackgroundProbe", settings.optBoolean("autoBackgroundProbe", false))
-        }
-        if (settings.has("backgroundProbeIntervalMins") && !settings.isNull("backgroundProbeIntervalMins")) {
-            shared.put("backgroundProbeIntervalMins", settings.optInt("backgroundProbeIntervalMins", 15))
-        }
-        if (settings.has("networkSwitchRules") && !settings.isNull("networkSwitchRules")) {
-            shared.put("networkSwitchRules", settings.optJSONArray("networkSwitchRules") ?: JSONArray())
-        }
-        if (configOv != null && !configOv.isNull("unifiedDelay")) {
-            shared.put("unifiedDelay", configOv.optBoolean("unifiedDelay", false))
-        }
-        val syntheticV2 = JSONObject()
-            .put("format", FORMAT)
-            .put("version", VERSION)
-            .put("exportedAt", root.optString("exportedAt", ""))
-            .put("createdMs", parseIsoUtcOrFallback(root.optString("exportedAt", ""), System.currentTimeMillis()))
-            .put("sourcePlatform", "desktop")
-            .put("profiles", root.optJSONArray("profiles") ?: JSONArray())
-            .put("yamls", root.optJSONObject("yamls") ?: JSONObject())
-            .put("profileOverrides", JSONObject())
-            .put("sharedSettings", shared)
-            .put("deviceHints", JSONObject().put("desktop", settings))
-        return parseV2Json(syntheticV2, encrypted, skipInvalidProfiles)
-    }
-
-    private fun readLegacyZip(input: InputStream): Contents {
-        val entries = HashMap<String, ByteArray>()
-        var total = 0L
-        ZipInputStream(input).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                val name = entry.name
-                if (name != MANIFEST && name != OPTIONS && name != PREFS && !NAME.matches(name))
-                    throw IOException("unexpected file $name")
-                if (entries.containsKey(name)) throw IOException("duplicate file $name")
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(16384)
-                while (true) {
-                    val count = zip.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > LIMIT) throw IOException("backup too large")
-                    out.write(buffer, 0, count)
-                }
-                entries[name] = out.toByteArray()
-            }
-        }
-        val manifest = JSONObject(String(entries.remove(MANIFEST) ?: throw IOException("not a calibox backup")))
-        if (manifest.optString("format") != LEGACY_ZIP_FORMAT) throw IOException("not a calibox Android backup")
-        if (manifest.optInt("version") > 1) throw IOException("backup is from a newer calibox")
-        val sums = manifest.getJSONObject("files")
-        if (sums.length() != entries.size) throw IOException("backup is incomplete")
-        for ((name, data) in entries) {
-            if (sums.optString(name) != sha256(data)) throw IOException("checksum mismatch: $name")
-        }
-        if (!entries.containsKey("profiles/profiles.json")) throw IOException("backup has no profile list")
-        val profiles = entries.keys.count { it.endsWith(".yaml") && !it.endsWith(".override.yaml") }
-        return Contents(
-            files = entries,
-            created = manifest.optLong("created"),
-            profiles = profiles,
-            sourcePlatform = "android",
-            encrypted = false
         )
     }
 
@@ -875,7 +775,6 @@ internal object Backup {
             val requested = snapshotFileName?.trim().orEmpty()
             if (requested.isNotEmpty()) {
                 if (requested != WEBDAV_FILE &&
-                    requested != LEGACY_WEBDAV_FILE &&
                     !BackupCrypto.isSnapshotFilename(requested)
                 ) {
                     throw IOException("Invalid WebDAV snapshot name: $requested")
@@ -885,7 +784,6 @@ internal object Backup {
             }
 
             downloadExact(file(WEBDAV_FILE))?.let { return it }
-            downloadExact(file(LEGACY_WEBDAV_FILE))?.let { return it }
             throw IOException("no backup on the WebDAV server yet")
         }
 

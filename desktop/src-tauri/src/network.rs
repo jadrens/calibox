@@ -227,7 +227,118 @@ pub fn build_desensitized_fingerprint(
     format!("{prefix}:{}", &digest[..10])
 }
 
+/// Transport, name, address and gateway of the best physical adapter. A TUN is not one of them.
+#[cfg(windows)]
+fn detect_windows_adapter() -> Option<(&'static str, String, Ipv4Addr, Ipv4Addr)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
+        GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IF_TYPE_ETHERNET_CSMACD,
+        IF_TYPE_IEEE80211, IF_TYPE_WWANPP, IF_TYPE_WWANPP2, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN, SOCKET_ADDRESS};
+
+    // SAFETY: Windows gives a valid socket address, whose family tells its type.
+    unsafe fn ipv4(address: &SOCKET_ADDRESS) -> Option<Ipv4Addr> {
+        let raw = address.lpSockaddr;
+        if raw.is_null() || (*raw).sa_family != AF_INET {
+            return None;
+        }
+        let v4 = (*raw.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr;
+        Some(Ipv4Addr::from(v4.to_ne_bytes())).filter(|ip| !ip.is_unspecified())
+    }
+
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS
+        | GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 32 * 1024u32;
+    let mut buffer: Vec<u64> = Vec::new();
+    let mut result = u32::MAX;
+    for _ in 0..3 {
+        buffer = vec![0; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer is aligned and has at least `size` bytes.
+        result = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if result != 111 {
+            break;
+        }
+    }
+    if result != 0 {
+        return None;
+    }
+
+    let mut best: Option<(u32, (&'static str, String, Ipv4Addr, Ipv4Addr))> = None;
+    let mut next = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    // SAFETY: the call succeeded, so all pointers of the list are null or point into the buffer.
+    unsafe {
+        while let Some(adapter) = next.as_ref() {
+            next = adapter.Next;
+            let transport = match adapter.IfType {
+                IF_TYPE_IEEE80211 => "wifi",
+                IF_TYPE_ETHERNET_CSMACD => "ethernet",
+                IF_TYPE_WWANPP | IF_TYPE_WWANPP2 => "cellular",
+                _ => continue,
+            };
+            if adapter.OperStatus != IfOperStatusUp {
+                continue;
+            }
+            let ip = adapter
+                .FirstUnicastAddress
+                .as_ref()
+                .and_then(|a| ipv4(&a.Address));
+            let gateway = adapter
+                .FirstGatewayAddress
+                .as_ref()
+                .and_then(|a| ipv4(&a.Address));
+            let (Some(ip), Some(gateway)) = (ip, gateway) else {
+                continue;
+            };
+            if best.as_ref().is_some_and(|(m, _)| *m <= adapter.Ipv4Metric) {
+                continue;
+            }
+            let mut name = Vec::new();
+            let mut c = adapter.FriendlyName;
+            while !c.is_null() && *c != 0 {
+                name.push(*c);
+                c = c.add(1);
+            }
+            let name = String::from_utf16_lossy(&name);
+            best = Some((adapter.Ipv4Metric, (transport, name, ip, gateway)));
+        }
+    }
+    best.map(|(_, adapter)| adapter)
+}
+
 pub fn detect_network_environment() -> NetworkEnvironment {
+    #[cfg(windows)]
+    if let Some((transport, name, ip, gateway)) = detect_windows_adapter() {
+        let subnet = ipv4_to_24_cidr(ip);
+        let gateway = gateway.to_string();
+        return NetworkEnvironment {
+            fingerprint: build_desensitized_fingerprint(
+                transport,
+                Some(&subnet),
+                Some(&gateway),
+                None,
+                Some(&name),
+            ),
+            transport: transport.to_string(),
+            interface_name: Some(name),
+            local_ip: Some(ip.to_string()),
+            subnet_cidr: Some(subnet),
+            gateway: Some(gateway),
+            ssid: None,
+        };
+    }
+
     #[cfg(target_os = "linux")]
     {
         if let Some((iface, gw)) = detect_linux_default_route() {
@@ -259,7 +370,7 @@ pub fn detect_network_environment() -> NetworkEnvironment {
     if let Some(local_v4) = probe_outbound_local_ipv4(Ipv4Addr::new(1, 1, 1, 1)) {
         // Avoid classifying TUN fake addresses (198.18.0.0/15 or 172.19.0.x) as physical LAN
         let oct = local_v4.octets();
-        if !(oct[0] == 198 && (oct[1] == 18 || oct[1] == 19)) {
+        if !(matches!(oct, [198, 18 | 19, ..] | [172, 19, 0, _])) {
             let subnet = ipv4_to_24_cidr(local_v4);
             let fp = build_desensitized_fingerprint("other", Some(&subnet), None, None, None);
             return NetworkEnvironment {
@@ -624,12 +735,18 @@ pub fn evaluate_network_switch_actions(
         }
     }
 
+    // Keep the fallbacks while offline: a change from Wi-Fi to cellular passes through it.
+    if env.transport == "offline" {
+        actions.extend(decided_targets.into_values());
+        return actions;
+    }
+
     // Check targets whose previously matched rule no longer matches
     let prev_keys: Vec<(String, String)> = previously_active_by_target.keys().cloned().collect();
     for key in prev_keys {
         if !decided_targets.contains_key(&key) {
             if let Some((_, fallback)) = previously_active_by_target.remove(&key) {
-                if !fallback.is_empty() && env.transport != "offline" {
+                if !fallback.is_empty() {
                     actions.push(SwitchAction {
                         target_kind: key.0,
                         target_name: key.1,
@@ -649,17 +766,21 @@ pub fn evaluate_network_switch_actions(
 // Core Application & Optional Background Auto-Probe Loop
 // ---------------------------------------------------------------------------
 
-pub async fn apply_switch_actions_to_core(state: &AppState, actions: &[SwitchAction]) -> usize {
-    if actions.is_empty() {
-        return 0;
-    }
+/// How often a switch is tried, for a core that is not ready yet.
+const SWITCH_ATTEMPTS: u32 = 3;
+
+/// Returns the actions that failed.
+pub async fn apply_switch_actions_to_core(
+    state: &AppState,
+    actions: Vec<SwitchAction>,
+) -> Vec<SwitchAction> {
     let status = state.core_status.lock().await.clone();
     if status.state != CoreRunState::Running {
-        return 0;
+        return actions;
     }
     let client = controller_http_client();
     let base = controller_base_url(&status.controller);
-    let mut applied = 0usize;
+    let mut failed = Vec::new();
 
     for act in actions {
         let encoded: String =
@@ -677,13 +798,11 @@ pub async fn apply_switch_actions_to_core(state: &AppState, actions: &[SwitchAct
         if !status.controller.secret.is_empty() {
             req = req.bearer_auth(&status.controller.secret);
         }
-        if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
-                applied += 1;
-            }
+        if !req.send().await.is_ok_and(|r| r.status().is_success()) {
+            failed.push(act);
         }
     }
-    applied
+    failed
 }
 
 pub async fn run_background_group_probe_once(state: &AppState, fingerprint: &str) -> bool {
@@ -798,6 +917,8 @@ pub fn spawn_network_watcher(app: AppHandle) {
         let mut last_core_running = false;
         let mut last_rules_snapshot: Vec<NetworkSwitchRule> = Vec::new();
         let mut active_by_target: HashMap<(String, String), (String, String)> = HashMap::new();
+        let mut pending_actions: Vec<SwitchAction> = Vec::new();
+        let mut attempts_left = 0u32;
         let mut last_probe_at: Option<std::time::Instant> = None;
 
         loop {
@@ -839,12 +960,18 @@ pub fn spawn_network_watcher(app: AppHandle) {
                 last_rules_snapshot = rules.clone();
             }
 
-            if core_running
-                && (fp_changed || core_just_started || rules_changed)
-                && (!rules.is_empty() || !active_by_target.is_empty())
-            {
-                let actions = evaluate_network_switch_actions(&env, &rules, &mut active_by_target);
-                if apply_switch_actions_to_core(&state, &actions).await > 0 {
+            if core_running && (fp_changed || core_just_started || rules_changed) {
+                pending_actions =
+                    evaluate_network_switch_actions(&env, &rules, &mut active_by_target);
+                attempts_left = SWITCH_ATTEMPTS;
+            }
+            if core_running && attempts_left > 0 && !pending_actions.is_empty() {
+                attempts_left -= 1;
+                let before = pending_actions.len();
+                pending_actions =
+                    apply_switch_actions_to_core(&state, std::mem::take(&mut pending_actions))
+                        .await;
+                if pending_actions.len() < before {
                     let _ = app.emit("proxies-updated", ());
                     crate::tray::rebuild_or_sync_tray(&app).await;
                 }
@@ -998,6 +1125,12 @@ mod tests {
         assert_eq!(act_home.len(), 1);
         assert_eq!(act_home[0].target_name, "Home-NAS");
         assert_eq!(act_home[0].choice, "DIRECT");
+
+        let offline = NetworkEnvironment {
+            transport: "offline".to_string(),
+            ..Default::default()
+        };
+        assert!(evaluate_network_switch_actions(&offline, &rules, &mut tracker).is_empty());
 
         // Roam to cellular -> triggers fallbackChoice TW-ADTP
         let away_env = NetworkEnvironment {

@@ -18,12 +18,14 @@ internal object CoreApi {
     private const val MAX_CONNECTIONS_STREAM_BYTES = 16 * 1024 * 1024
     private const val MAX_HEADER_BYTES = 16384
 
-    fun request(port: Int, secret: String, path: String, method: String, body: String): Response {
+    fun request(
+        port: Int, secret: String, path: String, method: String, body: String, timeoutMs: Int = 1500
+    ): Response {
         if (port < 1 || port > 65535 || secret.indexOf('\r') >= 0 || secret.indexOf('\n') >= 0) return Response(0, null)
         try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress("127.0.0.1", port), 1000)
-                socket.setSoTimeout(1500)
+                socket.setSoTimeout(timeoutMs)
                 sendRequest(socket, secret, path, method, body)
 
                 val input = socket.getInputStream()

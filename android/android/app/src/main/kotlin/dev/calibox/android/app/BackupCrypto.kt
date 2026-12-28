@@ -351,8 +351,7 @@ internal object BackupCrypto {
                 rawBase
             }
             val isLatest = fileName == primaryFileName
-            val isLegacyZip = fileName == "calibox-android-backup.zip"
-            if (!isLatest && !isLegacyZip && !isSnapshotFilename(fileName)) continue
+            if (!isLatest && !isSnapshotFilename(fileName)) continue
             if (!seen.add(fileName)) continue
             val modified = extractXmlTag(block, "getlastmodified")
             val size = extractXmlTag(block, "getcontentlength")?.toLongOrNull()
