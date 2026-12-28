@@ -4,6 +4,7 @@ import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { apiConfigAtom, attempt } from '~/store/app';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
+import type { NodeHealthSummary } from '~/types/ipc';
 import { orderProxyGroups } from '~/utils/format';
 import {
   applyGroupDelays,
@@ -21,9 +22,21 @@ export function useNodes() {
   const { running, mode } = useCore();
   const [proxies, setProxies] = useState<Record<string, ProxyItem> | null>(null);
   const [dialers, setDialers] = useState<Record<string, DialerInfo>>({});
+  const [health, setHealth] = useState<Record<string, NodeHealthSummary>>({});
+  const [networkFingerprint, setNetworkFingerprint] = useState('');
   const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set());
   const inflight = useRef<Promise<void> | null>(null);
   const queued = useRef(false);
+
+  const syncHealth = useCallback(async () => {
+    try {
+      const snap = await tauriApi.getNodeHealth();
+      setHealth(snap.nodes ?? {});
+      setNetworkFingerprint(snap.fingerprint ?? '');
+    } catch {
+      // ignore in non-tauri test environments
+    }
+  }, []);
 
   const refreshProxies = useCallback(async () => {
     if (!running) return;
@@ -38,13 +51,14 @@ export function useNodes() {
           const p = await caliboxApi.getProxies(api);
           setProxies((prev) => reconcileProxies(prev, p.proxies ?? {}));
         });
+        void syncHealth();
       } while (queued.current);
     })().finally(() => {
       inflight.current = null;
     });
     inflight.current = run;
     return run;
-  }, [api, running]);
+  }, [api, running, syncHealth]);
 
   const refreshRef = useRef(refreshProxies);
   refreshRef.current = refreshProxies;
@@ -75,7 +89,8 @@ export function useNodes() {
       setProxies((prev) => reconcileProxies(prev, p.proxies ?? {}));
       setDialers((prev) => reconcileDialers(prev, d.dialers ?? {}));
     });
-  }, [api, coalescer, running]);
+    void syncHealth();
+  }, [api, coalescer, running, syncHealth]);
   useEffect(() => void load(), [load]);
   useRefresh(load);
 
@@ -97,6 +112,13 @@ export function useNodes() {
         if (delays) {
           const testedAt = new Date().toISOString();
           setProxies((prev) => applyGroupDelays(prev, delays, testedAt));
+          void tauriApi
+            .recordNodeProbes(delays)
+            .then((snap) => {
+              setHealth(snap.nodes ?? {});
+              setNetworkFingerprint(snap.fingerprint ?? '');
+            })
+            .catch(() => {});
         }
         coalescer.request();
       } finally {
@@ -115,6 +137,13 @@ export function useNodes() {
           const delay = typeof res?.delay === 'number' ? res.delay : 0;
           const testedAt = new Date().toISOString();
           setProxies((prev) => applyProxyDelay(prev, name, delay, testedAt));
+          void tauriApi
+            .recordNodeProbes({ [name]: delay })
+            .then((snap) => {
+              setHealth(snap.nodes ?? {});
+              setNetworkFingerprint(snap.fingerprint ?? '');
+            })
+            .catch(() => {});
         }
         coalescer.request();
       } finally {
@@ -175,6 +204,8 @@ export function useNodes() {
     () => ({
       proxies,
       dialers,
+      health,
+      networkFingerprint,
       testing,
       load,
       groups,
@@ -184,7 +215,7 @@ export function useNodes() {
       unpin,
       select,
     }),
-    [proxies, dialers, testing, load, groups, testGroup, testAll, testNode, unpin, select],
+    [proxies, dialers, health, networkFingerprint, testing, load, groups, testGroup, testAll, testNode, unpin, select],
   );
 }
 

@@ -1,6 +1,10 @@
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use serde::Deserialize;
+#[cfg(test)]
+use serde::Serialize;
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -8,13 +12,18 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::backup::{self, BackupRestoreResult, WebDavSnapshotInfo, MAX_WEBDAV_SNAPSHOTS};
 use crate::core::manager;
 use crate::error::{AppError, AppResult};
+use crate::network::{self, NetworkEnvironment, NodeHealthSnapshot};
 use crate::platform;
+#[cfg(test)]
 use crate::profile::store as profile_store;
 use crate::settings;
+#[cfg(test)]
+use crate::state::ProfileMeta;
 use crate::state::{
-    AppSettings, AppState, ConnectivityTargetResult, CoreRunState, OutboundIpInfo, ProfileMeta,
+    AppSettings, AppState, ConnectivityTargetResult, CoreRunState, OutboundIpInfo,
     ResourceFileInfo, SystemProxyStatus, TunPrivilegeRequest, TunStatus, WebDavConfig,
 };
 use crate::sysproxy;
@@ -576,6 +585,7 @@ pub async fn open_dns_leak_docs(app: AppHandle, zh: bool) -> AppResult<()> {
         .map_err(|e| AppError::Core(format!("Failed to open the browser: {e}")))
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BackupBundle {
@@ -586,6 +596,7 @@ struct BackupBundle {
     yamls: HashMap<String, String>,
 }
 
+#[cfg(test)]
 async fn build_backup_bundle(
     paths: &crate::state::AppPaths,
     mut settings: AppSettings,
@@ -669,6 +680,7 @@ fn strip_device_overrides(custom_yaml: &mut Option<String>) -> AppResult<()> {
     Ok(())
 }
 
+#[cfg(test)]
 async fn restore_backup_bundle(
     paths: &crate::state::AppPaths,
     mut bundle: BackupBundle,
@@ -755,18 +767,31 @@ async fn apply_restored_state(
 }
 
 #[tauri::command]
-pub async fn export_backup(app: AppHandle, state: State<'_, AppState>) -> AppResult<bool> {
-    let Some(dest) = pick_save_path(&app, "calibox-backup.json").await? else {
+pub async fn export_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    password: Option<String>,
+) -> AppResult<bool> {
+    let has_pwd = password
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let default_name = if has_pwd {
+        "calibox-backup.enc.json"
+    } else {
+        "calibox-backup.json"
+    };
+    let Some(dest) = pick_save_path(&app, default_name).await? else {
         return Ok(false);
     };
     let settings = state.settings.lock().await.clone();
-    let bundle = {
+    let envelope = {
         let _guard = state.profile_lock.lock().await;
-        build_backup_bundle(&state.paths, settings).await?
+        backup::build_v2_envelope(&state.paths, settings).await?
     };
     tokio::task::spawn_blocking(move || -> AppResult<()> {
-        let json = serde_json::to_vec_pretty(&bundle)?;
-        settings::write_private_export_file_sync(&dest, &json)?;
+        let bytes = backup::serialize_backup_bytes(&envelope, password.as_deref())?;
+        settings::write_private_export_file_sync(&dest, &bytes)?;
         Ok(())
     })
     .await
@@ -778,20 +803,46 @@ pub async fn export_backup(app: AppHandle, state: State<'_, AppState>) -> AppRes
 pub async fn import_backup(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> AppResult<Option<AppSettings>> {
+    password: Option<String>,
+    skip_invalid: Option<bool>,
+) -> AppResult<Option<BackupRestoreResult>> {
     let Some(src) = pick_open_path(&app).await? else {
         return Ok(None);
     };
     let existing_settings = state.settings.lock().await.clone();
-    let (restored, count) = {
+    let skip = skip_invalid.unwrap_or(true);
+    let (restored, count, skipped_profiles) = {
         let _guard = state.profile_lock.lock().await;
-        let raw = tokio::fs::read_to_string(&src).await?;
-        let bundle: BackupBundle = serde_json::from_str(&raw)?;
-        restore_backup_bundle(&state.paths, bundle, Some(&existing_settings)).await?
+        let raw = tokio::fs::read(&src).await?;
+        let pwd = password.clone();
+        let envelope =
+            tokio::task::spawn_blocking(move || backup::decode_any_backup(&raw, pwd.as_deref()))
+                .await
+                .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+        backup::restore_v2_envelope(
+            &state.paths,
+            envelope,
+            Some(&existing_settings),
+            skip,
+            strip_device_overrides,
+            |target, prev| {
+                if let Some(p) = prev {
+                    merge_preserved_webdav(target, &p.webdav);
+                    merge_preserved_device_settings(target, p);
+                } else {
+                    let defaults = AppSettings::default();
+                    merge_preserved_device_settings(target, &defaults);
+                }
+            },
+        )
+        .await?
     };
-    Ok(Some(
-        apply_restored_state(&app, &state, restored, count).await,
-    ))
+    let applied = apply_restored_state(&app, &state, restored, count).await;
+    Ok(Some(BackupRestoreResult {
+        settings: applied,
+        imported_count: count,
+        skipped_profiles,
+    }))
 }
 
 fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
@@ -902,33 +953,126 @@ pub async fn test_webdav_connection(config: WebDavConfig) -> AppResult<String> {
     )))
 }
 
+async fn list_webdav_snapshots_inner(
+    client: &reqwest::Client,
+    cfg: &WebDavConfig,
+    dir_url: &str,
+    primary_file_name: &str,
+) -> AppResult<Vec<WebDavSnapshotInfo>> {
+    let propfind = reqwest::Method::from_bytes(b"PROPFIND")
+        .map_err(|e| AppError::Core(format!("Invalid PROPFIND method: {e}")))?;
+    let resp = apply_webdav_auth(client.request(propfind, dir_url).header("Depth", "1"), cfg)
+        .send()
+        .await?;
+    let status = resp.status();
+    if !(status.is_success() || status.as_u16() == 207) {
+        return Err(AppError::Core(format!(
+            "WebDAV directory listing failed with HTTP {}",
+            status
+        )));
+    }
+    let xml = resp.text().await?;
+    Ok(backup::parse_webdav_propfind_snapshots(
+        &xml,
+        primary_file_name,
+    ))
+}
+
+#[tauri::command]
+pub async fn webdav_list_backups(
+    state: State<'_, AppState>,
+    config: Option<WebDavConfig>,
+) -> AppResult<Vec<WebDavSnapshotInfo>> {
+    let settings = state.settings.lock().await.clone();
+    let cfg = config.unwrap_or_else(|| settings.webdav.clone());
+    let (dir_url, file_url) = resolve_webdav_urls(&cfg)?;
+    let primary_name = file_url.rsplit('/').next().unwrap_or("calibox-backup.json");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    list_webdav_snapshots_inner(&client, &cfg, &dir_url, primary_name).await
+}
+
 #[tauri::command]
 pub async fn webdav_upload_backup(
     state: State<'_, AppState>,
     config: Option<WebDavConfig>,
+    password: Option<String>,
 ) -> AppResult<String> {
     let settings = state.settings.lock().await.clone();
     let cfg = config.unwrap_or_else(|| settings.webdav.clone());
-    let (_, file_url) = resolve_webdav_urls(&cfg)?;
-    let bundle = {
+    let (dir_url, file_url) = resolve_webdav_urls(&cfg)?;
+    let primary_name = file_url
+        .rsplit('/')
+        .next()
+        .unwrap_or("calibox-backup.json")
+        .to_string();
+    let envelope = {
         let _guard = state.profile_lock.lock().await;
-        build_backup_bundle(&state.paths, settings).await?
+        backup::build_v2_envelope(&state.paths, settings).await?
     };
-    let json = serde_json::to_string_pretty(&bundle)?;
+    let has_pwd = password
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let payload = tokio::task::spawn_blocking(move || {
+        backup::serialize_backup_bytes(&envelope, password.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
-    let resp = apply_webdav_auth(client.put(&file_url), &cfg)
+
+    let mut resp = apply_webdav_auth(client.put(&file_url), &cfg)
         .header("Content-Type", "application/json")
-        .body(json)
+        .body(payload.clone())
         .send()
         .await?;
+    if resp.status().as_u16() == 404 || resp.status().as_u16() == 409 {
+        if let Ok(mkcol) = reqwest::Method::from_bytes(b"MKCOL") {
+            let _ = apply_webdav_auth(client.request(mkcol, &dir_url), &cfg)
+                .send()
+                .await;
+            resp = apply_webdav_auth(client.put(&file_url), &cfg)
+                .header("Content-Type", "application/json")
+                .body(payload.clone())
+                .send()
+                .await?;
+        }
+    }
     if !resp.status().is_success() {
         return Err(AppError::Core(format!(
             "WebDAV upload failed with HTTP {}",
             resp.status()
         )));
     }
+
+    // Best-effort timestamped snapshot upload + rolling 5-snapshot retention cleanup
+    let snap_name = backup::snapshot_filename(has_pwd);
+    if let Ok(snap_url) = backup::resolve_snapshot_url(&dir_url, &snap_name, &cfg) {
+        let snap_ok = apply_webdav_auth(client.put(&snap_url), &cfg)
+            .header("Content-Type", "application/json")
+            .body(payload)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        if snap_ok {
+            if let Ok(items) =
+                list_webdav_snapshots_inner(&client, &cfg, &dir_url, &primary_name).await
+            {
+                for old_name in backup::snapshots_to_prune(&items, MAX_WEBDAV_SNAPSHOTS) {
+                    if let Ok(del_url) = backup::resolve_snapshot_url(&dir_url, &old_name, &cfg) {
+                        let _ = apply_webdav_auth(client.delete(&del_url), &cfg)
+                            .send()
+                            .await;
+                    }
+                }
+            }
+        }
+    }
+
     Ok("ok".to_string())
 }
 
@@ -944,29 +1088,139 @@ pub async fn webdav_restore_backup(
     app: AppHandle,
     state: State<'_, AppState>,
     config: Option<WebDavConfig>,
-) -> AppResult<AppSettings> {
+    snapshot_file: Option<String>,
+    password: Option<String>,
+    skip_invalid: Option<bool>,
+) -> AppResult<BackupRestoreResult> {
     let existing_settings = state.settings.lock().await.clone();
     let cfg = config.unwrap_or_else(|| existing_settings.webdav.clone());
-    let (_, file_url) = resolve_webdav_urls(&cfg)?;
+    let (dir_url, default_file_url) = resolve_webdav_urls(&cfg)?;
+    let target_url = match snapshot_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(snap) => backup::resolve_snapshot_url(&dir_url, snap, &cfg)?,
+        None => default_file_url,
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
-    let resp = apply_webdav_auth(client.get(&file_url), &cfg)
+    let mut resp = apply_webdav_auth(client.get(&target_url), &cfg)
         .send()
         .await?;
+    if resp.status().as_u16() == 404
+        && snapshot_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        if let Ok(legacy_url) =
+            backup::resolve_snapshot_url(&dir_url, "calibox-android-backup.zip", &cfg)
+        {
+            if let Ok(fallback_resp) = apply_webdav_auth(client.get(&legacy_url), &cfg)
+                .send()
+                .await
+            {
+                if fallback_resp.status().is_success() {
+                    resp = fallback_resp;
+                }
+            }
+        }
+    }
     if !resp.status().is_success() {
         return Err(AppError::Core(format!(
             "WebDAV restore failed with HTTP {}",
             resp.status()
         )));
     }
-    let raw = resp.text().await?;
-    let bundle: BackupBundle = serde_json::from_str(&raw)?;
-    let (restored, count) = {
+    let raw = resp.bytes().await?.to_vec();
+    let skip = skip_invalid.unwrap_or(true);
+    let pwd = password.clone();
+    let envelope =
+        tokio::task::spawn_blocking(move || backup::decode_any_backup(&raw, pwd.as_deref()))
+            .await
+            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+
+    let (restored, count, skipped_profiles) = {
         let _guard = state.profile_lock.lock().await;
-        restore_backup_bundle(&state.paths, bundle, Some(&existing_settings)).await?
+        backup::restore_v2_envelope(
+            &state.paths,
+            envelope,
+            Some(&existing_settings),
+            skip,
+            strip_device_overrides,
+            |target, prev| {
+                if let Some(p) = prev {
+                    merge_preserved_webdav(target, &p.webdav);
+                    merge_preserved_device_settings(target, p);
+                } else {
+                    let defaults = AppSettings::default();
+                    merge_preserved_device_settings(target, &defaults);
+                }
+            },
+        )
+        .await?
     };
-    Ok(apply_restored_state(&app, &state, restored, count).await)
+    let applied = apply_restored_state(&app, &state, restored, count).await;
+    Ok(BackupRestoreResult {
+        settings: applied,
+        imported_count: count,
+        skipped_profiles,
+    })
+}
+
+#[tauri::command]
+pub async fn get_network_environment() -> AppResult<NetworkEnvironment> {
+    tokio::task::spawn_blocking(network::detect_network_environment)
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+#[tauri::command]
+pub async fn get_node_health(
+    state: State<'_, AppState>,
+    fingerprint: Option<String>,
+) -> AppResult<NodeHealthSnapshot> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let env = network::detect_network_environment();
+        network::summarize_bucket(&paths, env, fingerprint.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+#[tauri::command]
+pub async fn record_node_probes(
+    state: State<'_, AppState>,
+    samples: HashMap<String, u32>,
+    fingerprint: Option<String>,
+) -> AppResult<NodeHealthSnapshot> {
+    let paths = state.paths.clone();
+    let now_ms = Utc::now().timestamp_millis();
+    tokio::task::spawn_blocking(move || {
+        let env = network::detect_network_environment();
+        let fp = fingerprint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&env.fingerprint)
+            .to_string();
+        let _ = network::record_probes_sync(&paths, &fp, &samples, now_ms)?;
+        Ok(network::summarize_bucket(&paths, env, Some(&fp)))
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?
+}
+
+#[tauri::command]
+pub async fn clear_node_health(state: State<'_, AppState>) -> AppResult<()> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || network::clear_health_store_sync(&paths))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?
 }
 
 #[cfg(test)]

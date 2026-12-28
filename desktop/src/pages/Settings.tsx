@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { RotateCcw } from 'lucide-react';
+import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
@@ -12,7 +12,15 @@ import { LANGUAGES, useI18n } from '~/i18n';
 import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, notify, platformInfoAtom, refreshAll, settingsSectionAtom, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
 import type { RuntimeOverrideItem } from '~/types/calibox';
-import type { AppSettings, CloseAction, ResourceFileInfo, ThemeMode } from '~/types/ipc';
+import type {
+  BackupRestoreResult,
+  CloseAction,
+  NetworkEnvironment,
+  NetworkSwitchRule,
+  ResourceFileInfo,
+  ThemeMode,
+  WebDavSnapshotInfo,
+} from '~/types/ipc';
 import { formatBytes, isPublicPlaintextHttpUrl } from '~/utils/format';
 
 function TextSetting({ value, placeholder, label, width = 260, type, onSave }: {
@@ -273,7 +281,298 @@ function NetworkSettings() {
           {t('Save rules')}
         </Button>
       </section>
+      <NetworkHealthAndSwitching />
     </div>
+  );
+}
+
+const EMPTY_NET_RULE: Omit<NetworkSwitchRule, 'id'> = {
+  name: '',
+  enabled: true,
+  transport: 'any',
+  cidr: '',
+  gateway: '',
+  ssid: '',
+  fingerprint: '',
+  targetKind: 'group',
+  targetName: '',
+  choice: 'DIRECT',
+  fallbackChoice: '',
+};
+
+function NetworkHealthAndSwitching() {
+  const { t } = useI18n();
+  const { settings, update } = useSettings();
+  const [env, setEnv] = useState<NetworkEnvironment | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState(EMPTY_NET_RULE);
+
+  const loadEnv = useCallback(() => {
+    void tauriApi.getNetworkEnvironment().then(setEnv, () => {});
+  }, []);
+  useEffect(() => {
+    loadEnv();
+  }, [loadEnv]);
+  useRefresh(loadEnv);
+
+  const rules = settings.networkSwitchRules ?? [];
+  const envSummary = env
+    ? [env.transport, env.subnetCidr ?? env.localIp, env.gateway, env.fingerprint]
+        .filter(Boolean)
+        .join(' · ')
+    : '—';
+
+  const fillCurrentNetwork = () => {
+    if (!env || env.transport === 'offline') return;
+    setDraft((prev) => ({
+      ...prev,
+      name: prev.name || env.subnetCidr || env.fingerprint,
+      transport: env.transport === 'other' ? 'any' : env.transport,
+      cidr: env.subnetCidr ?? '',
+      gateway: env.gateway ?? '',
+      ssid: env.interfaceName ?? prev.ssid,
+      fingerprint: env.fingerprint,
+    }));
+  };
+
+  const hasDraftCondition =
+    draft.transport !== 'any' ||
+    Boolean(draft.cidr.trim()) ||
+    Boolean(draft.gateway.trim()) ||
+    Boolean(draft.ssid.trim()) ||
+    Boolean(draft.fingerprint.trim());
+
+  const addRule = async () => {
+    const targetName = draft.targetName.trim();
+    const choice = draft.choice.trim();
+    if (!hasDraftCondition || !targetName || !choice) return;
+    const nextRule: NetworkSwitchRule = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      name: draft.name.trim() || targetName,
+      enabled: true,
+      transport: draft.transport,
+      cidr: draft.cidr.trim(),
+      gateway: draft.gateway.trim(),
+      ssid: draft.ssid.trim(),
+      fingerprint: draft.fingerprint.trim(),
+      targetKind: draft.targetKind,
+      targetName,
+      choice,
+      fallbackChoice: draft.fallbackChoice.trim(),
+    };
+    await update({ networkSwitchRules: [...rules, nextRule] }, t('Rule added'));
+    setDraft(EMPTY_NET_RULE);
+    setAdding(false);
+  };
+
+  return (
+    <>
+      <section className="section">
+        <h2>{t('Node health & background probe')}</h2>
+        <SettingRow label={t('Current network')} hint={envSummary}>
+          <Button
+            small
+            onClick={() =>
+              void attempt(async () => {
+                await tauriApi.clearNodeHealth();
+                refreshAll();
+              }, t('Health history cleared'))
+            }
+          >
+            {t('Clear health history')}
+          </Button>
+        </SettingRow>
+        <SettingRow
+          label={t('Automatic background latency probe')}
+          hint={t('Optional. Periodically measures active groups and isolates stability scores by network fingerprint.')}
+        >
+          <Switch
+            checked={settings.autoBackgroundProbe}
+            label={t('Automatic background latency probe')}
+            onChange={(autoBackgroundProbe) => void update({ autoBackgroundProbe })}
+          />
+        </SettingRow>
+        <SettingRow label={t('Background probe interval')}>
+          <Select
+            label={t('Background probe interval')}
+            value={String(settings.backgroundProbeIntervalMins || 15)}
+            disabled={!settings.autoBackgroundProbe}
+            onChange={(v) => void update({ backgroundProbeIntervalMins: Number(v) })}
+            options={[5, 15, 30, 60].map((mins) => ({
+              value: String(mins),
+              label: t('{0} min', mins),
+            }))}
+          />
+        </SettingRow>
+      </section>
+      <section className="section">
+        <div className="subhead">
+          {t('Network-aware switching')}
+          <Button small onClick={() => setAdding((v) => !v)}>
+            <Plus size={13} />
+            {t('Add network rule')}
+          </Button>
+        </div>
+        <p className="muted" style={{ margin: '4px 0 10px' }}>
+          {t('Automatically switches a proxy group or front hop when joining or leaving a matching network.')}
+        </p>
+        {adding && (
+          <div className="stack" style={{ marginBottom: 14 }}>
+            <div className="row wrap">
+              <Button small onClick={fillCurrentNetwork}>
+                {t('Use current network')}
+              </Button>
+            </div>
+            <div className="pair">
+              <Field label={t('Name')}>
+                <input
+                  className="input"
+                  value={draft.name}
+                  placeholder="Home Wi-Fi"
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                />
+              </Field>
+              <Field label={t('Network type')}>
+                <Select
+                  label={t('Network type')}
+                  value={draft.transport}
+                  onChange={(transport) => setDraft({ ...draft, transport })}
+                  options={[
+                    { value: 'any', label: t('Any network') },
+                    { value: 'wifi', label: 'Wi-Fi' },
+                    { value: 'ethernet', label: 'Ethernet' },
+                    { value: 'cellular', label: t('Cellular') },
+                  ]}
+                />
+              </Field>
+            </div>
+            <div className="pair">
+              <Field label={t('Subnet CIDR (optional)')}>
+                <input
+                  className="input"
+                  value={draft.cidr}
+                  placeholder="192.168.1.0/24"
+                  onChange={(e) => setDraft({ ...draft, cidr: e.target.value })}
+                />
+              </Field>
+              <Field label={t('Gateway IP (optional)')}>
+                <input
+                  className="input"
+                  value={draft.gateway}
+                  placeholder="192.168.1.1"
+                  onChange={(e) => setDraft({ ...draft, gateway: e.target.value })}
+                />
+              </Field>
+            </div>
+            <div className="pair">
+              <Field label={t('Interface / SSID (optional)')}>
+                <input
+                  className="input"
+                  value={draft.ssid}
+                  placeholder="wlan0"
+                  onChange={(e) => setDraft({ ...draft, ssid: e.target.value })}
+                />
+              </Field>
+              <Field label={t('Network fingerprint (optional)')}>
+                <input
+                  className="input"
+                  value={draft.fingerprint}
+                  placeholder="wifi:a1b2c3d4e5"
+                  onChange={(e) => setDraft({ ...draft, fingerprint: e.target.value })}
+                />
+              </Field>
+            </div>
+            <div className="pair">
+              <Field label={t('Target type')}>
+                <Select
+                  label={t('Target type')}
+                  value={draft.targetKind}
+                  onChange={(targetKind) => setDraft({ ...draft, targetKind })}
+                  options={[
+                    { value: 'group', label: t('Proxy group') },
+                    { value: 'dialer', label: t('Front hop') },
+                  ]}
+                />
+              </Field>
+              <Field label={t('Group or hop name')}>
+                <input
+                  className="input"
+                  value={draft.targetName}
+                  placeholder="Proxy"
+                  onChange={(e) => setDraft({ ...draft, targetName: e.target.value })}
+                />
+              </Field>
+            </div>
+            <div className="pair">
+              <Field label={t('Switch to node')}>
+                <input
+                  className="input"
+                  value={draft.choice}
+                  placeholder="DIRECT"
+                  onChange={(e) => setDraft({ ...draft, choice: e.target.value })}
+                />
+              </Field>
+              <Field label={t('Fallback when leaving (optional)')}>
+                <input
+                  className="input"
+                  value={draft.fallbackChoice}
+                  placeholder="Auto"
+                  onChange={(e) => setDraft({ ...draft, fallbackChoice: e.target.value })}
+                />
+              </Field>
+            </div>
+            <div className="row">
+              <Button
+                kind="primary"
+                disabled={!hasDraftCondition || !draft.targetName.trim() || !draft.choice.trim()}
+                onClick={() => void addRule()}
+              >
+                {t('Save')}
+              </Button>
+              <Button onClick={() => setAdding(false)}>{t('Cancel')}</Button>
+            </div>
+          </div>
+        )}
+        {rules.map((r) => {
+          const cond = [r.transport !== 'any' ? r.transport : '', r.cidr, r.gateway, r.fingerprint]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <div key={r.id} className="line">
+              <Switch
+                checked={r.enabled}
+                label={r.name}
+                onChange={(enabled) =>
+                  void update({
+                    networkSwitchRules: rules.map((item) =>
+                      item.id === r.id ? { ...item, enabled } : item,
+                    ),
+                  })
+                }
+              />
+              <span className="grow clip">
+                <b>{r.name}</b>
+                {cond ? ` (${cond})` : ''} → {r.targetName}: {r.choice}
+                {r.fallbackChoice ? ` / ${r.fallbackChoice}` : ''}
+              </span>
+              <Button
+                kind="quiet"
+                small
+                icon={t('Remove')}
+                onClick={() =>
+                  void update(
+                    { networkSwitchRules: rules.filter((item) => item.id !== r.id) },
+                    t('Removed'),
+                  )
+                }
+              >
+                <Trash2 size={13} />
+              </Button>
+            </div>
+          );
+        })}
+      </section>
+    </>
   );
 }
 
@@ -500,6 +799,9 @@ function Backup() {
   const { settings, update } = useSettings();
   const setSettings = useSetAtom(appSettingsAtom);
   const [dav, setDav] = useState(settings.webdav);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [skipInvalid, setSkipInvalid] = useState(true);
+  const [snapshots, setSnapshots] = useState<WebDavSnapshotInfo[] | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => setDav(settings.webdav), [settings.webdav]);
 
@@ -514,10 +816,21 @@ function Backup() {
       await action();
       notify(done, 'success');
     });
-  const restored = (next: AppSettings) => {
-    setSettings(next);
+  const restored = (res: BackupRestoreResult) => {
+    setSettings(res.settings);
     refreshAll();
-    notify(t('Backup restored'), 'success');
+    if (res.skippedProfiles.length > 0) {
+      notify(
+        t(
+          'Restored {0} profile(s), skipped {1} invalid',
+          res.importedCount,
+          res.skippedProfiles.length,
+        ),
+        'info',
+      );
+    } else {
+      notify(t('Backup restored'), 'success');
+    }
   };
   const confirmRestore = (action: () => Promise<unknown>) =>
     askConfirm({
@@ -541,6 +854,28 @@ function Backup() {
 
   return (
     <div className="narrow">
+      <section className="section stack">
+        <h2>{t('Encryption & compatibility')}</h2>
+        <Field label={t('Backup password (optional)')}>
+          <input
+            className="input"
+            type="password"
+            placeholder={t('Leave empty for unencrypted v2 backup')}
+            value={backupPassword}
+            onChange={(e) => setBackupPassword(e.target.value)}
+          />
+        </Field>
+        <p className="muted">
+          {t('Encrypts subscription URLs and node keys with ChaCha20-Poly1305. Compatible between Desktop and Android.')}
+        </p>
+        <SettingRow label={t('Skip invalid profiles on restore')}>
+          <Switch
+            checked={skipInvalid}
+            label={t('Skip invalid profiles on restore')}
+            onChange={setSkipInvalid}
+          />
+        </SettingRow>
+      </section>
       <section className="section">
         <h2>{t('Local file')}</h2>
         <SettingRow label={t('Settings and all profiles')} hint={t('The file contains subscription links and passwords. Keep it safe.')}>
@@ -548,7 +883,8 @@ function Backup() {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                if (await tauriApi.exportBackup()) notify(t('Backup exported'), 'success');
+                if (await tauriApi.exportBackup(backupPassword || undefined))
+                  notify(t('Backup exported'), 'success');
               })
             }
           >
@@ -558,7 +894,7 @@ function Backup() {
             disabled={busy}
             onClick={() =>
               confirmRestore(async () => {
-                const next = await tauriApi.importBackup();
+                const next = await tauriApi.importBackup(backupPassword || undefined, skipInvalid);
                 if (next) restored(next);
               })
             }
@@ -587,17 +923,80 @@ function Backup() {
           <Button
             kind="primary"
             disabled={busy || !dav.url}
-            onClick={() => void cloud(() => tauriApi.webdavUploadBackup(dav), t('Backup uploaded'))}
+            onClick={() =>
+              void cloud(
+                () => tauriApi.webdavUploadBackup(dav, backupPassword || undefined),
+                t('Backup uploaded'),
+              )
+            }
           >
             {t('Upload backup')}
           </Button>
-          <Button disabled={busy || !dav.url} onClick={() => confirmRestore(async () => restored(await tauriApi.webdavRestoreBackup(dav)))}>
+          <Button
+            disabled={busy || !dav.url}
+            onClick={() =>
+              confirmRestore(async () =>
+                restored(
+                  await tauriApi.webdavRestoreBackup(
+                    dav,
+                    undefined,
+                    backupPassword || undefined,
+                    skipInvalid,
+                  ),
+                ),
+              )
+            }
+          >
             {t('Restore from cloud')}
+          </Button>
+          <Button
+            disabled={busy || !dav.url}
+            onClick={() =>
+              void run(async () => {
+                await update({ webdav: dav });
+                setSnapshots(await tauriApi.webdavListBackups(dav));
+              })
+            }
+          >
+            {t('Snapshots')}
           </Button>
           <Button disabled={busy || !dav.url} onClick={() => void cloud(() => tauriApi.testWebdavConnection(dav), t('Connection works'))}>
             {t('Test connection')}
           </Button>
         </div>
+        {snapshots && (
+          <div className="stack" style={{ marginTop: 8 }}>
+            {snapshots.length === 0 ? (
+              <p className="muted">{t('No cloud snapshots found')}</p>
+            ) : (
+              snapshots.map((s) => (
+                <div key={s.fileName} className="line">
+                  <span className="grow clip mono">{s.fileName}</span>
+                  {s.encrypted && <Tag>{t('Encrypted')}</Tag>}
+                  {s.size !== null && <span className="muted num">{formatBytes(s.size)}</span>}
+                  <Button
+                    small
+                    disabled={busy}
+                    onClick={() =>
+                      confirmRestore(async () =>
+                        restored(
+                          await tauriApi.webdavRestoreBackup(
+                            dav,
+                            s.fileName,
+                            backupPassword || undefined,
+                            skipInvalid,
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    {t('Restore')}
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </section>
     </div>
   );

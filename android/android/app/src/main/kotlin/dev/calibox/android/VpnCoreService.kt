@@ -716,6 +716,13 @@ class VpnCoreService : VpnService() {
             CoreApi.request(controller.port, controller.secret, "/network/changed", "POST", "{}")
         } catch (_: Exception) {
         }
+        dev.calibox.android.app.NetworkRuntime.onDaemonTick(
+            context = this,
+            port = controller.port,
+            secret = controller.secret,
+            deviceIdle = false,
+            forceImmediate = true
+        )
     }
 
     /** Opens the VPN when it is wanted and closes it when not.  */

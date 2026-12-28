@@ -208,6 +208,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         refreshDeploy()
         loadCore()
         bindEndpoint()
+        refreshNetEnvironmentText()
+        rebuildNetRulesList()
     }
 
     override fun onEndpointChanged() {
@@ -575,21 +577,50 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
 
     // ----- Backup ---------------------------------------------------------------------------
     private var backupBusy = false
+    private var backupPasswordInput: EditText? = null
+    private var backupSkipInvalidSwitch: Switch? = null
+
+    private fun currentBackupPassword(): String =
+        backupPasswordInput?.getText()?.toString()?.trim().orEmpty()
+
+    private fun currentSkipInvalid(): Boolean =
+        backupSkipInvalidSwitch?.isChecked
+            ?: Prefs.get(activity).getBoolean(Prefs.BACKUP_SKIP_INVALID, false)
 
     private fun buildBackup(): View {
         val a = activity
+        val prefs = Prefs.get(a)
         val card = Ui.card(a)
         card.addView(Ui.cardTitle(a, R.drawable.ic_upload, a.getString(R.string.backup_title)))
         val hint = Ui.text(a, a.getString(R.string.backup_hint), 12f, R.color.app_on_surface_variant)
         hint.setPadding(0, 0, 0, Ui.dp(a, 6f))
         card.addView(hint)
+
+        card.addView(Ui.label(a, a.getString(R.string.backup_password_label)))
+        val encPassword = Ui.input(a, a.getString(R.string.backup_password_label), false)
+        encPassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        backupPasswordInput = encPassword
+        card.addView(encPassword, Ui.matchWidth())
+        val pwdHint = Ui.text(a, a.getString(R.string.backup_password_hint), 12f, R.color.app_on_surface_variant)
+        pwdHint.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 4f))
+        card.addView(pwdHint)
+
+        val skipInvalid = Ui.switchRow(a, a.getString(R.string.backup_skip_invalid))
+        skipInvalid.setChecked(prefs.getBoolean(Prefs.BACKUP_SKIP_INVALID, false))
+        skipInvalid.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(Prefs.BACKUP_SKIP_INVALID, checked).apply()
+        }
+        backupSkipInvalidSwitch = skipInvalid
+        card.addView(skipInvalid, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 4f))
+
         val export = Ui.button(a, a.getString(R.string.backup_export), false)
         export.setOnClickListener {
             if (backupBusy) return@setOnClickListener
-            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+            val ext = if (currentBackupPassword().isNotEmpty()) "enc.json" else "v2.json"
             val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/zip")
-                .putExtra(android.content.Intent.EXTRA_TITLE, "calibox-backup-$stamp.zip")
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(android.content.Intent.EXTRA_TITLE, "calibox-backup-$stamp.$ext")
             a.startActivityForResult(intent, MainActivity.REQUEST_BACKUP_EXPORT)
         }
         val restore = Ui.button(a, a.getString(R.string.backup_import), false)
@@ -602,7 +633,6 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         card.addView(Ui.buttonRow(a, export, restore), Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
 
         card.addView(Ui.label(a, a.getString(R.string.backup_webdav)))
-        val prefs = Prefs.get(a)
         val url = Ui.input(a, "https://dav.example.com/calibox/", false)
         url.setText(prefs.getString(Backup.WEBDAV_URL, ""))
         val user = Ui.input(a, a.getString(R.string.backup_webdav_user), false)
@@ -622,7 +652,8 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         upload.setOnClickListener {
             if (backupBusy) return@setOnClickListener
             saveDav.run()
-            backupWork(Work { Backup.dav(a).upload(Backup.export(a)); null }) {
+            val pwd = currentBackupPassword()
+            backupWork(Work { Backup.dav(a).upload(Backup.export(a, pwd), pwd.isNotEmpty()); null }) {
                 a.toast(a.getString(R.string.backup_uploaded))
             }
         }
@@ -630,15 +661,61 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
         download.setOnClickListener {
             if (backupBusy) return@setOnClickListener
             saveDav.run()
-            backupWork(Work { Backup.read(Backup.dav(a).download()) }) { confirmRestore(it as Backup.Contents) }
+            val pwd = currentBackupPassword()
+            val skip = currentSkipInvalid()
+            backupWork(Work { Backup.read(Backup.dav(a).download(null), pwd, skip) }) {
+                confirmRestore(it as Backup.Contents)
+            }
         }
         card.addView(Ui.buttonRow(a, upload, download), Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+
+        val snapshotsBtn = Ui.button(a, a.getString(R.string.backup_snapshots), false)
+        snapshotsBtn.setOnClickListener {
+            if (backupBusy) return@setOnClickListener
+            saveDav.run()
+            backupWork(Work { Backup.dav(a).listSnapshots() }) { raw ->
+                @Suppress("UNCHECKED_CAST")
+                showWebDavSnapshotsDialog(raw as List<BackupCrypto.WebDavSnapshot>)
+            }
+        }
+        card.addView(snapshotsBtn, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+
         val davHint = Ui.text(
             a, a.getString(R.string.backup_webdav_hint, Backup.WEBDAV_FILE), 12f, R.color.app_on_surface_variant
         )
         davHint.setPadding(0, Ui.dp(a, 6f), 0, 0)
         card.addView(davHint)
         return card
+    }
+
+    private fun showWebDavSnapshotsDialog(snapshots: List<BackupCrypto.WebDavSnapshot>) {
+        val a = activity
+        if (snapshots.isEmpty()) {
+            a.toast(a.getString(R.string.backup_snapshots_empty))
+            return
+        }
+        val labels = Array(snapshots.size) { idx ->
+            val snap = snapshots[idx]
+            var title = snap.fileName
+            if (snap.isLatest) title = a.getString(R.string.backup_snapshot_latest, title)
+            if (snap.encrypted) title = a.getString(R.string.backup_snapshot_encrypted, title)
+            if (!snap.modifiedAt.isNullOrBlank()) title = "$title\n${snap.modifiedAt}"
+            title
+        }
+        val dialog = AlertDialog.Builder(a)
+            .setTitle(R.string.backup_snapshots_title)
+            .setItems(labels) { _, which ->
+                val picked = snapshots[which]
+                val pwd = currentBackupPassword()
+                val skip = currentSkipInvalid()
+                backupWork(Work { Backup.read(Backup.dav(a).download(picked.fileName), pwd, skip) }) {
+                    confirmRestore(it as Backup.Contents)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        a.track(dialog, null)
+        dialog.show()
     }
 
     private fun backupWork(work: Work<Any?>, done: (Any?) -> Unit) {
@@ -654,8 +731,9 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
 
     fun backupExported(uri: android.net.Uri) {
         val a = activity
+        val pwd = currentBackupPassword()
         backupWork(Work {
-            val data = Backup.export(a)
+            val data = Backup.export(a, pwd)
             (a.getContentResolver().openOutputStream(uri, "wt") ?: throw IOException("cannot write $uri")).use { it.write(data) }
             null
         }) { a.toast(a.getString(R.string.backup_saved)) }
@@ -663,27 +741,47 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
 
     fun backupPicked(uri: android.net.Uri) {
         val a = activity
+        val pwd = currentBackupPassword()
+        val skip = currentSkipInvalid()
         backupWork(Work {
-            (a.getContentResolver().openInputStream(uri) ?: throw IOException("cannot read $uri")).use { Backup.read(it) }
+            (a.getContentResolver().openInputStream(uri) ?: throw IOException("cannot read $uri")).use {
+                Backup.read(it, pwd, skip)
+            }
         }) { confirmRestore(it as Backup.Contents) }
     }
 
     private fun confirmRestore(contents: Backup.Contents) {
         val a = activity
         val created = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(contents.created))
+        val msg = a.getString(R.string.backup_restore_confirm, created, contents.profiles) +
+            "\n" + a.getString(R.string.backup_restore_source, contents.sourcePlatform)
+        val skipInvalid = backupSkipInvalidSwitch?.isChecked
+            ?: Prefs.get(a).getBoolean(Prefs.BACKUP_SKIP_INVALID, false)
         val dialog = AlertDialog.Builder(a).setTitle(R.string.backup_restore_title)
-            .setMessage(a.getString(R.string.backup_restore_confirm, created, contents.profiles))
+            .setMessage(msg)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.backup_restore) { _, _ ->
                 backupWork(Work {
                     val toVpn = VpnCore.vpnMode(a)
-                    Backup.restore(a, contents, toVpn)
+                    val report = Backup.restore(a, contents, toVpn, skipInvalid)
                     if (Deployer.currentStatus(a).daemonRunning) {
                         if (toVpn) VpnCoreService.restart(a) else Deployer.restart()
                     }
-                    null
-                }) {
-                    a.toast(a.getString(R.string.backup_restored))
+                    report
+                }) { raw ->
+                    val report = raw as Backup.RestoreReport
+                    if (report.skippedProfiles.isNotEmpty()) {
+                        a.toast(
+                            a.getString(
+                                R.string.backup_restored_with_skipped,
+                                report.importedCount,
+                                report.skippedProfiles.size,
+                                report.skippedProfiles.joinToString(", ")
+                            )
+                        )
+                    } else {
+                        a.toast(a.getString(R.string.backup_restored))
+                    }
                     a.restyle()
                 }
             }.create()
@@ -1634,9 +1732,264 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
     }
 
     // ----- Latency test and switching -----------------------------------------------------
+    private var netEnvText: TextView? = null
+    private var netRulesList: LinearLayout? = null
+    private var autoBgProbeSwitch: Switch? = null
+    private var autoBgIntervalSeg: Segmented? = null
+
+    private fun refreshNetEnvironmentText() {
+        val view = netEnvText ?: return
+        val a = activity
+        val env = NetworkRuntime.detectEnvironment(a)
+        if (env.transport == "offline") {
+            view.setText(a.getString(R.string.testing_net_env_offline))
+        } else {
+            val cidr = env.subnetCidr ?: env.localIp ?: "—"
+            val gw = env.gateway ?: "—"
+            view.setText(
+                a.getString(
+                    R.string.testing_net_env_summary,
+                    env.transport.uppercase(Locale.US),
+                    cidr,
+                    gw,
+                    env.fingerprint
+                )
+            )
+        }
+    }
+
+    private fun rebuildNetRulesList() {
+        val container = netRulesList ?: return
+        val a = activity
+        container.removeAllViews()
+        val cfg = NetworkRuntime.loadConfig(a)
+        if (cfg.rules.isEmpty()) {
+            val empty = Ui.text(a, a.getString(R.string.net_rules_empty), 12f, R.color.app_on_surface_variant)
+            empty.setPadding(0, Ui.dp(a, 4f), 0, Ui.dp(a, 4f))
+            container.addView(empty)
+            return
+        }
+        for (rule in cfg.rules) {
+            val box = Ui.vertical(a)
+            val pad = Ui.dp(a, 10f)
+            box.setPadding(pad, Ui.dp(a, 8f), pad, Ui.dp(a, 8f))
+            box.setBackground(Ui.surface(a))
+
+            val header = Ui.horizontal(a)
+            val title = Ui.text(
+                a,
+                rule.name.ifBlank { "${rule.targetName} → ${rule.choice}" },
+                13f,
+                R.color.app_on_surface
+            )
+            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            header.addView(title, Ui.weight(1f))
+
+            val sw = Switch(a)
+            sw.isChecked = rule.enabled
+            sw.setOnCheckedChangeListener { _, on ->
+                val cur = NetworkRuntime.loadConfig(a)
+                val updated = cur.rules.map { if (it.id == rule.id) it.copy(enabled = on) else it }
+                NetworkRuntime.saveConfig(a, cur.copy(rules = updated))
+            }
+            header.addView(sw, Ui.wrap())
+            box.addView(header, Ui.matchWidth())
+
+            val condParts = ArrayList<String>()
+            if (rule.transport.isNotBlank() && rule.transport != "any") condParts.add(rule.transport.uppercase(Locale.US))
+            if (rule.cidr.isNotBlank()) condParts.add(rule.cidr)
+            if (rule.gateway.isNotBlank()) condParts.add("GW ${rule.gateway}")
+            if (rule.ssid.isNotBlank()) condParts.add(rule.ssid)
+            if (rule.fingerprint.isNotBlank()) condParts.add(rule.fingerprint)
+
+            val condLine = Ui.text(a, condParts.joinToString(" · "), 11f, R.color.app_on_surface_variant)
+            condLine.setPadding(0, Ui.dp(a, 2f), 0, 0)
+            box.addView(condLine, Ui.matchWidth())
+
+            val fallbackLabel = rule.fallbackChoice.ifBlank { a.getString(R.string.net_rules_item_no_fallback) }
+            val kindPrefix = if (rule.targetKind == "dialer") "[Dialer] " else ""
+            val actionRow = Ui.horizontal(a)
+            val actionText = Ui.text(
+                a,
+                a.getString(
+                    R.string.net_rules_item_summary,
+                    "$kindPrefix${rule.targetName}",
+                    rule.choice,
+                    fallbackLabel
+                ),
+                12f,
+                R.color.app_primary
+            )
+            actionRow.addView(actionText, Ui.weight(1f))
+
+            val delBtn = Ui.text(a, a.getString(R.string.route_delete), 12f, R.color.status_error)
+            delBtn.setPadding(Ui.dp(a, 8f), Ui.dp(a, 4f), Ui.dp(a, 4f), Ui.dp(a, 4f))
+            Ui.clickable(delBtn, 6f)
+            delBtn.setOnClickListener {
+                val cur = NetworkRuntime.loadConfig(a)
+                val next = cur.rules.filterNot { it.id == rule.id }
+                NetworkRuntime.saveConfig(a, cur.copy(rules = next))
+                rebuildNetRulesList()
+                a.toast(a.getString(R.string.net_rules_deleted))
+            }
+            actionRow.addView(delBtn, Ui.wrap())
+            box.addView(actionRow, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
+
+            Ui.clickable(box, Ui.LIST_RADIUS)
+            box.setOnClickListener { openNetRuleDialog(rule) }
+            container.addView(box, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        }
+    }
+
+    private fun openNetRuleDialog(existing: NetworkSwitchRules.Rule?) {
+        val a = activity
+        val scroll = ScrollView(a)
+        val body = Ui.vertical(a)
+        val pad = Ui.dp(a, 16f)
+        body.setPadding(pad, Ui.dp(a, 10f), pad, Ui.dp(a, 6f))
+        scroll.addView(body)
+
+        val nameInput = Ui.input(a, a.getString(R.string.net_rules_name), false)
+        nameInput.setText(existing?.name.orEmpty())
+
+        var selectedTransport = existing?.transport?.ifBlank { "any" } ?: "any"
+        val transportSeg = Segmented(a).options(
+            arrayOf("any", "wifi", "ethernet", "cellular"),
+            arrayOf(
+                a.getString(R.string.net_rules_transport_any),
+                a.getString(R.string.net_rules_transport_wifi),
+                a.getString(R.string.net_rules_transport_eth),
+                a.getString(R.string.net_rules_transport_cell)
+            )
+        ).listener(SegmentListener { value ->
+            selectedTransport = value ?: "any"
+        })
+        transportSeg.select(selectedTransport)
+
+        val cidrInput = Ui.input(a, a.getString(R.string.net_rules_cidr), false)
+        cidrInput.setText(existing?.cidr.orEmpty())
+        val gwInput = Ui.input(a, a.getString(R.string.net_rules_gateway), false)
+        gwInput.setText(existing?.gateway.orEmpty())
+        val ifaceInput = Ui.input(a, a.getString(R.string.net_rules_iface), false)
+        ifaceInput.setText(existing?.ssid.orEmpty())
+        val fpInput = Ui.input(a, a.getString(R.string.net_rules_fingerprint), false)
+        fpInput.setText(existing?.fingerprint.orEmpty())
+
+        val fillCurrentBtn = Ui.button(a, a.getString(R.string.net_rules_use_current), false)
+        fillCurrentBtn.setOnClickListener {
+            val env = NetworkRuntime.detectEnvironment(a)
+            if (env.transport == "offline") {
+                a.toast(a.getString(R.string.testing_net_env_offline))
+                return@setOnClickListener
+            }
+            if (env.transport in setOf("wifi", "ethernet", "cellular")) {
+                selectedTransport = env.transport
+                transportSeg.select(env.transport)
+            }
+            env.subnetCidr?.let { cidrInput.setText(it) }
+            env.gateway?.let { gwInput.setText(it) }
+            env.interfaceName?.let { ifaceInput.setText(it) }
+            fpInput.setText(env.fingerprint)
+            if (nameInput.getText().toString().isBlank()) {
+                nameInput.setText("${env.transport.uppercase(Locale.US)} ${env.subnetCidr ?: env.fingerprint}")
+            }
+        }
+        body.addView(fillCurrentBtn, Ui.matchWidth())
+        body.addView(nameInput, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        body.addView(Ui.label(a, a.getString(R.string.net_rules_transport)))
+        body.addView(transportSeg, Ui.matchWidth())
+        body.addView(cidrInput, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        body.addView(gwInput, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        body.addView(ifaceInput, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        body.addView(fpInput, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+
+        var selectedKind = existing?.targetKind?.ifBlank { "group" } ?: "group"
+        body.addView(Ui.label(a, a.getString(R.string.net_rules_target_kind)))
+        val kindSeg = Segmented(a).options(
+            arrayOf("group", "dialer"),
+            arrayOf(
+                a.getString(R.string.net_rules_kind_group),
+                a.getString(R.string.net_rules_kind_dialer)
+            )
+        ).listener(SegmentListener { value ->
+            selectedKind = value ?: "group"
+        })
+        kindSeg.select(selectedKind)
+        body.addView(kindSeg, Ui.matchWidth())
+
+        val targetInput = Ui.input(a, a.getString(R.string.net_rules_target_name), false)
+        targetInput.setText(existing?.targetName.orEmpty().ifEmpty { "Proxy" })
+        val choiceInput = Ui.input(a, a.getString(R.string.net_rules_choice), false)
+        choiceInput.setText(existing?.choice.orEmpty().ifEmpty { "DIRECT" })
+        val fallbackInput = Ui.input(a, a.getString(R.string.net_rules_fallback), false)
+        fallbackInput.setText(existing?.fallbackChoice.orEmpty())
+
+        body.addView(targetInput, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        body.addView(choiceInput, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+        body.addView(fallbackInput, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+
+        val dialog = AlertDialog.Builder(a)
+            .setTitle(R.string.net_rules_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val cidr = cidrInput.getText().toString().trim()
+                val gw = gwInput.getText().toString().trim()
+                val iface = ifaceInput.getText().toString().trim()
+                val fp = fpInput.getText().toString().trim()
+                val targetName = targetInput.getText().toString().trim()
+                val choice = choiceInput.getText().toString().trim()
+                val hasCond = (selectedTransport != "any") ||
+                    cidr.isNotEmpty() || gw.isNotEmpty() || iface.isNotEmpty() || fp.isNotEmpty()
+                if (!hasCond || targetName.isEmpty() || choice.isEmpty()) {
+                    a.toast(a.getString(R.string.net_rules_invalid))
+                    return@setOnClickListener
+                }
+                val rule = NetworkSwitchRules.Rule(
+                    id = existing?.id ?: System.currentTimeMillis().toString(),
+                    name = nameInput.getText().toString().trim().ifEmpty { "$targetName → $choice" },
+                    enabled = existing?.enabled ?: true,
+                    transport = selectedTransport,
+                    cidr = cidr,
+                    gateway = gw,
+                    ssid = iface,
+                    fingerprint = fp,
+                    targetKind = selectedKind,
+                    targetName = targetName,
+                    choice = choice,
+                    fallbackChoice = fallbackInput.getText().toString().trim()
+                )
+                val cur = NetworkRuntime.loadConfig(a)
+                val next = ArrayList<NetworkSwitchRules.Rule>(cur.rules.size + 1)
+                var replaced = false
+                for (r in cur.rules) {
+                    if (r.id == rule.id) {
+                        next.add(rule)
+                        replaced = true
+                    } else {
+                        next.add(r)
+                    }
+                }
+                if (!replaced) next.add(rule)
+                NetworkRuntime.saveConfig(a, cur.copy(rules = next))
+                rebuildNetRulesList()
+                dialog.dismiss()
+                a.toast(a.getString(R.string.net_rules_saved))
+                val api = a.api()
+                a.async(Work { NetworkRuntime.applyRulesWithController(a, api) }, Done {}, Done {})
+            }
+        }
+        a.track(dialog, null)
+        dialog.show()
+    }
+
     private fun buildTesting(): View {
         val a = activity
         val prefs = Prefs.get(a)
+        val netCfg = NetworkRuntime.loadConfig(a)
         val card = Ui.card(a)
         card.addView(Ui.cardTitle(a, R.drawable.ic_latency_test, a.getString(R.string.testing_title)))
         card.addView(Ui.label(a, a.getString(R.string.testing_url)))
@@ -1650,6 +2003,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
                 Prefs.TEST_URL,
                 if (value.isEmpty()) Prefs.DEFAULT_TEST_URL else value
             ).apply()
+            NetworkRuntime.syncTestingPrefs(a)
         })
         url.setOnEditorActionListener(OnEditorActionListener { v: TextView?, id: Int, e: KeyEvent? ->
             url.clearFocus()
@@ -1665,6 +2019,7 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             )
         ).listener(SegmentListener { value: String? ->
             prefs.edit().putInt(Prefs.TEST_TIMEOUT, value!!.toInt()).apply()
+            NetworkRuntime.syncTestingPrefs(a)
         })
         timeout.select(prefs.getInt(Prefs.TEST_TIMEOUT, 5000).toString())
         card.addView(timeout, Ui.matchWidth())
@@ -1689,6 +2044,96 @@ internal class SettingsPage(activity: MainActivity) : Page(activity) {
             prefs.edit().putBoolean(Prefs.AUTO_CLOSE, checked).apply()
         })
         card.addView(autoClose, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+
+        // Physical network fingerprint & node stability history
+        card.addView(Ui.label(a, a.getString(R.string.testing_net_env_title)))
+        val envText = Ui.text(a, "", 12f, R.color.app_on_surface_variant)
+        netEnvText = envText
+        refreshNetEnvironmentText()
+        card.addView(envText, Ui.matchWidth())
+
+        val clearHealthBtn = Ui.button(a, a.getString(R.string.testing_clear_health), false)
+        clearHealthBtn.setOnClickListener {
+            a.async(
+                Work { NodeHealth.clear(NetworkRuntime.healthFile(a)); null },
+                Done { a.toast(a.getString(R.string.testing_health_cleared)) },
+                Done {}
+            )
+        }
+        card.addView(clearHealthBtn, Ui.margins(Ui.matchWidth(), a, 0f, 6f, 0f, 0f))
+
+        // Optional Automatic Background Probe (opt-in, default false)
+        val autoBg = Ui.switchRow(a, a.getString(R.string.testing_auto_bg_probe))
+        autoBg.setChecked(netCfg.autoBackgroundProbe)
+        autoBgProbeSwitch = autoBg
+        card.addView(autoBg, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
+        card.addView(
+            Ui.text(
+                a,
+                a.getString(R.string.testing_auto_bg_probe_hint),
+                12f,
+                R.color.app_on_surface_variant
+            )
+        )
+        card.addView(Ui.label(a, a.getString(R.string.testing_auto_bg_interval)))
+        val bgInterval = Segmented(a).options(
+            arrayOf("5", "15", "30", "60"),
+            arrayOf(
+                a.getString(R.string.testing_minutes, 5),
+                a.getString(R.string.testing_minutes, 15),
+                a.getString(R.string.testing_minutes, 30),
+                a.getString(R.string.testing_minutes, 60)
+            )
+        ).listener(SegmentListener { value ->
+            val cur = NetworkRuntime.loadConfig(a)
+            NetworkRuntime.saveConfig(
+                a,
+                cur.copy(backgroundProbeIntervalMins = (value ?: "15").toIntOrNull() ?: 15)
+            )
+        })
+        bgInterval.select(netCfg.backgroundProbeIntervalMins.toString())
+        Ui.setEnabled(bgInterval, netCfg.autoBackgroundProbe)
+        autoBgIntervalSeg = bgInterval
+        autoBg.setOnCheckedChangeListener { _, checked ->
+            val cur = NetworkRuntime.loadConfig(a)
+            NetworkRuntime.saveConfig(a, cur.copy(autoBackgroundProbe = checked))
+            Ui.setEnabled(bgInterval, checked)
+        }
+        card.addView(bgInterval, Ui.matchWidth())
+
+        // Network-Aware Auto-Switching Rules
+        card.addView(Ui.label(a, a.getString(R.string.net_rules_title)))
+        card.addView(
+            Ui.text(
+                a,
+                a.getString(R.string.net_rules_hint),
+                12f,
+                R.color.app_on_surface_variant
+            )
+        )
+        val rulesContainer = Ui.vertical(a)
+        netRulesList = rulesContainer
+        rebuildNetRulesList()
+        card.addView(rulesContainer, Ui.margins(Ui.matchWidth(), a, 0f, 4f, 0f, 0f))
+
+        val addRuleBtn = Ui.button(a, a.getString(R.string.net_rules_add), false)
+        addRuleBtn.setOnClickListener { openNetRuleDialog(null) }
+        val applyNowBtn = Ui.button(a, a.getString(R.string.net_rules_apply_now), false)
+        applyNowBtn.setOnClickListener {
+            val api = a.api()
+            a.async(
+                Work { NetworkRuntime.applyRulesWithController(a, api) },
+                Done { count ->
+                    refreshNetEnvironmentText()
+                    a.toast(a.getString(R.string.net_rules_applied, count))
+                },
+                Done {}
+            )
+        }
+        card.addView(
+            Ui.buttonRow(a, addRuleBtn, applyNowBtn),
+            Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f)
+        )
         return card
     }
 

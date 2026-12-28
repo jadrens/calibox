@@ -318,6 +318,23 @@ pub struct WebDavConfig {
     pub file_name: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkSwitchRule {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub cidr: String,
+    pub gateway: String,
+    pub ssid: String,
+    pub fingerprint: String,
+    pub target_kind: String,
+    pub target_name: String,
+    pub choice: String,
+    pub fallback_choice: String,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CloseAction {
@@ -362,6 +379,14 @@ pub struct AppSettings {
     pub config_overrides: CaliboxConfigOverrides,
     pub window_geometry: Option<WindowGeometry>,
     pub webdav: WebDavConfig,
+    pub auto_background_probe: bool,
+    #[serde(default = "default_probe_interval_mins")]
+    pub background_probe_interval_mins: u32,
+    pub network_switch_rules: Vec<NetworkSwitchRule>,
+}
+
+fn default_probe_interval_mins() -> u32 {
+    15
 }
 
 impl Default for AppSettings {
@@ -402,6 +427,9 @@ impl Default for AppSettings {
                 file_name: "calibox-backup.json".to_string(),
                 ..WebDavConfig::default()
             },
+            auto_background_probe: false,
+            background_probe_interval_mins: 15,
+            network_switch_rules: Vec::new(),
         }
     }
 }

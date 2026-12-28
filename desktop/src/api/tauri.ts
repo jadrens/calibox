@@ -8,6 +8,7 @@ import {
 import {
   TAURI_EVENTS,
   type AppSettings,
+  type BackupRestoreResult,
   type CompiledProfilePreview,
   type ConnectivityTargetResult,
   type CoreRelease,
@@ -19,6 +20,8 @@ import {
   type GeodataDownload,
   type ImportLocalProfileInput,
   type LogTailResult,
+  type NetworkEnvironment,
+  type NodeHealthSnapshot,
   type OutboundIpInfo,
   type PlatformInfo,
   type ProfileMeta,
@@ -30,6 +33,7 @@ import {
   type TunStatus,
   type UpdateProfileInput,
   type WebDavConfig,
+  type WebDavSnapshotInfo,
 } from '~/types/ipc';
 
 export const tauriApi = {
@@ -101,14 +105,43 @@ export const tauriApi = {
   openDnsLeakDocs: (zh: boolean) => invoke<void>('open_dns_leak_docs', { zh }),
   exportTextFile: (defaultName: string, content: string) =>
     invoke<boolean>('export_text_file', { defaultName, content }),
-  exportBackup: () => invoke<boolean>('export_backup'),
-  importBackup: () => invoke<AppSettings | null>('import_backup'),
+  exportBackup: (password?: string) =>
+    invoke<boolean>('export_backup', { password: password ?? null }),
+  importBackup: (password?: string, skipInvalid = true) =>
+    invoke<BackupRestoreResult | null>('import_backup', {
+      password: password ?? null,
+      skipInvalid,
+    }),
   testWebdavConnection: (config: WebDavConfig) =>
     invoke<string>('test_webdav_connection', { config }),
-  webdavUploadBackup: (config?: WebDavConfig) =>
-    invoke<string>('webdav_upload_backup', { config: config ?? null }),
-  webdavRestoreBackup: (config?: WebDavConfig) =>
-    invoke<AppSettings>('webdav_restore_backup', { config: config ?? null }),
+  webdavListBackups: (config?: WebDavConfig) =>
+    invoke<WebDavSnapshotInfo[]>('webdav_list_backups', { config: config ?? null }),
+  webdavUploadBackup: (config?: WebDavConfig, password?: string) =>
+    invoke<string>('webdav_upload_backup', {
+      config: config ?? null,
+      password: password ?? null,
+    }),
+  webdavRestoreBackup: (
+    config?: WebDavConfig,
+    snapshotFile?: string,
+    password?: string,
+    skipInvalid = true,
+  ) =>
+    invoke<BackupRestoreResult>('webdav_restore_backup', {
+      config: config ?? null,
+      snapshotFile: snapshotFile ?? null,
+      password: password ?? null,
+      skipInvalid,
+    }),
+  getNetworkEnvironment: () => invoke<NetworkEnvironment>('get_network_environment'),
+  getNodeHealth: (fingerprint?: string) =>
+    invoke<NodeHealthSnapshot>('get_node_health', { fingerprint: fingerprint ?? null }),
+  recordNodeProbes: (samples: Record<string, number>, fingerprint?: string) =>
+    invoke<NodeHealthSnapshot>('record_node_probes', {
+      samples,
+      fingerprint: fingerprint ?? null,
+    }),
+  clearNodeHealth: () => invoke<void>('clear_node_health'),
   syncOutboundMode: (mode: string) => invoke<void>('sync_outbound_mode', { mode }),
   syncTrayProxies: () => invoke<void>('sync_tray_proxies'),
   /** Makes the title bar match the page. */

@@ -412,7 +412,7 @@ pub async fn fetch_rule_databases(app: &AppHandle, state: &AppState) {
     let Some(active) = profiles.into_iter().find(|p| p.active) else {
         return;
     };
-    if let Ok(yaml) = profile_store::read_profile_yaml(&state.paths, &active.id).await {
+    if let Ok(yaml) = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await {
         let _ = validate_profile_yaml(app, state, &yaml).await;
     }
 }
@@ -484,7 +484,7 @@ async fn tun_needs_privilege(app: &AppHandle, state: &AppState) -> AppResult<boo
         if settings.tun_enabled == Some(false) {
             return Ok(false);
         }
-        profile_store::read_profile_yaml(&state.paths, &active.id).await?
+        profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?
     };
     tun_needs_privilege_with_yaml(app, state, &settings, &raw_yaml).await
 }
@@ -873,7 +873,7 @@ async fn launch_core(app: &AppHandle, state: &AppState) -> AppResult<CoreStatus>
                 "No active profile selected. Import or activate a profile first.".to_string(),
             )
         })?;
-        let yaml = profile_store::read_profile_yaml(&state.paths, &active.id).await?;
+        let yaml = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?;
         (active, yaml)
     };
 
@@ -1179,7 +1179,7 @@ async fn reload_core_config_locked(app: &AppHandle, state: &AppState) -> AppResu
         let Some(active) = profiles.into_iter().find(|p| p.active) else {
             return Ok(());
         };
-        let yaml = profile_store::read_profile_yaml(&state.paths, &active.id).await?;
+        let yaml = profile_store::read_effective_profile_yaml(&state.paths, &active.id).await?;
         (active, yaml)
     };
 

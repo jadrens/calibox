@@ -62,6 +62,64 @@ pub async fn read_profile_yaml(paths: &AppPaths, id: &str) -> AppResult<String> 
     Ok(tokio::fs::read_to_string(&file).await?)
 }
 
+fn merge_yaml_override_mapping(base: &mut serde_yaml_ng::Value, overlay: serde_yaml_ng::Value) {
+    match (base, overlay) {
+        (serde_yaml_ng::Value::Mapping(dst), serde_yaml_ng::Value::Mapping(src)) => {
+            for (k, v) in src {
+                if let Some(existing) = dst.get_mut(&k) {
+                    if existing.is_mapping() && v.is_mapping() {
+                        merge_yaml_override_mapping(existing, v);
+                        continue;
+                    }
+                }
+                dst.insert(k, v);
+            }
+        }
+        (dst, src) => *dst = src,
+    }
+}
+
+/// Reads `<id>.yaml` and overlays non-listener fields from `<id>.override.yaml` when present
+/// (synced from cross-platform `calibox-backup.v2` per-profile overrides).
+pub async fn read_effective_profile_yaml(paths: &AppPaths, id: &str) -> AppResult<String> {
+    let base_raw = read_profile_yaml(paths, id).await?;
+    let ov_path = paths.profiles_dir.join(format!("{id}.override.yaml"));
+    if !ov_path.is_file() {
+        return Ok(base_raw);
+    }
+    let Ok(ov_raw) = tokio::fs::read_to_string(&ov_path).await else {
+        return Ok(base_raw);
+    };
+    if ov_raw.trim().is_empty() {
+        return Ok(base_raw);
+    }
+    let (Ok(mut base_val), Ok(serde_yaml_ng::Value::Mapping(mut ov_map))) = (
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&base_raw),
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&ov_raw),
+    ) else {
+        return Ok(base_raw);
+    };
+    ov_map.retain(|k, _| {
+        !k.as_str().is_some_and(|key| {
+            [
+                "api",
+                "config",
+                "inbounds",
+                "updates",
+                "external-controller",
+                "secret",
+            ]
+            .contains(&key)
+        })
+    });
+    if ov_map.is_empty() || !base_val.is_mapping() {
+        return Ok(base_raw);
+    }
+    merge_yaml_override_mapping(&mut base_val, serde_yaml_ng::Value::Mapping(ov_map));
+    serde_yaml_ng::to_string(&base_val).or(Ok(base_raw))
+}
+
+#[cfg(test)]
 pub async fn read_active_profile_yaml(paths: &AppPaths) -> AppResult<String> {
     let list = list_profiles(paths).await?;
     let active = list
@@ -69,6 +127,15 @@ pub async fn read_active_profile_yaml(paths: &AppPaths) -> AppResult<String> {
         .find(|p| p.active)
         .ok_or_else(|| AppError::Profile("No active profile found".to_string()))?;
     read_profile_yaml(paths, &active.id).await
+}
+
+pub async fn read_active_effective_profile_yaml(paths: &AppPaths) -> AppResult<String> {
+    let list = list_profiles(paths).await?;
+    let active = list
+        .into_iter()
+        .find(|p| p.active)
+        .ok_or_else(|| AppError::Profile("No active profile found".to_string()))?;
+    read_effective_profile_yaml(paths, &active.id).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,6 +261,10 @@ pub async fn delete_profile(paths: &AppPaths, id: &str) -> AppResult<()> {
     let file = paths.profile_yaml_file(id);
     if file.exists() {
         let _ = tokio::fs::remove_file(&file).await;
+    }
+    let ov_file = paths.profiles_dir.join(format!("{id}.override.yaml"));
+    if ov_file.exists() {
+        let _ = tokio::fs::remove_file(&ov_file).await;
     }
     Ok(())
 }
@@ -354,6 +425,24 @@ mod tests {
         // Explicit activation switches active flag
         activate_profile(&paths, &copy.id).await.unwrap();
         assert!(activate_profile(&paths, "non-existent").await.is_err());
+
+        // Per-profile .override.yaml merges cleanly while stripping listener/controller keys
+        let ov_path = paths
+            .profiles_dir
+            .join(format!("{}.override.yaml", copy.id));
+        std::fs::write(
+            &ov_path,
+            "api:\n  listen: 0.0.0.0:9999\ninbounds:\n  - type: mixed\nexternal-controller: 0.0.0.0:9090\nsecret: hacked\ndns:\n  enable: true\n",
+        )
+        .unwrap();
+        let eff = read_effective_profile_yaml(&paths, &copy.id).await.unwrap();
+        assert!(eff.contains("dns:"), "non-listener override must merge");
+        assert!(!eff.contains("9999") && !eff.contains("9090") && !eff.contains("hacked"));
+        delete_profile(&paths, &copy.id).await.unwrap();
+        assert!(
+            !ov_path.exists(),
+            "delete_profile must remove .override.yaml"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

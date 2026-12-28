@@ -1,7 +1,9 @@
+mod backup;
 mod commands;
 mod core;
 mod error;
 mod i18n;
+mod network;
 mod platform;
 mod profile;
 mod settings;
@@ -331,6 +333,8 @@ pub fn run() {
                 }
             });
 
+            network::spawn_network_watcher(handle.clone());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -394,8 +398,13 @@ pub fn run() {
             commands::system::export_backup,
             commands::system::import_backup,
             commands::system::test_webdav_connection,
+            commands::system::webdav_list_backups,
             commands::system::webdav_upload_backup,
             commands::system::webdav_restore_backup,
+            commands::system::get_network_environment,
+            commands::system::get_node_health,
+            commands::system::record_node_probes,
+            commands::system::clear_node_health,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Calibox desktop application");

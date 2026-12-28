@@ -23,12 +23,15 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/UnderlyingNetworkTracker.kt" \
         "$project_root/tests/kotlin/dev/calibox/android/VpnLifecycleCases.kt" \
         "$sources/VpnLifecyclePolicy.kt" \
+        "$sources/app/BackupCrypto.kt" \
         "$sources/app/Brands.kt" \
         "$sources/app/CaptureFormat.kt" \
         "$sources/app/Controller.kt" \
         "$sources/app/Dialers.kt" \
         "$sources/app/HistoryMath.kt" \
         "$sources/app/LatencyResults.kt" \
+        "$sources/app/NetworkSwitchRules.kt" \
+        "$sources/app/NodeHealth.kt" \
         "$sources/app/PagerMotion.kt" \
         "$sources/app/Palette.kt" \
         "$sources/app/PendingLogs.kt" \

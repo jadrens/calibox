@@ -131,6 +131,61 @@ export interface WebDavConfig {
   fileName: string;
 }
 
+export interface NetworkSwitchRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  transport: 'any' | 'wifi' | 'ethernet' | 'cellular' | string;
+  cidr: string;
+  gateway: string;
+  ssid: string;
+  fingerprint: string;
+  targetKind: 'group' | 'dialer' | string;
+  targetName: string;
+  choice: string;
+  fallbackChoice: string;
+}
+
+export interface BackupRestoreResult {
+  settings: AppSettings;
+  importedCount: number;
+  skippedProfiles: string[];
+}
+
+export interface WebDavSnapshotInfo {
+  fileName: string;
+  modifiedAt: string | null;
+  size: number | null;
+  encrypted: boolean;
+  isLatest: boolean;
+}
+
+export interface NetworkEnvironment {
+  fingerprint: string;
+  transport: string;
+  interfaceName: string | null;
+  localIp: string | null;
+  subnetCidr: string | null;
+  gateway: string | null;
+  ssid: string | null;
+}
+
+export interface NodeHealthSummary {
+  samples: number;
+  successCount: number;
+  successRate: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  jitterMs: number | null;
+  grade: 'good' | 'warn' | 'bad' | string;
+}
+
+export interface NodeHealthSnapshot {
+  fingerprint: string;
+  environment: NetworkEnvironment;
+  nodes: Record<string, NodeHealthSummary>;
+}
+
 export interface AppSettings {
   language: string;
   themeMode: ThemeMode;
@@ -163,6 +218,9 @@ export interface AppSettings {
   configOverrides: CaliboxConfigOverrides;
   windowGeometry: WindowGeometry | null;
   webdav: WebDavConfig;
+  autoBackgroundProbe: boolean;
+  backgroundProbeIntervalMins: number;
+  networkSwitchRules: NetworkSwitchRule[];
 }
 
 export interface SubscriptionInfo {

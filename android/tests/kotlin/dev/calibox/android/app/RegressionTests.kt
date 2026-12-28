@@ -40,6 +40,8 @@ object RegressionTests {
         queryFilter()
         paging()
         controllerParsing()
+        backupCryptoAndWebDavSnapshots()
+        nodeHealthAndNetworkSwitchRules()
         ExtendedRegressionTests.runAll()
         println("Regression tests passed")
     }
@@ -534,5 +536,147 @@ object RegressionTests {
         )
         check(flowDisabled.address == null && flowDisabled.secret == "", "flow api.enable=false disables controller")
         println("  controller parsing: calibox api block, flow mapping, and legacy top-level fallback")
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.filter { !it.isWhitespace() }
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            out[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        return out
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    private fun backupCryptoAndWebDavSnapshots() {
+        // RFC 8439 Section 2.5.2 Poly1305 vector
+        val polyKey = hexToBytes("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
+        val polyTag = BackupCrypto.poly1305Mac(polyKey, "Cryptographic Forum Research Group".toByteArray(Charsets.UTF_8))
+        check(bytesToHex(polyTag) == "a8061dc1305136c6c22b8baf0c0127a9", "RFC 8439 Poly1305 vector")
+
+        // Cross-platform golden PBKDF2-HMAC-SHA256 vector (must match Desktop src-tauri/src/backup.rs)
+        val salt = "calibox-salt-001".toByteArray(Charsets.UTF_8)
+        val nonce = "caliboxnonce".toByteArray(Charsets.UTF_8)
+        val dk = BackupCrypto.pbkdf2HmacSha256("correct-horse-battery".toByteArray(Charsets.UTF_8), salt, 12_000)
+        check(
+            bytesToHex(dk) == "ddcc2e82b6b9e00d9ef987d6874aea2163b19a5a459f6e252116f7c9f14f44c0",
+            "Cross-platform PBKDF2 derived key matches Rust"
+        )
+        check(
+            BackupCrypto.sha256Hex(dk) == "baa32aabf92cb57ee245438c8958e610be056538d70f83ae91cfe42c6c041c14",
+            "Cross-platform PBKDF2 key SHA-256 matches Rust"
+        )
+
+        val sampleJson = """{"format":"calibox-backup","version":2,"sourcePlatform":"android","profiles":[],"yamls":{}}"""
+            .toByteArray(Charsets.UTF_8)
+        val encBytes = BackupCrypto.encryptPayload(sampleJson, "correct-horse-battery", salt, nonce, 12_000)
+        val envObj = org.json.JSONObject(String(encBytes, Charsets.UTF_8))
+        check(envObj.optString("format") == BackupCrypto.FORMAT_ENCRYPTED, "encrypted envelope format")
+        val decrypted = BackupCrypto.decryptEnvelope(envObj, "correct-horse-battery")
+        check(String(decrypted, Charsets.UTF_8) == String(sampleJson, Charsets.UTF_8), "AEAD roundtrip")
+
+        var rejectedWrongPwd = false
+        try {
+            BackupCrypto.decryptEnvelope(envObj, "wrong-password")
+        } catch (_: IOException) {
+            rejectedWrongPwd = true
+        }
+        check(rejectedWrongPwd, "wrong password rejected")
+
+        // WebDAV PROPFIND parsing & 5-snapshot retention pruning
+        val xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response><D:href>/dav/calibox/</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup.json</D:href><D:propstat><D:prop><D:getcontentlength>4096</D:getcontentlength></D:prop></D:propstat></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261221-100000.v2.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261222-100000.v2.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261223-100000.enc.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261224-100000.enc.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261225-100000.enc.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261226-100000.enc.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-backup-20261227+100000.enc.json</D:href></D:response>
+              <D:response><D:href>/dav/calibox/calibox-android-backup.zip</D:href></D:response>
+            </D:multistatus>
+        """.trimIndent()
+        val parsed = BackupCrypto.parseWebdavPropfindSnapshots(xml, "calibox-backup.json")
+        check(parsed.size == 9 && parsed[0].isLatest, "PROPFIND parses primary + 7 snapshots + legacy zip")
+        check(parsed.any { it.fileName == "calibox-android-backup.zip" }, "PROPFIND recognizes legacy Android zip")
+        check(parsed.any { it.fileName == "calibox-backup-20261227+100000.enc.json" }, "PROPFIND preserves literal '+'")
+        val pruned = BackupCrypto.snapshotsToPrune(parsed, 5)
+        check(
+            pruned == listOf(
+                "calibox-backup-20261222-100000.v2.json",
+                "calibox-backup-20261221-100000.v2.json"
+            ),
+            "Prunes oldest snapshots beyond 5"
+        )
+        println("  backup v2 crypto: RFC 8439 ChaCha20-Poly1305, Rust-parity PBKDF2, and WebDAV 5-snapshot pruning")
+    }
+
+    private fun nodeHealthAndNetworkSwitchRules() {
+        val dir = Files.createTempDirectory("calibox-health-")
+        val store = dir.resolve("node-health.json").toFile()
+        val fpHome = NetworkSwitchRules.buildDesensitizedFingerprint("wifi", "192.168.50.0/24", "192.168.50.1")
+        val fpCell = NetworkSwitchRules.buildDesensitizedFingerprint("cellular", null, null, null, "rmnet_data0")
+        check(fpHome.startsWith("wifi:") && fpCell.startsWith("cell:") && fpHome != fpCell, "fingerprint prefixes")
+
+        for (d in listOf(42, 48, 45, 52, 60)) {
+            NodeHealth.recordProbes(store, fpHome, mapOf("TW-ADTP" to d, "BadNode" to 0))
+        }
+        NodeHealth.recordProbes(store, fpCell, mapOf("TW-ADTP" to 0, "TW-ADTP-2" to 210))
+
+        val homeSummaries = NodeHealth.loadSummaries(store, fpHome)
+        val cellSummaries = NodeHealth.loadSummaries(store, fpCell)
+        val good = homeSummaries.getValue("TW-ADTP")
+        val bad = homeSummaries.getValue("BadNode")
+        check(good.samples == 5 && good.successRate == 100 && good.grade == "good", "good stability grade on Wi-Fi")
+        check(bad.samples == 5 && bad.successRate == 0 && bad.grade == "bad", "bad stability grade for dead node")
+        check(cellSummaries.getValue("TW-ADTP").successRate == 0, "cellular bucket isolated from Wi-Fi bucket")
+
+        val homeEnv = NetworkSwitchRules.Environment(
+            fingerprint = fpHome,
+            transport = "wifi",
+            interfaceName = "wlan0",
+            localIp = "192.168.50.23",
+            subnetCidr = "192.168.50.0/24",
+            gateway = "192.168.50.1"
+        )
+        val cellEnv = NetworkSwitchRules.Environment(
+            fingerprint = fpCell,
+            transport = "cellular",
+            interfaceName = "rmnet_data0",
+            localIp = "10.120.4.9"
+        )
+        val rules = listOf(
+            NetworkSwitchRules.Rule(
+                id = "r-home",
+                name = "Home LAN Direct",
+                enabled = true,
+                transport = "wifi",
+                cidr = "192.168.50.0/24",
+                gateway = "192.168.50.1",
+                targetKind = "group",
+                targetName = "HomeNAS",
+                choice = "DIRECT",
+                fallbackChoice = "TW-ADTP"
+            )
+        )
+        val activeState = LinkedHashMap<String, Pair<String, String>>()
+        val joinActions = NetworkSwitchRules.evaluate(homeEnv, rules, activeState)
+        check(
+            joinActions.size == 1 && joinActions[0].targetName == "HomeNAS" && joinActions[0].choice == "DIRECT",
+            "switches group to DIRECT on matching home LAN"
+        )
+        val leaveActions = NetworkSwitchRules.evaluate(cellEnv, rules, activeState)
+        check(
+            leaveActions.size == 1 && leaveActions[0].targetName == "HomeNAS" && leaveActions[0].choice == "TW-ADTP",
+            "restores fallback node on leaving home LAN"
+        )
+        val steadyActions = NetworkSwitchRules.evaluate(cellEnv, rules, activeState)
+        check(steadyActions.isEmpty(), "no duplicate fallback action on steady cellular ticks")
+        println("  network-aware health & switching: fingerprint buckets, P50/P95 grading, CIDR match, and leave fallback")
     }
 }
