@@ -18,7 +18,7 @@ adb shell mkdir -p "$work"
 adb push tools/rules.yaml "$work/config.yaml"
 adb shell "NO_COLOR=1 $core --check -d $work -c $work/config.yaml" | tee check.log
 # The app reads its progress bar from these lines.
-grep -q 'downloading a missing database file="geosite.dat" received=0 total=0' check.log
+grep -Eq 'downloading a missing database file="?geosite.dat"? received=0 total=0' check.log
 adb shell ls "$work" | grep -i geosite.dat
 # Importing a profile in the app compiles it in a step of its own, which also needs the databases.
 adb shell mkdir -p "$work/import"
