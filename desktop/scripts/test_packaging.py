@@ -213,6 +213,7 @@ class DesktopPackagingContractTests(unittest.TestCase):
             self.assertIn("/Qp", cmd)
             self.assertIn("/DName=0.1.1", cmd)
             self.assertIn("/DArch=x86_64", cmd)
+            self.assertIn("/Fcalibox-0.1.1-windows-x86_64-setup-webview2", cmd)
             self.assertIn(f"/DWebView={wv2_exe.resolve()}", cmd)
             self.assertEqual(Path(cmd[-1]).resolve(), (TAURI_DIR / "windows" / "setup.iss").resolve())
 

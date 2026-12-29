@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads a calibox-core release for one target and unpacks it.
 
-  tools/fetch-core.py <linux|windows|android>-<x86_64|arm64> <directory>
+  tools/fetch-core.py <linux|windows|android>-<x86_64|arm64>[-noncommercial] <directory>
 
 core.sha256 has the SHA-256 of every file, copied from SHA256SUMS of the release. The release is
 the one in the file names.

@@ -1,5 +1,5 @@
 ﻿; Builds the installer with Inno Setup 7 from the files of the portable package:
-;   ISCC /DName=<version> /DArch=<x86_64|arm64> /DSource=<folder> /O<folder> setup.iss
+;   ISCC /DName=<version> /DArch=<x86_64|arm64> /DSource=<folder> /O<folder> /F<name of the installer> setup.iss
 ; /DWebView=<file> adds Microsoft's offline WebView2 installer, for computers without a network.
 #define Number GetVersionNumbersString(Source + "\calibox-desktop.exe")
 #define Id "dev.calibox.desktop"
@@ -36,11 +36,6 @@ CloseApplicationsFilter=*.exe,*.dll,*.sys
 RestartApplications=no
 SetupLogging=yes
 UsedUserAreasWarning=no
-#ifdef WebView
-OutputBaseFilename=calibox-{#Name}-windows-{#Arch}-setup-webview2
-#else
-OutputBaseFilename=calibox-{#Name}-windows-{#Arch}-setup
-#endif
 
 [Languages]
 Name: en; MessagesFile: compiler:Default.isl
@@ -56,6 +51,10 @@ zh.WebViewFailed=无法安装 Microsoft Edge WebView2。请检查网络，或从
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"
+
+; Left by the edition with tsubasa.
+[InstallDelete]
+Type: files; Name: "{app}\licenses\calibox-core-LICENSE-tsubasa.txt"
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs

@@ -28,5 +28,9 @@ fn main() {
         .map(|(version, _)| version)
         .expect("core.sha256 has no version");
     println!("cargo:rustc-env=CALIBOX_CORE_VERSION={core_version}");
+    // Set by scripts/build-release.sh, so that updates come from the same edition of the core.
+    println!("cargo:rerun-if-env-changed=CALIBOX_EDITION");
+    let edition = std::env::var("CALIBOX_EDITION").unwrap_or_default();
+    println!("cargo:rustc-env=CALIBOX_EDITION={edition}");
     tauri_build::build();
 }

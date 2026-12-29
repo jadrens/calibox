@@ -24,6 +24,8 @@
 | Windows 10/11 | x86_64、arm64 | `-setup.exe`，或免安装的 `-portable.zip` |
 | Android 8.0+ | arm64、x86_64 | `.apk` |
 
+文件名带 `-noncommercial` 的包另含 tsubasa 协议，**不可用于商业用途**；不需要 tsubasa 就选不带的。电脑上换另一种包时，先卸载原来的，设置会保留。
+
 文件在 [Releases](https://github.com/jadrens/calibox/releases) 页面。`SHA256SUMS` 用于校验，也可以用 `gh attestation verify <文件> -R jadrens/calibox` 确认文件由本仓库构建。
 
 Windows 安装包没有签名，首次运行会出现 SmartScreen 提示。Windows arm64 不支持 `adtp-ftcp` 和 `syn-bait`，因为 WinDivert 没有 arm64 驱动。
@@ -51,5 +53,5 @@ cd desktop && bun install && bash scripts/build-release.sh --platform linux --ar
 ## 许可证
 
 - calibox（`android/` 和 `desktop/`）：[MITNC-1.1](LICENSE)，全称 MIT + No Capture License。源码公开，但不属于 OSI 认可的开源许可证，其中列出了不获授权的对象。
-- 安装包内的 [calibox-core](https://github.com/jadrens/calibox-core) 是独立运行的程序，采用 GPL-3.0-or-later。
+- 安装包内的 [calibox-core](https://github.com/jadrens/calibox-core) 是独立运行的程序，采用 GPL-3.0-or-later；带 `-noncommercial` 的包中，tsubasa 部分采用 [PolyForm Noncommercial](https://polyformproject.org/licenses/noncommercial/1.0.0)。
 - 第三方组件遵循各自的许可证。

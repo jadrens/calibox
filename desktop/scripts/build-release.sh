@@ -233,6 +233,12 @@ for p in sorted(dist.iterdir()):
 ' "${DIST_RELEASE_DIR}"
 }
 
+# The core with tsubasa must not be used commercially, so the packages say so in their names.
+export CALIBOX_EDITION=""
+if compgen -G "${LICENSES_DIR}/calibox-core-LICENSE-tsubasa*" > /dev/null; then
+  CALIBOX_EDITION="-noncommercial"
+fi
+
 # 4. Build frontend bundle first (serial execution to respect low-RAM hosts)
 cd "${ROOT_DIR}"
 run_bounded bun run build
@@ -259,8 +265,8 @@ if [[ "${PLATFORM}" == "linux" ]]; then
     echo "Error: expected .deb and .rpm bundles under ${BUNDLE_DIR}" >&2
     exit 1
   fi
-  cp "${DEB_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.deb"
-  cp "${RPM_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.rpm"
+  cp "${DEB_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}${CALIBOX_EDITION}.deb"
+  cp "${RPM_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}${CALIBOX_EDITION}.rpm"
 
   # Build AppImage (reuses compiled binary; requires linuxdeploy + FUSE or APPIMAGE_EXTRACT_AND_RUN=1)
   if [[ "${SKIP_APPIMAGE:-0}" != "1" ]]; then
@@ -275,8 +281,8 @@ if [[ "${PLATFORM}" == "linux" ]]; then
       fi
       APPIMAGE_SRC="$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1)"
       if [[ -n "${APPIMAGE_SRC}" ]]; then
-        cp --remove-destination "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.AppImage"
-        chmod +x "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}.AppImage"
+        cp --remove-destination "${APPIMAGE_SRC}" "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}${CALIBOX_EDITION}.AppImage"
+        chmod +x "${DIST_RELEASE_DIR}/calibox-${VERSION}-linux-${ARCH}${CALIBOX_EDITION}.AppImage"
       fi
     elif [[ "${STRICT_APPIMAGE}" -eq 1 ]]; then
       echo "Error: AppImage bundling failed and --strict-appimage was requested." >&2
@@ -328,7 +334,7 @@ elif [[ "${PLATFORM}" == "windows" || "${PLATFORM}" == "windows-portable" ]]; th
     fi
   }
   sign_windows "${APP_EXE}"
-  PORTABLE_ZIP="${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-portable.zip"
+  PORTABLE_ZIP="${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}${CALIBOX_EDITION}-portable.zip"
 
   "${PYTHON_BIN}" -c '
 import pathlib, sys, zipfile
@@ -363,7 +369,7 @@ print(f"Created portable archive: {out_zip}")
 
   if [[ "${PLATFORM}" == "windows" ]]; then
     "${PYTHON_BIN}" "${ROOT_DIR}/scripts/build-installer.py" "${PORTABLE_ZIP}" "${VERSION}" "${ARCH}"
-    sign_windows "${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}-setup.exe"
+    sign_windows "${DIST_RELEASE_DIR}/calibox-${VERSION}-windows-${ARCH}${CALIBOX_EDITION}-setup.exe"
   fi
 else
   echo "Unsupported --platform: ${PLATFORM}" >&2

@@ -55,13 +55,14 @@ jobs:
   android:
     needs: version
     if: ${{ !inputs.run }}
-    name: android-${{ matrix.arch }}
+    name: android-${{ matrix.arch }}${{ matrix.edition }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64, x86_64]
+        edition: ['', -noncommercial]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,29 +94,35 @@ jobs:
           CALIBOX_KEY_PASSWORD: ${{ secrets.MIHOMOD_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
           ARCH: ${{ matrix.arch }}
+          EDITION: ${{ matrix.edition }}
           # The certificate of every earlier release. Android refuses updates signed with another one.
           CERTIFICATE: 7e874c0ff81e2a4482579cf5161b041f19b449fb78ed9bd94957f62a314aed06
         run: |
-          python3 ../tools/fetch-core.py "android-$ARCH" "$RUNNER_TEMP/core"
+          python3 ../tools/fetch-core.py "android-$ARCH$EDITION" "$RUNNER_TEMP/core"
+          licenses=android/app/src/main/assets/licenses
+          if [ -n "$EDITION" ]; then
+            cp "$RUNNER_TEMP/core/LICENSE-tsubasa" "$licenses/calibox-core-tsubasa.txt"
+            printf '\n%s\n' 'This package contains tsubasa and must not be used commercially. License: calibox-core-tsubasa.txt.' >> "$licenses/NOTICE.txt"
+          fi
           trap 'rm -f "$CALIBOX_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$CALIBOX_KEYSTORE"
           export ORG_GRADLE_PROJECT_appVersionCode=$((100 + GITHUB_RUN_NUMBER))
           ./build.sh release "$ARCH"
           mkdir out
-          apk=out/calibox-$VERSION-android-$ARCH.apk
+          apk=out/calibox-$VERSION-android-$ARCH$EDITION.apk
           if [ "$ARCH" = arm64 ]; then cp dist/calibox-release.apk "$apk"; else cp "dist/calibox-release-$ARCH.apk" "$apk"; fi
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee certificates.txt
           grep -qF "$CERTIFICATE" certificates.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: android-${{ matrix.arch }}
+          name: android-${{ matrix.arch }}${{ matrix.edition }}
           path: android/out/*.apk
           if-no-files-found: error
 
   linux:
     needs: version
     if: ${{ !inputs.run }}
-    name: linux-${{ matrix.arch }}
+    name: linux-${{ matrix.arch }}${{ matrix.edition }}
     # The packages need the glibc of the system that builds them, or a later one.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     timeout-minutes: 45
@@ -123,6 +130,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
+        edition: ['', -noncommercial]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,13 +148,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-          key: release-linux-${{ matrix.arch }}
+          key: release-linux-${{ matrix.arch }}${{ matrix.edition }}
       - name: Build
         working-directory: desktop
         env:
           CARGO_BUILD_JOBS: '4'
         run: |
-          python3 ../tools/fetch-core.py linux-${{ matrix.arch }} "$RUNNER_TEMP/core"
+          python3 ../tools/fetch-core.py linux-${{ matrix.arch }}${{ matrix.edition }} "$RUNNER_TEMP/core"
           bun install --frozen-lockfile
           bash scripts/build-release.sh --platform linux --arch ${{ matrix.arch }} \
             --core-package "$RUNNER_TEMP/core" --strict-appimage
@@ -158,7 +166,7 @@ jobs:
           [ "$(printf '%s\n' "$needed" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
+          name: linux-${{ matrix.arch }}${{ matrix.edition }}
           path: |
             desktop/dist-release/*
             !desktop/dist-release/SHA256SUMS
@@ -167,13 +175,14 @@ jobs:
   windows:
     needs: version
     if: ${{ !inputs.run }}
-    name: windows-${{ matrix.arch }}
+    name: windows-${{ matrix.arch }}${{ matrix.edition }}
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
+        edition: ['', -noncommercial]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -191,7 +200,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-          key: release-windows-${{ matrix.arch }}
+          key: release-windows-${{ matrix.arch }}${{ matrix.edition }}
       - name: Install Inno Setup
         shell: pwsh
         run: tools/install-inno-setup.ps1
@@ -202,7 +211,7 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           core=$(cygpath -u "$RUNNER_TEMP")/core
-          python ../tools/fetch-core.py windows-${{ matrix.arch }} "$(cygpath -m "$core")"
+          python ../tools/fetch-core.py windows-${{ matrix.arch }}${{ matrix.edition }} "$(cygpath -m "$core")"
           bun install --frozen-lockfile
           bash scripts/build-release.sh --platform windows --arch ${{ matrix.arch }} --core-package "$core"
       - name: Build the installer that contains WebView2
@@ -213,7 +222,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'the installer was not built' }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-${{ matrix.arch }}
+          name: windows-${{ matrix.arch }}${{ matrix.edition }}
           path: |
             desktop/dist-release/*
             !desktop/dist-release/SHA256SUMS
@@ -222,7 +231,7 @@ jobs:
   test-windows:
     needs: windows
     if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.run) }}
-    name: test on Windows (${{ matrix.arch }})
+    name: test on Windows (${{ matrix.arch }}${{ matrix.edition }})
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 20
     permissions:
@@ -232,13 +241,14 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
+        edition: ['', -noncommercial]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: windows-${{ matrix.arch }}
+          name: windows-${{ matrix.arch }}${{ matrix.edition }}
           path: dist
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
@@ -248,13 +258,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: shot-windows-${{ matrix.arch }}
+          name: shot-windows-${{ matrix.arch }}${{ matrix.edition }}
           path: shots
 
   test-linux:
     needs: linux
     if: ${{ !cancelled() && (inputs.run && inputs.tests != '[]' || needs.linux.result == 'success') }}
-    name: ${{ matrix.test }} (${{ matrix.arch }})
+    name: ${{ matrix.test }} (${{ matrix.arch }}${{ matrix.edition }})
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
@@ -264,7 +274,12 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
+        edition: ['', -noncommercial]
         test: ${{ fromJSON(inputs.run && inputs.tests || '["deb on ubuntu:22.04", "deb on debian:12", "AppImage on ubuntu:24.04", "rpm on fedora:latest", "rpm on opensuse/tumbleweed"]') }}
+        # Only the core differs, so one system for each format is enough.
+        exclude:
+          - {edition: -noncommercial, test: 'deb on ubuntu:22.04'}
+          - {edition: -noncommercial, test: 'rpm on opensuse/tumbleweed'}
     env:
       TEST: ${{ matrix.test }}
     steps:
@@ -273,14 +288,14 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
+          name: linux-${{ matrix.arch }}${{ matrix.edition }}
           path: dist
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Install and start it
         run: |
           image=${TEST#* on }
-          echo "SHOT=shot-$(tr ':/' '--' <<< "$image")-${{ matrix.arch }}" >> "$GITHUB_ENV"
+          echo "SHOT=shot-$(tr ':/' '--' <<< "$image")-${{ matrix.arch }}${{ matrix.edition }}" >> "$GITHUB_ENV"
           mkdir -m 777 shots
           # New versions of GTK load icons in a sandbox, which needs user namespaces.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -294,15 +309,20 @@ jobs:
 
   test-android:
     needs: android
+    name: test-android${{ matrix.edition }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ['', -noncommercial]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: android-x86_64
+          name: android-x86_64${{ matrix.edition }}
           path: dist
       - name: Allow KVM
         run: |
@@ -319,7 +339,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: shot-android-x86_64
+          name: shot-android-x86_64${{ matrix.edition }}
           path: shots
 
   publish:
@@ -382,7 +402,7 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          [ "$(ls | wc -l)" = 14 ]
+          [ "$(ls | wc -l)" = 28 ]
           sha256sum * > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" .
           cat SHA256SUMS
