@@ -30,7 +30,8 @@ class ReloadApiTest(unittest.TestCase):
             other.write_text('{}')
             config = {
                 'config': {'data-dir': str(home), 'mode': 'rule'},
-                'api': {'enable': True, 'listen': f'127.0.0.1:{port}'},
+                # Without a secret the core only allows reloading the file it started with.
+                'api': {'enable': True, 'listen': f'127.0.0.1:{port}', 'secret': 'test'},
                 'dns': {'enable': False},
                 'inbounds': [{'name': 'local', 'type': 'socks5', 'listen': f'127.0.0.1:{socks_port}'}],
                 'route': ['MATCH,DIRECT'],
@@ -38,6 +39,7 @@ class ReloadApiTest(unittest.TestCase):
             # JSON is valid YAML. No DNS, GEO data, proxy listeners or internet traffic.
             profile.write_text(json.dumps(config))
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opener.addheaders = [('Authorization', 'Bearer test')]
             url = f'http://127.0.0.1:{port}/configs'
             with subprocess.Popen(
                 ['calibox-core', '-c', str(profile)],
