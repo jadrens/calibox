@@ -99,7 +99,7 @@ $code = (Start-Process $small "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$
 if ($code) { Get-Content $customLog -Tail 60; throw "custom dir install exited with $code" }
 # Modify and FullControl contain the rights to read, and 0x50000000 is GENERIC_ALL and GENERIC_WRITE.
 $forbiddenRights = 0x50000000 -bor [int][Security.AccessControl.FileSystemRights]'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
-$badRules = (Get-Acl $customDir).Access | Where-Object {
+$badRules = (Get-Acl $customDir, "$customDir\calibox-core.exe").Access | Where-Object {
     $_.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
     ($_.IdentityReference.Value -in @('BUILTIN\Users', 'NT AUTHORITY\Authenticated Users', 'Everyone')) -and
     (([int]$_.FileSystemRights -band $forbiddenRights) -ne 0)
