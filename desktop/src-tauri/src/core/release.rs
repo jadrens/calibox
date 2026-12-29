@@ -17,6 +17,8 @@ const DOWNLOADS: &str = "https://github.com/jadrens/calibox-core/releases/downlo
 const MAX_SIZE: u64 = 200 << 20;
 /// The version that comes with the app, from `core.sha256`.
 pub const BUNDLED: &str = env!("CALIBOX_CORE_VERSION");
+/// `-noncommercial` if the app comes with the core that contains tsubasa, otherwise empty.
+pub const EDITION: &str = env!("CALIBOX_EDITION");
 
 /// `alpha-v0.1.0`, `beta-v0.2.0` or `v1.0.0`.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -59,7 +61,7 @@ struct Installed {
 }
 
 fn directory(paths: &AppPaths) -> PathBuf {
-    paths.data_dir.join("cores")
+    paths.data_dir.join(format!("cores{EDITION}"))
 }
 
 fn installed(dir: &Path) -> Option<Installed> {
@@ -114,7 +116,7 @@ fn archive_name(version: &str) -> String {
     };
     let kind = if cfg!(windows) { "zip" } else { "tar.gz" };
     format!(
-        "calibox-core-{version}-{}-{arch}.{kind}",
+        "calibox-core-{version}-{}-{arch}{EDITION}.{kind}",
         std::env::consts::OS
     )
 }

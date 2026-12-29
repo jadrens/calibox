@@ -68,7 +68,11 @@ pub async fn change_core(
 /// The newest core on this computer and the one of the app.
 #[tauri::command]
 pub async fn core_versions() -> (String, String) {
-    (release::version(), release::BUNDLED.to_string())
+    let edition = release::EDITION;
+    (
+        format!("{}{edition}", release::version()),
+        format!("{}{edition}", release::BUNDLED),
+    )
 }
 
 #[tauri::command]
