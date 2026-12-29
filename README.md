@@ -48,12 +48,6 @@ cd desktop && bun install && bash scripts/build-release.sh --platform linux --ar
 
 所需工具与其他选项见各目录的 README。
 
-## 发布
-
-1. 先发布 calibox-core，把它的 `SHA256SUMS` 复制到 `core.sha256`。
-2. 修改 `VERSION`，数字部分要与 `desktop/package.json` 和 `desktop/src-tauri/Cargo.toml` 一致。
-3. 推送与 `VERSION` 同名的标签。[release.yml](.github/workflows/release.yml) 会构建并测试全部安装包，全部通过后发布。
-
 ## 许可证
 
 - calibox（`android/` 和 `desktop/`）：[MITNC-1.1](LICENSE)，全称 MIT + No Capture License。源码公开，但不属于 OSI 认可的开源许可证，其中列出了不获授权的对象。

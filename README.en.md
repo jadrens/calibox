@@ -41,12 +41,6 @@ cd desktop && bun install && bash scripts/build-release.sh --platform linux --ar
 
 See each directory's README for required tools and other options.
 
-## Releasing
-
-1. Release calibox-core first, and copy its `SHA256SUMS` to `core.sha256`.
-2. Change `VERSION`. Its number must match `desktop/package.json` and `desktop/src-tauri/Cargo.toml`.
-3. Push a tag with the name in `VERSION`. [release.yml](.github/workflows/release.yml) builds and tests every package, and publishes them when all of them pass.
-
 ## License
 
 - calibox (`android/` and `desktop/`): [MITNC-1.1](LICENSE), the MIT + No Capture License. The source is available, but this is not an OSI-approved open source license: it names parties that get no rights.
