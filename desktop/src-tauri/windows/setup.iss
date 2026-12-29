@@ -201,17 +201,26 @@ begin
     Result := CustomMessage('InUse');
 end;
 
+procedure Icacls(const Params: String);
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\icacls.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    RaiseException('icacls failed');
+end;
+
 { Only administrators may change the files, because the service runs them as the system. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Folder: String;
-  Code: Integer;
 begin
   Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   if (CurStep = ssPostInstall) and (CompareText(Folder, ExtractFileDrive(Folder) + '\') <> 0) then
-    if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /C',
-      '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      RaiseException('icacls failed');
+  begin
+    { Windows may not mark what a new folder got from the drive as inherited. A reset does. }
+    Icacls('"' + Folder + '" /reset /T /C /Q');
+    Icacls('"' + Folder + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /C');
+  end;
 end;
 
 function InitializeUninstall: Boolean;
