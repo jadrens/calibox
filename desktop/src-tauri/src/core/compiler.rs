@@ -293,6 +293,66 @@ pub fn count_compiled_entities(yaml: &str) -> (usize, usize, usize) {
     count_mapping_entities(&map)
 }
 
+/// The configuration format of the core that comes with the app.
+const FORMAT: u64 = 2;
+
+/// Options that version 2 moved from `proxy.tun` to `proxy.tun.linux`.
+const LINUX_TUN_OPTIONS: &[&str] = &[
+    "route-mode",
+    "auto-redirect",
+    "include-interface",
+    "exclude-interface",
+    "exclude-uid",
+    "exclude-uid-range",
+    "routing-mark",
+    "auto-redirect-input-mark",
+];
+
+/// Turns a version 1 profile, or one without a version, into version 2. The core does the same when
+/// it reads a file, but the settings of the app are added in the current format.
+fn upgrade_format(root: &mut Mapping) {
+    let version = root.get(key("version")).map_or(Some(1), Value::as_u64);
+    if version.is_none_or(|version| version >= FORMAT) {
+        return;
+    }
+    if let Some(tun) = root
+        .get_mut(key("proxy"))
+        .and_then(|proxy| proxy.get_mut("tun"))
+        .and_then(Value::as_mapping_mut)
+    {
+        move_linux_options(tun);
+    }
+    root.shift_remove(key("version"));
+    // The core accepts the version only in the first line.
+    let rest = std::mem::take(root);
+    root.insert(key("version"), FORMAT.into());
+    root.extend(rest);
+}
+
+/// Options that are in both places stay, so that the core reports them.
+fn move_linux_options(tun: &mut Mapping) {
+    if !LINUX_TUN_OPTIONS
+        .iter()
+        .any(|name| tun.contains_key(key(name)))
+        || tun
+            .get(key("linux"))
+            .is_some_and(|linux| !linux.is_mapping())
+    {
+        return;
+    }
+    for name in LINUX_TUN_OPTIONS {
+        let taken = tun
+            .get(key("linux"))
+            .is_some_and(|linux| linux.get(name).is_some());
+        if taken {
+            continue;
+        }
+        if let Some(value) = tun.shift_remove(key(name)) {
+            ensure_mapping(tun, "linux").insert(key(name), value);
+        }
+    }
+}
+
 pub fn profile_wants_tun(raw_yaml: &str, settings: &AppSettings) -> AppResult<bool> {
     if let Some(enabled) = settings.tun_enabled {
         return Ok(enabled);
@@ -382,6 +442,8 @@ fn compile_profile_doc(
     let root = doc
         .as_mapping_mut()
         .ok_or_else(|| AppError::InvalidInput("Profile YAML root must be a mapping".to_string()))?;
+
+    upgrade_format(root);
 
     let ov = &settings.config_overrides;
     let default_stack = default_tun_stack_for_os(is_windows);
@@ -515,17 +577,7 @@ fn compile_profile_doc(
         if is_windows {
             // Windows Wintun supports only `smoltcp` and a subset of routing options
             tun.insert(key("stack"), Value::String("smoltcp".to_string()));
-            for linux_only in [
-                "auto-redirect",
-                "auto-route-lan",
-                "exclude-interface",
-                "exclude-uid",
-                "exclude-uid-range",
-                "routing-mark",
-                "file-descriptor",
-            ] {
-                tun.remove(&key(linux_only));
-            }
+            tun.remove(&key("file-descriptor"));
         } else if let Some(ref stack) = ov.tun_stack {
             let trimmed = stack.trim();
             if !trimmed.is_empty() {
@@ -550,12 +602,7 @@ fn compile_profile_doc(
             tun.insert(key("mtu"), Value::from(1500u16));
         }
 
-        if !tun.contains_key(&key("addresses")) {
-            tun.insert(
-                key("addresses"),
-                Value::Sequence(vec![Value::String("172.19.0.1/30".to_string())]),
-            );
-        } else if is_windows {
+        if is_windows {
             // Windows Wintun accepts at most one IPv4 CIDR
             if let Some(seq) = tun
                 .get_mut(&key("addresses"))
@@ -588,7 +635,7 @@ fn compile_profile_doc(
         }
         if !is_windows {
             if let Some(redir) = ov.tun_auto_redirect {
-                tun.insert(key("auto-redirect"), Value::Bool(redir));
+                ensure_mapping(tun, "linux").insert(key("auto-redirect"), Value::Bool(redir));
             }
         }
         if !tun.contains_key(&key("fullcone")) {
@@ -715,12 +762,14 @@ fn compile_profile_doc(
     // 7. Deep-merge user custom YAML overrides
     if let Some(ref custom_raw) = ov.custom_yaml {
         if !custom_raw.trim().is_empty() {
-            let patch: Value = serde_yaml_ng::from_str(custom_raw)?;
-            if !patch.is_mapping() {
+            let mut patch: Value = serde_yaml_ng::from_str(custom_raw)?;
+            let Some(patch_root) = patch.as_mapping_mut() else {
                 return Err(AppError::InvalidInput(
                     "customYaml override must be a YAML mapping".to_string(),
                 ));
-            }
+            };
+            upgrade_format(patch_root);
+            patch_root.remove(key("version"));
             deep_merge(&mut doc, patch);
             if let Some(root_map) = doc.as_mapping() {
                 if let Some(api_map) = root_map.get(&key("api")).and_then(Value::as_mapping) {
@@ -738,6 +787,21 @@ fn compile_profile_doc(
                     proxy_port = port;
                 }
             }
+        }
+    }
+
+    // By default, the core adds an IPv6 address if the system has IPv6, which needs a larger MTU.
+    if let Some(tun) = doc
+        .get_mut("proxy")
+        .and_then(|proxy| proxy.get_mut("tun"))
+        .and_then(Value::as_mapping_mut)
+    {
+        let mtu = tun.get(key("mtu")).and_then(Value::as_u64);
+        if !tun.contains_key(key("addresses")) && mtu.is_some_and(|mtu| mtu < 1280) {
+            tun.insert(
+                key("addresses"),
+                Value::Sequence(vec!["172.19.0.1/30".into()]),
+            );
         }
     }
 
@@ -847,7 +911,10 @@ route:
         assert!(!linux_tun.contains_key(&key("enable")));
         assert_eq!(linux_tun[&key("inbound")].as_str(), Some("mixed-in"));
         assert_eq!(linux_tun[&key("stack")].as_str(), Some("mixed"));
-        assert_eq!(linux_tun[&key("auto-redirect")].as_bool(), Some(true));
+        assert_eq!(
+            linux_tun[&key("linux")]["auto-redirect"].as_bool(),
+            Some(true)
+        );
         assert_eq!(linux_tun[&key("mtu")].as_u64(), Some(1400));
 
         let win_compiled = compile_profile_for_os(
@@ -861,8 +928,62 @@ route:
         let win_doc: Value = serde_yaml_ng::from_str(&win_compiled.yaml).unwrap();
         let win_tun = win_doc["proxy"]["tun"].as_mapping().unwrap();
         assert_eq!(win_tun[&key("stack")].as_str(), Some("smoltcp"));
-        assert!(!win_tun.contains_key(&key("auto-redirect")));
+        assert!(!win_tun.contains_key(&key("linux")));
         assert!(win_doc["config"]["updates"]["core"].is_null());
+    }
+
+    #[test]
+    fn writes_the_current_format_for_every_profile_version() {
+        let mut settings = AppSettings::default();
+        settings.tun_enabled = Some(true);
+        settings.config_overrides.tun_auto_redirect = Some(false);
+        settings.config_overrides.custom_yaml =
+            Some("proxy: {tun: {routing-mark: 7}}\nversion: 1\n".to_string());
+        let old = "    exclude-uid: [1]\n    auto-redirect: true\n";
+        let new = "    linux: {exclude-uid: [1], auto-redirect: true}\n";
+        for (version, options) in [("", old), ("version: 1\n", old), ("version: 2\n", new)] {
+            let raw = format!("{version}{SAMPLE_NATIVE}proxy:\n  tun:\n{options}");
+            let compiled =
+                compile_profile_for_os(&raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+            assert!(
+                compiled.yaml.starts_with("version: 2\n"),
+                "{}",
+                compiled.yaml
+            );
+            let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+            let tun = &doc["proxy"]["tun"];
+            let linux: Value = serde_yaml_ng::from_str(
+                "{exclude-uid: [1], auto-redirect: false, routing-mark: 7}",
+            )
+            .unwrap();
+            assert_eq!(tun["linux"], linux);
+            assert!(tun["routing-mark"].is_null());
+        }
+        // The core has to decide about versions that the app does not know.
+        let raw = format!("version: 3\n{SAMPLE_NATIVE}");
+        let compiled = compile_profile_for_os(
+            &raw,
+            &AppSettings::default(),
+            Path::new("/tmp/w"),
+            false,
+            false,
+        );
+        assert!(compiled.unwrap().yaml.starts_with("version: 3\n"));
+    }
+
+    #[test]
+    fn leaves_the_tun_addresses_to_the_core_unless_the_mtu_is_too_small_for_ipv6() {
+        for (mtu, wanted) in [(None, None), (Some(1200), Some("172.19.0.1/30"))] {
+            let mut settings = AppSettings::default();
+            settings.tun_enabled = Some(true);
+            settings.config_overrides.tun_mtu = mtu;
+            let compiled =
+                compile_profile_for_os(SAMPLE_NATIVE, &settings, Path::new("/tmp/w"), false, false)
+                    .unwrap();
+            let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+            let addresses = &doc["proxy"]["tun"]["addresses"];
+            assert_eq!(addresses.get(0).and_then(Value::as_str), wanted);
+        }
     }
 
     #[test]
@@ -943,7 +1064,7 @@ route:
     }
 
     #[test]
-    fn windows_tun_prunes_extra_ipv4_cidrs_and_strips_linux_only_keys() {
+    fn windows_tun_prunes_extra_ipv4_cidrs_and_moves_linux_only_keys() {
         let raw = r#"
 proxy:
   tun:
@@ -978,7 +1099,6 @@ outbounds:
         for forbidden in [
             "enable",
             "auto-redirect",
-            "auto-route-lan",
             "exclude-interface",
             "exclude-uid",
             "exclude-uid-range",
@@ -987,6 +1107,8 @@ outbounds:
         ] {
             assert!(!tun.contains_key(&key(forbidden)), "must strip {forbidden}");
         }
+        assert_eq!(tun[&key("auto-route-lan")].as_bool(), Some(true));
+        assert_eq!(tun[&key("linux")]["routing-mark"].as_u64(), Some(666));
         let addrs: Vec<&str> = tun[&key("addresses")]
             .as_sequence()
             .unwrap()
