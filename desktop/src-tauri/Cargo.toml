@@ -1,6 +1,6 @@
 [package]
 name = "calibox-desktop"
-version = "0.1.2"
+version = "0.1.3"
 description = "Cross-platform Tauri v2 desktop client for calibox-core"
 authors = ["calibox"]
 edition = "2021"
