@@ -68,7 +68,7 @@ internal object RuntimeOverridesControl {
         "stack" to "tun.stack",
         "mtu" to "tun.mtu",
         "auto_route" to "tun.auto-route",
-        "auto_redirect" to "tun.auto-redirect",
+        "auto_redirect" to "tun.linux.auto-redirect",
         "strict_route" to "tun.strict-route",
         "endpoint_independent_nat" to "tun.endpoint-independent-nat",
         "forward_icmp" to "tun.forward-icmp"
@@ -485,7 +485,7 @@ internal object RuntimeOverridesControl {
         "tun.stack" -> context.getString(R.string.core_tun_stack)
         "tun.mtu" -> "TUN MTU"
         "tun.auto-route" -> "TUN Auto Route"
-        "tun.auto-redirect" -> "TUN Auto Redirect"
+        "tun.linux.auto-redirect" -> "TUN Auto Redirect"
         "tun.strict-route" -> "TUN Strict Route"
         "tun.endpoint-independent-nat" -> "Endpoint-Independent NAT"
         "tun.forward-icmp" -> "Forward ICMP"
