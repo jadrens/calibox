@@ -375,6 +375,8 @@ object RegressionTests {
         check(v6.any { it.endsWith("/1") && java.net.InetAddress.getByName(it.substringBefore('/')) == java.net.InetAddress.getByName("::") } && v6.none { it.startsWith("fc") || it.startsWith("fe8") }, "ipv6 complement")
         check(Profiles.urlFromScan(" https://a/sub ") == "https://a/sub", "plain link scanned")
         check(Profiles.urlFromScan("clash://install-config?url=https%3A%2F%2Fa%2Fs%3Ft%3D1&name=x") == "https://a/s?t=1", "clash install link")
+        check(Profiles.isShareLinks(" vless://id@a:443#x \n\n# b\nSS://abc\n"), "share links")
+        check(!Profiles.isShareLinks("https://a/sub") && !Profiles.isShareLinks("proxies: []") && !Profiles.isShareLinks(""), "not share links")
         check(Profiles.urlFromScan("vmess://abc") == null && Profiles.urlFromScan("clash://install-config?url=file%3A%2F%2Fx") == null, "unsupported codes")
     }
 

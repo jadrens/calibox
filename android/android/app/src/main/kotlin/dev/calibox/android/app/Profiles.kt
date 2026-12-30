@@ -103,6 +103,16 @@ internal class Profiles {
     }
 
     companion object {
+        /** Whether the text is a list of nodes such as vless://…, which the core reads.  */
+        fun isShareLinks(text: String): Boolean {
+            val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+            return lines.isNotEmpty() && lines.all { SHARE_LINK.containsMatchIn(it) }
+        }
+
+        private val SHARE_LINK = Regex(
+            "^(vless|hysteria2|hy2|tuic|anytls|ss|naive\\+https|naive\\+quic|sudoku|tsudoku|tsubasa)://.", RegexOption.IGNORE_CASE
+        )
+
         /** The subscription URL in a scanned code: a plain http(s) link or clash://install-config?url=…  */
         fun urlFromScan(text: String): String? {
             val value = text.trim()

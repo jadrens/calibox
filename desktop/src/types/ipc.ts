@@ -235,6 +235,12 @@ export interface DownloadProxyConfig {
   customUrl?: string | null;
 }
 
+export interface AddedNodes {
+  nodes: string[];
+  group: string | null;
+  warnings: string[];
+}
+
 export interface ProfileMeta {
   id: string;
   name: string;

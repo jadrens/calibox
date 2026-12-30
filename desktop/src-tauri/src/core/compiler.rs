@@ -61,7 +61,26 @@ pub fn default_tun_stack_for_os(is_windows: bool) -> &'static str {
     }
 }
 
+/// Whether the first line is a share link such as `vless://`.
+fn holds_share_links(raw_content: &str) -> bool {
+    raw_content
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .and_then(|line| line.split_once("://"))
+        .is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'+')
+        })
+}
+
 pub fn needs_profile_conversion(raw_content: &str) -> bool {
+    if holds_share_links(raw_content) {
+        return true;
+    }
     let Ok(Value::Mapping(map)) = serde_yaml_ng::from_str::<Value>(raw_content) else {
         return false;
     };
@@ -1053,6 +1072,10 @@ route:
 
     #[test]
     fn detects_clash_xray_and_singbox_schemas() {
+        assert!(needs_profile_conversion(
+            "\n# nodes\nvless://id@192.0.2.1:443#a\n"
+        ));
+        assert!(!needs_profile_conversion("url: vless://id@192.0.2.1:443\n"));
         assert!(needs_profile_conversion("proxies:\n  - name: a\n"));
         assert!(needs_profile_conversion(
             r#"{"inbounds":[],"outbounds":[{"protocol":"vless"}],"routing":{}}"#

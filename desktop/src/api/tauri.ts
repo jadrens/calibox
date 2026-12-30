@@ -24,6 +24,7 @@ import {
   type NodeHealthSnapshot,
   type OutboundIpInfo,
   type PlatformInfo,
+  type AddedNodes,
   type ProfileMeta,
   type ProfileProgressEvent,
   type ResourceFileInfo,
@@ -84,6 +85,8 @@ export const tauriApi = {
   readProfileYaml: (id: string) => invoke<string>('read_profile_yaml', { id }),
   writeProfileYaml: (id: string, yamlContent: string) =>
     invoke<ProfileMeta>('write_profile_yaml', { id, yamlContent }),
+  addProfileNodes: (id: string, links: string) =>
+    invoke<AddedNodes>('add_profile_nodes', { id, links }),
   duplicateProfile: (id: string, newName?: string) =>
     invoke<ProfileMeta>('duplicate_profile', { id, newName: newName ?? null }),
   exportProfileYaml: (id: string) => invoke<boolean>('export_profile_yaml', { id }),
