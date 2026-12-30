@@ -673,6 +673,41 @@ object VpnCore {
         }
     }
 
+    class AddedNodes(val yaml: ByteArray, val count: Int, val group: String, val warnings: List<String>)
+
+    /**
+     * The content of `store` with the nodes of the share links added by the kernel, which drops
+     * its comments. Nothing is saved yet.
+     */
+    @Throws(IOException::class)
+    fun addNodes(context: Context, store: File, links: String): AddedNodes {
+        val dir = dir(context)
+        if (!dir.isDirectory() && !dir.mkdirs()) throw IOException(Lang.text(R.string.err_stage_dir))
+        val input = File(dir, "nodes.${System.nanoTime()}.txt")
+        val output = File(input.path + ".yaml")
+        try {
+            write(input, links)
+            val text = try {
+                exec(
+                    context, CHECK_SECONDS, kernel(context).getAbsolutePath(), "add-nodes", "--json",
+                    "-o", output.getAbsolutePath(), store.getAbsolutePath(), input.getAbsolutePath()
+                )
+            } catch (e: ExecException) {
+                throw IOException(tail(e.output, 8).removePrefix("Error: "), e)
+            }
+            val json = JSONObject(text.lines().last { it.startsWith("{") })
+            val warnings = json.getJSONArray("warnings")
+            return AddedNodes(
+                output.readBytes(), json.getJSONArray("nodes").length(),
+                if (json.isNull("group")) "" else json.getString("group"),
+                List(warnings.length()) { warnings.getString(it) }
+            )
+        } finally {
+            input.delete()
+            output.delete()
+        }
+    }
+
     /**
      * Puts a saved profile in use without running the full kernel check again: it was checked
      * when it was saved. It is still adapted for the current mode first, so a profile the

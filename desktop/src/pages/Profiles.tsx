@@ -3,6 +3,7 @@ import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
+import { AddNodesDialog } from '~/components/AddNodes';
 import { Button, Empty, Field, Menu, type MenuState, Modal, Page, Segmented, Switch, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { askConfirm, attempt, notify, profilesAtom, refreshAll } from '~/store/app';
@@ -86,7 +87,7 @@ function SubscriptionDialog({ profile, first, onClose }: { profile?: ProfileMeta
           </Field>
         )}
         {!link && !profile && (
-          <Field label={t('Content; Clash, Xray and sing-box are converted')}>
+          <Field label={t('Content; share links, Clash, Xray and sing-box are converted')}>
             <textarea className="input" style={{ height: 220 }} value={text} onChange={(e) => setText(e.target.value)} />
           </Field>
         )}
@@ -225,6 +226,7 @@ export function ProfilesPage() {
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState<ProfileMeta | null>(null);
   const [editing, setEditing] = useState<ProfileMeta | null>(null);
+  const [addingNodes, setAddingNodes] = useState<ProfileMeta | null>(null);
   const [preview, setPreview] = useState<CompiledProfilePreview | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
 
@@ -262,6 +264,7 @@ export function ProfilesPage() {
       x: e.clientX,
       y: e.clientY,
       items: [
+        { label: t('Add nodes from links'), run: () => setAddingNodes(p) },
         { label: t('Edit content'), run: () => setEditing(p) },
         {
           label: p.source === 'subscription' ? t('Edit name and link') : t('Rename'),
@@ -396,6 +399,7 @@ export function ProfilesPage() {
         />
       )}
       {editing && <Editor key="editor" profile={editing} onClose={() => setEditing(null)} />}
+      {addingNodes && <AddNodesDialog key="nodes" profile={addingNodes} onClose={() => setAddingNodes(null)} />}
       {preview && <Preview key="preview" preview={preview} onClose={() => setPreview(null)} />}
       </AnimatePresence>
     </Page>

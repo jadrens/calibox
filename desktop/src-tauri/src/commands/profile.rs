@@ -7,7 +7,7 @@ use crate::core::manager;
 use crate::error::{AppError, AppResult};
 use crate::profile::{download, store};
 use crate::state::{
-    AppState, CompiledProfilePreview, ControllerSource, CreateSubscriptionProfileInput,
+    AddedNodes, AppState, CompiledProfilePreview, ControllerSource, CreateSubscriptionProfileInput,
     DeepLinkImportPayload, ImportLocalProfileInput, ProfileMeta, ProfileSourceKind,
     UpdateProfileInput,
 };
@@ -402,24 +402,32 @@ pub async fn read_profile_yaml(state: State<'_, AppState>, id: String) -> AppRes
     store::read_profile_yaml(&state.paths, &id).await
 }
 
-#[tauri::command]
-pub async fn write_profile_yaml(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    yaml_content: String,
+/// Checks and saves new content. With `replaces`, only if the profile still has that content.
+async fn save_profile_yaml(
+    app: &AppHandle,
+    state: &AppState,
+    id: &str,
+    yaml_content: &str,
+    replaces: Option<&str>,
 ) -> AppResult<ProfileMeta> {
-    store::validate_profile_id(&id)?;
-    manager::validate_profile_yaml(&app, &state, &yaml_content).await?;
+    store::validate_profile_id(id)?;
+    manager::validate_profile_yaml(app, state, yaml_content).await?;
 
     let updated = {
         let _guard = state.profile_lock.lock().await;
+        if replaces.is_some()
+            && replaces != Some(store::read_profile_yaml(&state.paths, id).await?.as_str())
+        {
+            return Err(AppError::Profile(
+                "The profile has just changed, try again".to_string(),
+            ));
+        }
         let mut list = store::list_profiles(&state.paths).await?;
         let idx = list
             .iter()
             .position(|p| p.id == id)
             .ok_or_else(|| AppError::Profile(format!("Profile not found: {id}")))?;
-        let byte_size = store::write_profile_file_atomic(&state.paths, &id, &yaml_content).await?;
+        let byte_size = store::write_profile_file_atomic(&state.paths, id, yaml_content).await?;
         list[idx].updated_at = Utc::now().to_rfc3339();
         list[idx].byte_size = byte_size;
         let updated = list[idx].clone();
@@ -428,9 +436,35 @@ pub async fn write_profile_yaml(
     };
 
     if updated.active {
-        let _ = manager::reload_core_config(&app, &state).await;
+        let _ = manager::reload_core_config(app, state).await;
     }
     Ok(updated)
+}
+
+#[tauri::command]
+pub async fn write_profile_yaml(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    yaml_content: String,
+) -> AppResult<ProfileMeta> {
+    save_profile_yaml(&app, &state, &id, &yaml_content, None).await
+}
+
+#[tauri::command]
+pub async fn add_profile_nodes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    links: String,
+) -> AppResult<AddedNodes> {
+    let before = {
+        let _guard = state.profile_lock.lock().await;
+        store::read_profile_yaml(&state.paths, &id).await?
+    };
+    let (yaml, added) = manager::add_nodes_to_yaml(&state, &before, &links).await?;
+    save_profile_yaml(&app, &state, &id, &yaml, Some(&before)).await?;
+    Ok(added)
 }
 
 #[tauri::command]

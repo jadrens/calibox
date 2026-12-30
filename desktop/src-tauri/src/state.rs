@@ -484,6 +484,15 @@ pub struct DownloadProxyConfig {
     pub custom_url: Option<String>,
 }
 
+/// What `calibox-core add-nodes` prints.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddedNodes {
+    pub nodes: Vec<String>,
+    /// The group that the nodes joined, if there is one.
+    pub group: Option<String>,
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileMeta {

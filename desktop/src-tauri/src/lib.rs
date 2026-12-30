@@ -441,6 +441,7 @@ pub fn run() {
             commands::profile::delete_profile,
             commands::profile::read_profile_yaml,
             commands::profile::write_profile_yaml,
+            commands::profile::add_profile_nodes,
             commands::profile::duplicate_profile,
             commands::profile::export_profile_yaml,
             commands::profile::preview_compiled_profile,

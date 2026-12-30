@@ -58,6 +58,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
     private var empty: TextView? = null
     private var importButton: TextView? = null
     private var addButton: TextView? = null
+    private var nodesButton: TextView? = null
     private var progressPanel: LinearLayout? = null
     private var progressStage: TextView? = null
     private var progressBytes: TextView? = null
@@ -131,6 +132,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
     private fun bindButtons() {
         Ui.setEnabled(checkNotNull(importButton), !busy && kernelReady)
         Ui.setEnabled(checkNotNull(addButton), !busy && kernelReady)
+        Ui.setEnabled(checkNotNull(nodesButton), !busy && kernelReady)
     }
 
     private fun profileLog(line: String?) {
@@ -167,6 +169,9 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         addButton = Ui.button(a, a.getString(R.string.profiles_add_url), true)
         addButton!!.setOnClickListener(View.OnClickListener { v: View? -> edit(null, null) })
         card.addView(Ui.buttonRow(a, importButton, addButton), Ui.margins(Ui.matchWidth(), a, 0f, 12f, 0f, 0f))
+        nodesButton = Ui.button(a, a.getString(R.string.profiles_nodes), false)
+        nodesButton!!.setOnClickListener { pasteNodes("") }
+        card.addView(nodesButton, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
         profileLog = Ui.logView(a)
         card.addView(profileLog, Ui.margins(Ui.matchWidth(), a, 0f, 8f, 0f, 0f))
         bindList()
@@ -435,6 +440,10 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
 
     /** A scanned subscription opens the add dialog filled in, so it is checked before saving.  */
     fun scanned(text: String) {
+        if (Profiles.isShareLinks(text)) {
+            pasteNodes(text)
+            return
+        }
         val url = Profiles.urlFromScan(text)
         if (url == null) {
             activity.toast(activity.getString(R.string.profiles_scan_unsupported))
@@ -445,6 +454,98 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         draft.name = ""
         draft.url = url
         edit(null, draft)
+    }
+
+    /**
+     * Adds nodes from share links to the profile in use, or makes them the first profile. The
+     * kernel writes the profile anew, so the dialog says each time that its comments are lost.
+     */
+    private fun pasteNodes(links: String) {
+        if (busy || !kernelReady) return
+        val a = activity
+        val target = profiles.active()
+        val form = Ui.vertical(a)
+        val pad = Ui.dp(a, 22f)
+        form.setPadding(pad, Ui.dp(a, 8f), pad, 0)
+        form.addView(Ui.label(a, a.getString(R.string.profiles_nodes_label)))
+        val text = Ui.input(a, "vless://…", false)
+        text.setSingleLine(false)
+        text.setInputType(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        )
+        text.setMinLines(4)
+        text.setMaxLines(10)
+        text.setGravity(Gravity.TOP or Gravity.START)
+        text.setTypeface(Typeface.MONOSPACE)
+        text.setText(links)
+        form.addView(text, Ui.matchWidth())
+        if (target != null) {
+            var warning = a.getString(R.string.profiles_nodes_comments)
+            if (target.remote()) warning += "\n" + a.getString(R.string.profiles_nodes_subscription)
+            val hint = Ui.text(a, warning, 13f, R.color.app_warn)
+            hint.setPadding(0, Ui.dp(a, 8f), 0, Ui.dp(a, 8f))
+            form.addView(hint)
+        }
+        val scroll = ScrollView(a)
+        scroll.addView(form)
+        val dialog = AlertDialog.Builder(a)
+            .setTitle(if (target == null) a.getString(R.string.profiles_nodes) else a.getString(R.string.profiles_nodes_title, target.name))
+            .setView(scroll)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.profiles_nodes_add, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = text.getText().toString()
+                if (Profiles.isShareLinks(value)) {
+                    dialog.dismiss()
+                    if (target == null) importNodes(value) else addNodes(target, value)
+                } else {
+                    a.toast(a.getString(R.string.profiles_nodes_needed))
+                }
+            }
+        }
+        a.track(dialog, null)
+        dialog.show()
+    }
+
+    private fun addNodes(entry: Profiles.Entry, links: String) {
+        val store = ProfileStore.file(activity, entry.id)
+        val override = ProfileStore.overrideFile(activity, entry.id).takeIf { it.isFile() }
+        var added: VpnCore.AddedNodes? = null
+        runInstall(
+            activity.getString(R.string.profiles_nodes_title, entry.name), R.string.profile_stage_checking,
+            Installer { vpn: Boolean, progress: Progress? ->
+                val result = VpnCore.addNodes(activity, store, links)
+                added = result
+                result.warnings.forEach { profileLog(it) }
+                checked(store, override, true, ProfileSource { result.yaml.inputStream() }).run(vpn, progress)
+            }, true, Runnable {
+                val result = added ?: return@Runnable
+                entry.updated = System.currentTimeMillis()
+                save()
+                activity.toast(
+                    if (result.group.isEmpty()) activity.getString(R.string.profiles_nodes_added, result.count)
+                    else activity.getString(R.string.profiles_nodes_added_group, result.count, result.group)
+                )
+            }, Runnable { pasteNodes(links) }
+        )
+    }
+
+    private fun importNodes(links: String) {
+        val entry = Profiles.Entry()
+        entry.id = profiles.newId()
+        entry.name = profiles.uniqueName(activity.getString(R.string.profiles_default_name))
+        runInstall(
+            activity.getString(R.string.profiles_nodes), R.string.profile_stage_checking,
+            checked(ProfileStore.file(activity, entry.id), null, true, ProfileSource { links.byteInputStream() }),
+            true, Runnable {
+                entry.updated = System.currentTimeMillis()
+                profiles.list.add(entry)
+                profiles.active = entry.id
+                save()
+            }, Runnable { pasteNodes(links) }
+        )
     }
 
     @Suppress("deprecation")

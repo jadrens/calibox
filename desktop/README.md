@@ -7,7 +7,7 @@ Cross-platform desktop client for **`calibox-core`** on **Windows** and **Linux*
 - **Sidebar**: Start, stop and retry, system proxy, TUN and `Rule` / `Global` / `Direct` stay visible on every page. If the core fails to start or exits unexpectedly after automatic retry attempts, Home shows the reason and you can retry right away.
 - **Home**: Live traffic, policy groups, runtime notices, exit IP and connectivity check, proxy addresses.
 - **Nodes**: Expandable group cards in two columns, node tiles with flags, `[tag]` group drawers, `{tag}` relay folding, latency tests, per-node front hops.
-- **Profiles**: Subscriptions with scheduled updates, local files, automatic Clash / Xray / sing-box conversion, validation, preview of the compiled profile with secrets removed, and `calibox://`, `clash://`, `flclash://` links that ask before importing.
+- **Profiles**: Subscriptions with scheduled updates, local files, automatic Clash / Xray / sing-box conversion, nodes from pasted share links such as `vless://` (this removes the comments of the profile), validation, preview of the compiled profile with secrets removed, and `calibox://`, `clash://`, `flclash://` links that ask before importing.
 - **Connections, Rules, Logs, Statistics**: Sortable live connections, active and added route rules, DNS query, live and file logs (with automatic 10 MiB live rotation), traffic by node, app, domain, inbound and user.
 - **Capture**: HTTP/HTTPS capture and decryption, rewrite rules, root CA.
 - **Settings**: Language, silent login autostart to the tray, system proxy (address and port, or PAC), TUN, core options, geodata, local and WebDAV backup, theme.

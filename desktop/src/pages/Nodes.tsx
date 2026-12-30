@@ -1,9 +1,10 @@
 import { useAtom, useAtomValue } from 'jotai';
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Folder, Link, PinOff, SlidersHorizontal, Zap } from 'lucide-react';
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Folder, Link, PinOff, Plus, SlidersHorizontal, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCore } from '~/app/useCore';
 import { type Nodes, useNodes } from '~/app/useNodes';
+import { AddNodesDialog } from '~/components/AddNodes';
 import { DialerDialog, DialersDialog, isChained } from '~/components/Dialers';
 import { NodeDisplay } from '~/components/NodeDisplay';
 import { NodeGrid } from '~/components/NodeGrid';
@@ -11,7 +12,7 @@ import { NodeName } from '~/components/NodeName';
 import { TypeLabel } from '~/components/TypeLabel';
 import { Button, CoreStopped, Empty, Modal, Page, SearchBox, Spinner, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { foldRelayNodesAtom } from '~/store/app';
+import { foldRelayNodesAtom, profilesAtom } from '~/store/app';
 import { hideFailedAtom, nodeSortAtom, openGroupsAtom } from '~/store/nodes';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import { delayColor, formatDelayText, resolveDelay } from '~/utils/format';
@@ -209,8 +210,9 @@ export function NodesPage() {
   const [opened, setOpened] = useAtom(openGroupsAtom);
   const [flipped, setFlipped] = useState<string[]>([]);
   const [search, setSearch] = useState('');
-  const [dialog, setDialog] = useState<'hops' | 'display' | null>(null);
+  const [dialog, setDialog] = useState<'hops' | 'display' | 'add' | null>(null);
   const [editing, setEditing] = useState<DialerInfo | null>(null);
+  const profile = useAtomValue(profilesAtom)?.find((p) => p.active);
   const query = search.trim();
   const queryRef = useRef(query);
   queryRef.current = query;
@@ -311,6 +313,11 @@ export function NodesPage() {
               {hopCount > 0 && <span className="num">{hopCount}</span>}
             </Button>
           )}
+          {profile && (
+            <Button icon={t('Add nodes from links')} onClick={() => setDialog('add')}>
+              <Plus size={17} />
+            </Button>
+          )}
           <Button icon={t('Test all groups')} disabled={testing} onClick={() => void nodes.testAll(names)}>
             {testing ? <Spinner /> : <Zap size={17} />}
           </Button>
@@ -383,6 +390,7 @@ export function NodesPage() {
       </div>
       <AnimatePresence>
         {dialog === 'hops' && <DialersDialog dialers={dialers} onClose={() => setDialog(null)} onEdit={setEditing} />}
+        {dialog === 'add' && profile && <AddNodesDialog profile={profile} onClose={() => setDialog(null)} />}
         {dialog === 'display' && (
           <Modal title={t('Display settings')} onClose={() => setDialog(null)}>
             <NodeDisplay />

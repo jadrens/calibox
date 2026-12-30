@@ -25,8 +25,8 @@ use crate::platform;
 use crate::profile::store as profile_store;
 use crate::settings::write_private_file_sync;
 use crate::state::{
-    AppState, ControllerConfig, ControllerSource, CoreRunState, CoreStatus, CoreStatusEvent,
-    CoreUpdate, GeodataDownload, LogTailResult, TunPrivilegeRequest,
+    AddedNodes, AppState, ControllerConfig, ControllerSource, CoreRunState, CoreStatus,
+    CoreStatusEvent, CoreUpdate, GeodataDownload, LogTailResult, TunPrivilegeRequest,
 };
 
 const MAX_LOG_SIZE_BYTES: u64 = 10 * 1024 * 1024;
@@ -406,6 +406,57 @@ pub async fn convert_profile_if_needed(state: &AppState, raw_content: &str) -> A
 
     let _ = tokio::fs::remove_file(&in_path).await;
     let _ = tokio::fs::remove_file(&out_path).await;
+    result
+}
+
+/// Adds the nodes of share links with `calibox-core add-nodes`, which drops the comments.
+pub async fn add_nodes_to_yaml(
+    state: &AppState,
+    yaml: &str,
+    links: &str,
+) -> AppResult<(String, AddedNodes)> {
+    let custom_path = state.settings.lock().await.core_binary_path.clone();
+    let tmp_dir = state.paths.work_dir.join("tmp");
+    let id = Uuid::new_v4();
+    let path = |name: &str| tmp_dir.join(format!("nodes-{name}-{id}.tmp"));
+    let (config, links_file, out) = (path("config"), path("links"), path("out"));
+    let files = [
+        (config.clone(), yaml.to_string()),
+        (links_file.clone(), links.to_string()),
+    ];
+    let binary = tokio::task::spawn_blocking(move || -> AppResult<PathBuf> {
+        let binary = resolve_binary_for_state(custom_path.as_deref()).map_err(AppError::Core)?;
+        std::fs::create_dir_all(&tmp_dir)?;
+        for (path, text) in &files {
+            write_private_file_sync(path, text.as_bytes())?;
+        }
+        Ok(binary)
+    })
+    .await
+    .map_err(|e| AppError::Core(format!("Adding nodes failed: {e}")))?;
+
+    let result = async {
+        let mut cmd = AsyncCommand::new(binary?);
+        cmd.args(["add-nodes", "--json", "-o"])
+            .args([&out, &config, &links_file]);
+        platform::configure_tokio_command(&mut cmd);
+        let output = cmd.output().await?;
+        if !output.status.success() {
+            return Err(AppError::Core(check_error_detail(
+                &String::from_utf8_lossy(&output.stderr),
+                "",
+            )));
+        }
+        // The core may write log lines before the result.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let json = stdout.lines().rfind(|line| line.starts_with('{'));
+        let added = serde_json::from_str(json.unwrap_or_default())?;
+        Ok((tokio::fs::read_to_string(&out).await?, added))
+    }
+    .await;
+    for file in [&config, &links_file, &out] {
+        let _ = tokio::fs::remove_file(file).await;
+    }
     result
 }
 
@@ -3003,5 +3054,50 @@ mod check_tests {
         assert_eq!(attempts4.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn adds_nodes_with_the_core_and_leaves_no_files() {
+        use super::*;
+        use crate::state::{AppPaths, AppSettings};
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("calibox-nodes-{}", Uuid::new_v4()));
+        let paths = AppPaths {
+            config_dir: root.join("cfg"),
+            data_dir: root.join("data"),
+            profiles_dir: root.join("data/profiles"),
+            work_dir: root.join("data/work"),
+        };
+        std::fs::create_dir_all(&root).unwrap();
+        let core = root.join("calibox-core");
+        std::fs::write(
+            &core,
+            "#!/bin/sh\n\
+             case \"$(cat \"$6\")\" in bad*) echo 'Error: no share links found' >&2; exit 1;; esac\n\
+             cat \"$5\" \"$6\" > \"$4\"\n\
+             echo 'INFO a log line'\n\
+             echo '{\"group\":\"Main\",\"nodes\":[\"a\"],\"warnings\":[]}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = AppSettings {
+            core_binary_path: Some(core.to_string_lossy().into_owned()),
+            ..AppSettings::default()
+        };
+        let state = AppState::new(paths, settings);
+        let (yaml, added) = add_nodes_to_yaml(&state, "a: 1\n", "vless://x\n")
+            .await
+            .unwrap();
+        assert_eq!(yaml, "a: 1\nvless://x\n");
+        assert_eq!(added.nodes, ["a"]);
+        assert_eq!(added.group.as_deref(), Some("Main"));
+        let error = add_nodes_to_yaml(&state, "a: 1\n", "bad")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("no share links found"));
+        let left = std::fs::read_dir(state.paths.work_dir.join("tmp")).unwrap();
+        assert_eq!(left.count(), 0);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
