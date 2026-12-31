@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { apiConfigAtom, attempt } from '~/store/app';
+import { apiConfigAtom, attempt, notify } from '~/store/app';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import type { NodeHealthSummary } from '~/types/ipc';
 import { orderProxyGroups } from '~/utils/format';
@@ -25,6 +25,12 @@ export function useNodes() {
   const [health, setHealth] = useState<Record<string, NodeHealthSummary>>({});
   const [networkFingerprint, setNetworkFingerprint] = useState('');
   const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set());
+  /** Why there is nothing to show yet. */
+  const [error, setError] = useState<string | null>(null);
+  /** How many of the groups are tested, while all are. */
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const shown = useRef(false);
+  shown.current = proxies !== null;
   const inflight = useRef<Promise<void> | null>(null);
   const queued = useRef(false);
 
@@ -80,15 +86,21 @@ export function useNodes() {
     if (!running) {
       coalescer.cancel();
       setProxies((prev) => (prev === null ? prev : null));
+      setError(null);
       setDialers((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       setTesting((prev) => (prev.size === 0 ? prev : new Set()));
       return;
     }
-    await attempt(async () => {
+    try {
       const [p, d] = await Promise.all([caliboxApi.getProxies(api), caliboxApi.getDialers(api).catch(() => ({ dialers: {} }))]);
       setProxies((prev) => reconcileProxies(prev, p.proxies ?? {}));
       setDialers((prev) => reconcileDialers(prev, d.dialers ?? {}));
-    });
+      setError(null);
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (shown.current) notify(text, 'error');
+      else setError(text);
+    }
     void syncHealth();
   }, [api, coalescer, running, syncHealth]);
   useEffect(() => void load(), [load]);
@@ -170,14 +182,17 @@ export function useNodes() {
     async (names: string[]) => {
       coalescer.hold();
       const queue = [...names];
+      setProgress({ done: 0, total: names.length });
       const worker = async () => {
         for (let name = queue.shift(); name; name = queue.shift()) {
           await testGroup(name);
+          setProgress((prev) => prev && { ...prev, done: prev.done + 1 });
         }
       };
       try {
         await Promise.all([worker(), worker(), worker()]);
       } finally {
+        setProgress(null);
         await coalescer.release();
       }
     },
@@ -207,6 +222,8 @@ export function useNodes() {
       health,
       networkFingerprint,
       testing,
+      error,
+      progress,
       load,
       groups,
       testGroup,
@@ -215,7 +232,7 @@ export function useNodes() {
       unpin,
       select,
     }),
-    [proxies, dialers, health, networkFingerprint, testing, load, groups, testGroup, testAll, testNode, unpin, select],
+    [proxies, dialers, health, networkFingerprint, testing, error, progress, load, groups, testGroup, testAll, testNode, unpin, select],
   );
 }
 

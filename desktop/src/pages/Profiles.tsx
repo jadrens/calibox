@@ -4,7 +4,7 @@ import { AnimatePresence } from 'motion/react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { AddNodesDialog } from '~/components/AddNodes';
-import { Button, Empty, Field, Menu, type MenuState, Modal, Page, Segmented, Switch, Tag } from '~/components/ui';
+import { Button, Empty, Field, Loading, Menu, type MenuState, Modal, Page, Segmented, Switch, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { askConfirm, attempt, notify, profilesAtom, refreshAll } from '~/store/app';
 import type { CompiledProfilePreview, ProfileMeta } from '~/types/ipc';
@@ -58,7 +58,7 @@ function SubscriptionDialog({ profile, first, onClose }: { profile?: ProfileMeta
           <Button disabled={busy} onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button kind="primary" disabled={busy || (link ? !url.trim() : !profile && !text.trim())} onClick={() => void submit()}>
+          <Button kind="primary" busy={busy} disabled={link ? !url.trim() : !profile && !text.trim()} onClick={() => void submit()}>
             {busy ? t('Please wait…') : profile ? t('Save') : t('Add')}
           </Button>
         </>
@@ -304,7 +304,7 @@ export function ProfilesPage() {
       tools={
         <>
           {stageText && <span className="muted">{stageText}</span>}
-          <Button disabled={busy === 'file'} onClick={() => void run('file', () => importFile(profiles?.length === 0))}>
+          <Button busy={busy === 'file'} onClick={() => void run('file', () => importFile(profiles?.length === 0))}>
             {t('Open file')}
           </Button>
           <Button kind="primary" onClick={() => setAdding(true)}>
@@ -314,6 +314,7 @@ export function ProfilesPage() {
         </>
       }
     >
+      {!profiles && <Loading rows={3} tall />}
       {profiles?.length === 0 && (
         <Empty title={t('No profiles yet')} hint={t('Add a subscription link or open a file.')} />
       )}
@@ -330,7 +331,7 @@ export function ProfilesPage() {
               aria-checked={p.active}
               aria-label={t('Use {0}', p.name)}
               disabled={busy !== null}
-              onClick={() => !p.active && void run(p.id, () => tauriApi.activateProfile(p.id), t('Profile switched'))}
+              onClick={() => !p.active && void run(`use ${p.id}`, () => tauriApi.activateProfile(p.id), t('Profile switched'))}
             />
             <div className="clip">
               <b className="clip" title={p.name}>
@@ -362,8 +363,9 @@ export function ProfilesPage() {
               ) : (
                 <Button
                   small
+                  busy={busy === `use ${p.id}`}
                   disabled={busy !== null}
-                  onClick={() => void run(p.id, () => tauriApi.activateProfile(p.id), t('Profile switched'))}
+                  onClick={() => void run(`use ${p.id}`, () => tauriApi.activateProfile(p.id), t('Profile switched'))}
                 >
                   {t('Use')}
                 </Button>
@@ -372,8 +374,9 @@ export function ProfilesPage() {
                 <Button
                   small
                   icon={t('Update subscription')}
+                  busy={busy === `update ${p.id}`}
                   disabled={busy !== null}
-                  onClick={() => void run(p.id, () => tauriApi.refreshProfileSubscription(p.id), t('Subscription updated'))}
+                  onClick={() => void run(`update ${p.id}`, () => tauriApi.refreshProfileSubscription(p.id), t('Subscription updated'))}
                 >
                   <RefreshCw size={13} />
                 </Button>

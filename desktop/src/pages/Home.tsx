@@ -1,12 +1,14 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
-import { AnimatePresence } from 'motion/react';
-import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
+import { animate, AnimatePresence } from 'motion/react';
+import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
+import { motionReduced, SLOW } from '~/app/motion';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
-import { Button, GeodataProgressView, Page, Select, Spinner } from '~/components/ui';
+import { Delay } from '~/components/NodeGrid';
+import { Button, GeodataProgressView, Loading, LoadFailed, Page, Select, Swap } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
@@ -26,7 +28,6 @@ import type { ConnectivityTargetResult, OutboundIpInfo } from '~/types/ipc';
 import {
   delayColor,
   formatBytes,
-  formatDelayText,
   formatHumanWarning,
   formatSpeedParts,
   isPlaintextHttpUrl,
@@ -110,7 +111,7 @@ function FirstRun() {
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
-        <Button kind="primary" type="submit" disabled={busy || !/^https?:\/\/.+/.test(url.trim())}>
+        <Button kind="primary" type="submit" busy={busy} disabled={!/^https?:\/\/.+/.test(url.trim())}>
           {busy ? t('Importing…') : t('Import and start')}
         </Button>
       </form>
@@ -139,7 +140,7 @@ export function NotRunning() {
   const failed = status.state === 'error';
   const starting = busy || (!failed && geodata !== null);
   return (
-    <div className="start">
+    <div className="start" key={failed ? 'failed' : 'ready'}>
       <h1>
         {failed
           ? t('It did not start')
@@ -160,7 +161,7 @@ export function NotRunning() {
         </p>
       )}
       <div className="row wrap">
-        <Button kind="primary" disabled={starting} onClick={() => void start()}>
+        <Button kind="primary" busy={starting} onClick={() => void start()}>
           {starting ? t('Please wait…') : failed ? t('Retry') : t('Start')}
         </Button>
         {failed && (
@@ -200,11 +201,38 @@ function Warnings() {
         </p>
       ))}
       {canAuthorize && !tun.privilegeReady && list.some((w) => w.canAuthorize) && (
-        <Button small disabled={busy} style={{ marginTop: 10 }} onClick={() => void authorize()}>
+        <Button small busy={busy} style={{ marginTop: 10 }} onClick={() => void authorize()}>
           {t('Authorize')}
         </Button>
       )}
     </details>
+  );
+}
+
+/** Counts to the next speed. It writes the text itself, so React has nothing to do between two samples. */
+function Speed({ value }: { value: number }) {
+  const number = useRef<HTMLSpanElement>(null);
+  const unit = useRef<HTMLSpanElement>(null);
+  const now = useRef(value);
+  const [first] = useState(() => formatSpeedParts(value));
+  useEffect(() => {
+    const show = (v: number) => {
+      now.current = v;
+      const parts = formatSpeedParts(v);
+      if (number.current) number.current.textContent = parts.value;
+      if (unit.current) unit.current.textContent = parts.unit;
+    };
+    if (motionReduced() || now.current === value) return show(value);
+    const count = animate(now.current, value, { duration: SLOW, ease: 'easeOut', onUpdate: show });
+    return () => count.stop();
+  }, [value]);
+  return (
+    <b>
+      <span ref={number} className="speed-value">
+        {first.value}
+      </span>
+      <span ref={unit}>{first.unit}</span>
+    </b>
   );
 }
 
@@ -213,8 +241,6 @@ function Speeds() {
   const history = useAtomValue(trafficHistoryAtom);
   const memory = useAtomValue(memorySampleAtom);
   const last = history[history.length - 1];
-  const down = formatSpeedParts(last?.down ?? 0);
-  const up = formatSpeedParts(last?.up ?? 0);
   return (
     <div className="speeds">
       <div className="speed">
@@ -222,20 +248,14 @@ function Speeds() {
           <i style={{ background: 'var(--download)' }} />
           {t('Download')}
         </small>
-        <b>
-          {down.value}
-          <span>{down.unit}</span>
-        </b>
+        <Speed value={last?.down ?? 0} />
       </div>
       <div className="speed">
         <small>
           <i style={{ background: 'var(--upload)' }} />
           {t('Upload')}
         </small>
-        <b>
-          {up.value}
-          <span>{up.unit}</span>
-        </b>
+        <Speed value={last?.up ?? 0} />
       </div>
       <div className="facts num">
         <div>
@@ -268,6 +288,7 @@ function QuickGroups() {
   return (
     <section className="card">
       <div className="subhead">{t('Groups')}</div>
+      {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       {nodes.groups.map((g) => {
         const delay = resolveDelay(proxies, g.name);
@@ -288,9 +309,11 @@ function QuickGroups() {
             <span className="clip">
               <NodeName name={parseGroupName(g.name).displayName} group />
             </span>
-            <span className="clip muted">{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</span>
+            <span className="muted">
+              <Swap id={g.now ?? ''}>{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</Swap>
+            </span>
             <span className="num" style={{ color: delayColor(delay) }}>
-              {busy ? <Spinner /> : formatDelayText(delay, t)}
+              <Delay busy={busy} delay={delay} />
             </span>
             <ChevronRight size={16} className="muted" />
           </button>
@@ -331,8 +354,8 @@ function NetworkFacts() {
       <section className="card">
         <div className="subhead">
           {t('Connectivity')}
-          <Button small disabled={busy} onClick={() => void check()}>
-            <RefreshCw size={13} />
+          <Button small busy={busy} onClick={() => void check()}>
+            {!busy && <RefreshCw size={13} />}
             {busy ? t('Checking…') : t('Check')}
           </Button>
         </div>

@@ -80,7 +80,7 @@ export function TunDialog() {
               {t('Turn TUN off and start')}
             </Button>
           )}
-          <Button kind="primary" disabled={busy} onClick={() => void run(authorize)}>
+          <Button kind="primary" busy={busy} onClick={() => void run(authorize)}>
             {busy
               ? t('Please wait…')
               : start

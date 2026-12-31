@@ -5,9 +5,9 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react
 import { caliboxApi } from '~/api/calibox';
 import { useCore, useRefresh } from '~/app/useCore';
 import { RuleDialog } from '~/components/RuleDialog';
-import { Button, CoreStopped, Empty, Page, SearchBox, Select, Switch, Tabs, Tag } from '~/components/ui';
+import { Button, CoreStopped, Empty, Loading, LoadFailed, Page, SearchBox, Select, Switch, TabPanel, Tabs, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
-import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
+import { apiConfigAtom, askConfirm, attempt, notify } from '~/store/app';
 import type { DnsQueryResponse, RouteRulesView, RuleItem } from '~/types/calibox';
 
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'TXT', 'MX', 'HTTPS', 'SRV'];
@@ -18,10 +18,13 @@ function DnsTest() {
   const api = useAtomValue(apiConfigAtom);
   const [name, setName] = useState('');
   const [type, setType] = useState('A');
+  const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<DnsQueryResponse | null>(null);
   const query = async (e: FormEvent) => {
     e.preventDefault();
+    setBusy(true);
     setAnswer((await attempt(() => caliboxApi.queryDns(api, name.trim(), type))) ?? null);
+    setBusy(false);
   };
   const records = [...(answer?.Answer ?? []), ...(answer?.Authority ?? [])];
   return (
@@ -36,7 +39,7 @@ function DnsTest() {
           onChange={(e) => setName(e.target.value)}
         />
         <Select label={t('Record type')} value={type} onChange={setType} options={DNS_TYPES.map((t) => ({ value: t, label: t }))} />
-        <Button kind="primary" type="submit" disabled={!name.trim()}>
+        <Button kind="primary" type="submit" busy={busy} disabled={!name.trim()}>
           {t('Look up')}
         </Button>
       </form>
@@ -89,25 +92,34 @@ export function RulesPage() {
   const api = useAtomValue(apiConfigAtom);
   const { running } = useCore();
   const [tab, setTab] = useState<'active' | 'mine' | 'dns'>('active');
-  const [rules, setRules] = useState<RuleItem[]>([]);
+  const [rules, setRules] = useState<RuleItem[] | null>(null);
+  const [error, setError] = useState('');
   const [mine, setMine] = useState<RouteRulesView>({ slots: [], rules: [] });
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     if (!running) return;
-    await attempt(async () => {
+    try {
       const [a, b] = await Promise.all([caliboxApi.getRules(api), caliboxApi.getRouteRules(api)]);
       setRules(a.rules ?? []);
       setMine(b);
-    });
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      setError(text);
+      setRules((prev) => {
+        if (prev) notify(text, 'error');
+        return prev;
+      });
+    }
   }, [api, running]);
   useEffect(() => void load(), [load]);
   useRefresh(load);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? rules.filter((r) => `${r.type}\n${r.payload}\n${r.proxy}`.toLowerCase().includes(q)) : rules;
+    const all = rules ?? [];
+    return q ? all.filter((r) => `${r.type}\n${r.payload}\n${r.proxy}`.toLowerCase().includes(q)) : all;
   }, [rules, search]);
 
   const title = t('Rules');
@@ -141,13 +153,15 @@ export function RulesPage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'active', label: t('All rules {0}', rules.length) },
-          { value: 'mine', label: t('Added by me {0}', list.length) },
+          { value: 'active', label: t('All rules {0}', rules?.length ?? '') },
+          { value: 'mine', label: t('Added by me {0}', rules ? list.length : '') },
           { value: 'dns', label: t('DNS lookup') },
         ]}
       />
+      <TabPanel index={['active', 'mine', 'dns'].indexOf(tab)} className="fill">
       {tab === 'dns' && <DnsTest />}
-      {tab === 'active' &&
+      {tab !== 'dns' && !rules && (error ? <LoadFailed error={error} onRetry={load} /> : <Loading rows={8} />)}
+      {tab === 'active' && rules &&
         (shown.length === 0 ? (
           <Empty title={t('No matching rule')} />
         ) : (
@@ -177,7 +191,7 @@ export function RulesPage() {
             )}
           </div>
         ))}
-      {tab === 'mine' &&
+      {tab === 'mine' && rules &&
         (list.length === 0 ? (
           <Empty
             title={t('No rules of your own')}
@@ -240,6 +254,7 @@ export function RulesPage() {
             </table>
           </div>
         ))}
+      </TabPanel>
       <AnimatePresence>{adding && <RuleDialog onClose={() => setAdding(false)} onDone={() => void load()} />}</AnimatePresence>
     </Page>
   );

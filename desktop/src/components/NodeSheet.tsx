@@ -1,8 +1,9 @@
 import { useAtomValue } from 'jotai';
 import { X, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BASE, LEAVE, SETTLE, useTiming } from '~/app/motion';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import { foldRelayNodesAtom } from '~/store/app';
@@ -15,7 +16,7 @@ import { parseGroupName } from '~/utils/relayNames';
 import { DialerDialog } from './Dialers';
 import { NodeGrid } from './NodeGrid';
 import { NodeName } from './NodeName';
-import { Button, Chip, Empty, SearchBox, Spinner, useLayer } from './ui';
+import { Button, Chip, Empty, keepFocus, SearchBox, useLayer } from './ui';
 
 export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes; onClose: () => void }) {
   const { t, lang } = useI18n();
@@ -27,6 +28,9 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
   const [region, setRegion] = useState('');
   const [editing, setEditing] = useState<DialerInfo | null>(null);
   useLayer(onClose);
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  const fade = useTiming({ duration: BASE });
 
   const group = proxies?.[name];
   const regions = useMemo(() => {
@@ -46,19 +50,22 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
       className="backdrop side-sheet"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.2 } }}
-      transition={{ duration: 0.2 }}
+      exit={{ opacity: 0, pointerEvents: 'none', transition: fade }}
+      transition={fade}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.section
+        ref={box}
+        tabIndex={-1}
         className="sheet"
         role="dialog"
         aria-modal="true"
         aria-label={name}
+        onKeyDown={keepFocus}
         initial={{ x: 480 }}
         animate={{ x: 0 }}
-        exit={{ x: 480, transition: { duration: 0.2, ease: [0.3, 0, 0.8, 0.15] } }}
-        transition={{ type: 'spring', bounce: 0, visualDuration: 0.36 }}
+        exit={{ x: 480, transition: LEAVE }}
+        transition={SETTLE}
       >
         <header>
           <div className="grow">
@@ -69,8 +76,8 @@ export function NodeSheet({ name, nodes, onClose }: { name: string; nodes: Nodes
               {formatProxyType(group.type, t)} · {t('{0} nodes', group.all?.length ?? 0)}
             </small>
           </div>
-          <Button kind="primary" disabled={busy} onClick={() => void nodes.testGroup(name)}>
-            {busy ? <Spinner /> : <Zap size={16} />}
+          <Button kind="primary" busy={busy} onClick={() => void nodes.testGroup(name)}>
+            {!busy && <Zap size={16} />}
             {t('Test')}
           </Button>
           <Button kind="quiet" icon={t('Close')} onClick={onClose}>

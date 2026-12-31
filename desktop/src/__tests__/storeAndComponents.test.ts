@@ -371,7 +371,7 @@ describe('Jotai state store & UI component rendering', () => {
     expect(streamingHtml).toContain('geoip.dat');
     expect(streamingHtml).toContain('50%');
     expect(streamingHtml).toContain('aria-valuenow="50"');
-    expect(streamingHtml).toContain('width:50%');
+    expect(streamingHtml).toContain('transform:scaleX(0.5)');
 
     // Switching to another tab shows the floating ToastHost progress card
     store.set(activeTabAtom, 'settings');

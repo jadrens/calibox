@@ -1,6 +1,7 @@
 import { useAtomValue } from 'jotai';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TRAFFIC_SAMPLES } from '~/app/AppShell';
+import { motionReduced } from '~/app/motion';
 import { useI18n } from '~/i18n';
 import { trafficHistoryAtom } from '~/store/app';
 import { formatSpeed } from '~/utils/format';
@@ -16,7 +17,15 @@ export function TrafficChart() {
   const { t } = useI18n();
   const samples = useAtomValue(trafficHistoryAtom);
   const [hover, setHover] = useState<number | null>(null);
+  const plot = useRef<HTMLDivElement>(null);
   const last = TRAFFIC_SAMPLES - 1;
+  // The curve moves on by one sample instead of jumping. Only the layer moves, nothing is drawn again.
+  useLayoutEffect(() => {
+    const el = plot.current;
+    if (!el || samples.length < 2 || motionReduced()) return;
+    const move = el.animate([{ transform: `translateX(${100 / last}%)` }, { transform: 'none' }], { duration: 600, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    return () => move.cancel();
+  }, [samples, last]);
   const offset = TRAFFIC_SAMPLES - samples.length;
   const { max, down, up } = useMemo(() => {
     let peak = 10240;
@@ -67,6 +76,8 @@ export function TrafficChart() {
           {formatSpeed(max * part)}
         </div>
       ))}
+      <div className="chart-plot">
+      <div ref={plot} className="chart-layer">
       <svg viewBox={`0 0 ${last} 100`} preserveAspectRatio="none" aria-hidden="true">
         {samples.length > 1 && (
           <>
@@ -82,6 +93,8 @@ export function TrafficChart() {
           </>
         )}
       </svg>
+      </div>
+      </div>
       {at && hover !== null && (
         <>
           <div className="chart-cursor" style={{ left: `${(hover / last) * 100}%` }} />

@@ -201,10 +201,11 @@ export const captureActiveAtom = atom<boolean>(false);
 export const toastsAtom = atom<ToastItem[]>([]);
 export const geodataDownloadAtom = atom<GeodataDownload | null>(null);
 
+/** A message that is still shown is replaced, not repeated. */
 export function notify(message: string, tone: ToastItem['tone'] = 'info', duration = tone === 'error' ? 9000 : 3200, link?: ToastLink): void {
   const store = getDefaultStore();
   const id = `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
-  store.set(toastsAtom, (prev) => [...prev.slice(-4), { id, message, tone, link }]);
+  store.set(toastsAtom, (prev) => [...prev.filter((item) => item.message !== message || item.tone !== tone).slice(-4), { id, message, tone, link }]);
   window.setTimeout(() => {
     store.set(toastsAtom, (prev) => prev.filter((item) => item.id !== id));
   }, duration);

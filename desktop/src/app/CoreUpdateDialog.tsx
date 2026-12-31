@@ -34,7 +34,7 @@ export function CoreUpdateDialog() {
               <Button disabled={busy} onClick={() => setOpen(false)}>
                 {t('Later')}
               </Button>
-              <Button kind="primary" disabled={busy} onClick={() => void updateCore()}>
+              <Button kind="primary" busy={busy} onClick={() => void updateCore()}>
                 {busy ? t('Please wait…') : t('Update now')}
               </Button>
             </>

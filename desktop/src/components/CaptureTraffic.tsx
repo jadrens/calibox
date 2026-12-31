@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai';
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
+import { onRowKey } from '~/app/rowKey';
 import { useDocumentVisible, useRefresh } from '~/app/useCore';
 import { useSettings } from '~/app/useSettings';
 import { Button, Chip, Empty, KeyValue, SearchBox, Segmented, Select, Tabs } from '~/components/ui';
@@ -420,7 +421,7 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
     );
   };
   const line = (row: CaptureSummary, child = false) => (
-    <tr key={row.id} className={`clickable ${child ? 'child' : ''} ${selected?.id === row.id ? 'selected' : ''}`} onClick={() => pick(row)}>
+    <tr key={row.id} className={`clickable ${child ? 'child' : ''} ${selected?.id === row.id ? 'selected' : ''}`} tabIndex={0} onClick={() => pick(row)} onKeyDown={onRowKey(() => pick(row))}>
       <Cells row={row} child={child} />
       {tail([row])}
     </tr>
@@ -520,7 +521,7 @@ export function CaptureTraffic({ status, onStatus }: { status: CaptureStatus | n
                     line(records[0])
                   ) : (
                     <Fragment key={key}>
-                      <tr className="clickable" aria-expanded={expanded.has(key)} onClick={() => toggle(key)}>
+                      <tr className="clickable" tabIndex={0} aria-expanded={expanded.has(key)} onClick={() => toggle(key)} onKeyDown={onRowKey(() => toggle(key))}>
                         <Cells row={records[0]} count={records.length} open={expanded.has(key)} />
                         {tail(records)}
                       </tr>
