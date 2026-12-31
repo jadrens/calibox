@@ -21,9 +21,6 @@ import android.os.Looper
 import android.view.*
 import android.view.View.OnApplyWindowInsetsListener
 import android.view.View.OnLayoutChangeListener
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
-import android.view.animation.PathInterpolator
 import android.widget.*
 import dev.calibox.android.GeoDownload
 import dev.calibox.android.Lang
@@ -429,7 +426,7 @@ class MainActivity : Activity() {
         // Only the content fades: recreate() keeps the window and its decor view, so an alpha
         // left on the decor would hide the new activity.
         val root = findViewById<View>(android.R.id.content)
-        root.animate().alpha(0f).setDuration(140).withEndAction(Runnable { this.recreate() }).start()
+        root.animate().alpha(0f).setDuration(Motion.FAST).withEndAction(Runnable { this.recreate() }).start()
     }
 
     internal fun endpoint(): Endpoint {
@@ -517,11 +514,11 @@ class MainActivity : Activity() {
         }
         val shift = Ui.dp(this, 10f).toFloat()
         titleView!!.animate().cancel()
-        titleView!!.animate().alpha(0f).translationY(-shift).setDuration(110).withEndAction(Runnable {
+        titleView!!.animate().alpha(0f).translationY(-shift).setDuration(Motion.FAST).withEndAction(Runnable {
             titleView!!.setText(title)
             titleView!!.setTranslationY(shift)
-            titleView!!.animate().alpha(1f).translationY(0f).setDuration(220)
-                .setInterpolator(DecelerateInterpolator(2f)).start()
+            titleView!!.animate().alpha(1f).translationY(0f).setDuration(Motion.BASE)
+                .setInterpolator(Motion.OUT).start()
         }).start()
     }
 
@@ -562,14 +559,14 @@ class MainActivity : Activity() {
             (nav!!.getHeight() + (nav!!.getLayoutParams() as FrameLayout.LayoutParams).bottomMargin).toFloat()
         nav!!.animate().cancel()
         nav!!.animate().translationY(if (hidden) distance else 0f).alpha(if (hidden) 0f else 1f)
-            .setDuration((if (hidden) 200 else 260).toLong())
-            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+            .setDuration(if (hidden) Motion.FAST else Motion.BASE)
+            .setInterpolator(Motion.STANDARD)
             .start()
         // The floating action stays, dropping into the space the navigation leaves.
         fabSlot!!.animate().cancel()
         fabSlot!!.animate().translationY(if (hidden) (nav!!.getHeight() - navInset).toFloat() else 0f)
-            .setDuration((if (hidden) 200 else 260).toLong())
-            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+            .setDuration(if (hidden) Motion.FAST else Motion.BASE)
+            .setInterpolator(Motion.STANDARD)
             .start()
     }
 
@@ -579,10 +576,10 @@ class MainActivity : Activity() {
         val from = Ui.color(this, if (lifted) R.color.app_background else R.color.app_nav)
         val to = Ui.color(this, if (lifted) R.color.app_nav else R.color.app_background)
         val fade = ValueAnimator.ofArgb(from, to)
-        fade.setDuration(200)
+        fade.setDuration(Motion.FAST)
         fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? -> header!!.setBackgroundColor(a!!.getAnimatedValue() as Int) })
         fade.start()
-        header!!.animate().translationZ((if (lifted) Ui.dp(this, 3f) else 0).toFloat()).setDuration(200).start()
+        header!!.animate().translationZ((if (lifted) Ui.dp(this, 3f) else 0).toFloat()).setDuration(Motion.FAST).start()
     }
 
     fun openSettings() {
@@ -1087,8 +1084,8 @@ class MainActivity : Activity() {
         action.setScaleX(0.5f)
         action.setScaleY(0.5f)
         action.setAlpha(0f)
-        action.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(320)
-            .setInterpolator(OvershootInterpolator(1.8f)).start()
+        action.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(Motion.SLOW)
+            .setInterpolator(Motion.SPRING).start()
     }
 
     /** The floating action sits above the navigation, at its end.  */

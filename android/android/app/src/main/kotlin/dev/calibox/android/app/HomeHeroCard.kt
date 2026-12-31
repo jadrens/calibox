@@ -10,7 +10,7 @@ import android.view.View
 import android.view.View.AccessibilityDelegate
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.animation.OvershootInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -158,7 +158,16 @@ internal class HomeHeroCard(private val activity: MainActivity) {
 
     fun setStatus(label: String, colorRes: Int, detail: String?) {
         val c = Ui.color(activity, colorRes)
-        statusPill.text = "● $label"
+        val next = "● $label"
+        if (statusPill.isLaidOut && !next.contentEquals(statusPill.text)) {
+            statusPill.animate().cancel()
+            statusPill.alpha = 0.2f
+            statusPill.scaleX = 0.92f
+            statusPill.scaleY = 0.92f
+            statusPill.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.SLOW)
+                .setInterpolator(Motion.SPRING).start()
+        }
+        statusPill.text = next
         statusPill.setTextColor(c)
         statusPill.background = Ui.rounded(tint(c, 0x26), Ui.dp(activity, 14f).toFloat())
         detailText.text = detail.orEmpty()
@@ -197,7 +206,7 @@ internal class HomeHeroCard(private val activity: MainActivity) {
         refreshButton.alpha = 0.72f
         refreshIcon.animate().cancel()
         refreshIcon.rotation = 0f
-        refreshIcon.animate().rotation(360f).setDuration(600L).setInterpolator(OvershootInterpolator(0.6f)).start()
+        turnWhileProbing(gen)
         if (force || lastIpResult == null) ipText.text = activity.getString(R.string.home_ip_probing)
         activity.async<IpInfo.Result?>(Work {
             IpInfo.probe(activity, server)
@@ -215,6 +224,14 @@ internal class HomeHeroCard(private val activity: MainActivity) {
             refreshButton.alpha = 1f
             if (lastIpResult == null) renderIp(null) else renderIp(lastIpResult)
         })
+    }
+
+    /** One turn after another until the answer is there; the last one is finished. */
+    private fun turnWhileProbing(gen: Int) {
+        if (!Motion.enabled || !refreshIcon.isAttachedToWindow) return
+        refreshIcon.rotation = 0f
+        refreshIcon.animate().rotation(360f).setDuration(700L).setInterpolator(LinearInterpolator())
+            .withEndAction { if (probing && gen == probeGen) turnWhileProbing(gen) }.start()
     }
 
     private fun renderIp(result: IpInfo.Result?) {

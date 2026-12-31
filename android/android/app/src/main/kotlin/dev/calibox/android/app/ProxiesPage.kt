@@ -13,7 +13,6 @@ import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.view.*
 import android.view.View.OnLongClickListener
-import android.view.animation.DecelerateInterpolator
 import android.widget.*
 import dev.calibox.android.R
 import dev.calibox.android.app.MainActivity.Done
@@ -100,12 +99,19 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     private var loadVersion = 0
     private val expanded: MutableSet<String> = HashSet<String>()
 
+    /** The group that was just opened or closed, and since when, for what moves with it.  */
+    private var toggledKey: String? = null
+    private var toggledAt = 0L
+
     // Search expands matches temporarily, without overwriting the saved fold state.
     private val searchCollapsed: MutableSet<String?> = HashSet<String?>()
     private val rows: MutableList<Row> = ArrayList<Row>()
     private val adapter: Adapter = Adapter()
     private var filter = ""
     private var message: String? = null
+
+    /** The message says why nothing could be read.  */
+    private var failed = false
     private var columns = 2
     private var loading = false
     private var pullToRefresh: PullToRefresh? = null
@@ -390,6 +396,11 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     private fun load() {
         if (loading || switching()) return
         loading = true
+        if (failed) {
+            failed = false
+            message = activity.getString(R.string.loading)
+            rebuild()
+        }
         val version = ++loadVersion
         val api = activity.api()
         activity.async<ParsedProxies>(
@@ -432,6 +443,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 if (version != loadVersion) return@Done
                 finishLoading()
                 message = activity.getString(R.string.proxies_read_failed, MainActivity.message(e))
+                failed = true
                 rebuild()
             })
     }
@@ -742,6 +754,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     }
 
     private fun toggle(key: String?) {
+        toggledKey = key
+        toggledAt = SystemClock.uptimeMillis()
         if (segments().isNotEmpty()) {
             if (!searchCollapsed.remove(key)) searchCollapsed.add(key)
         } else {
@@ -1112,17 +1126,37 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 }
 
                 else -> {
-                    val view = if (convert is TextView)
-                        convert
-                    else
-                        Ui.text(activity, "", 14f, R.color.app_on_surface_variant)
-                    view.setText(row.label)
-                    view.setGravity(Gravity.CENTER)
-                    view.setPadding(0, Ui.dp(activity, 48f), 0, 0)
-                    return view
+                    return messageView(row, convert)
                 }
             }
         }
+    }
+
+    /** Loading with a spinner, a failure with a button to try again, or just why the list is empty.  */
+    private fun messageView(row: Row, convert: View?): View {
+        val box = if (convert is LinearLayout && convert.getTag() == "message") convert else newMessageView()
+        val waiting = activity.getString(R.string.loading) == row.label
+        box.getChildAt(0).setVisibility(if (waiting) View.VISIBLE else View.GONE)
+        (box.getChildAt(1) as TextView).setText(row.label)
+        box.getChildAt(2).setVisibility(if (failed && proxies.isEmpty()) View.VISIBLE else View.GONE)
+        return box
+    }
+
+    private fun newMessageView(): LinearLayout {
+        val box = Ui.vertical(activity)
+        box.setTag("message")
+        box.setGravity(Gravity.CENTER_HORIZONTAL)
+        box.setPadding(0, Ui.dp(activity, 48f), 0, 0)
+        val spinner = ProgressBar(activity)
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Ui.color(activity, R.color.app_primary)))
+        box.addView(spinner, LinearLayout.LayoutParams(Ui.dp(activity, 32f), Ui.dp(activity, 32f)))
+        val text = Ui.text(activity, "", 14f, R.color.app_on_surface_variant)
+        text.setGravity(Gravity.CENTER)
+        box.addView(text, Ui.margins(Ui.matchWidth(), activity, 0f, 12f, 0f, 12f))
+        val retry = Ui.button(activity, activity.getString(R.string.retry), false)
+        retry.setOnClickListener { load() }
+        box.addView(retry, Ui.wrap())
+        return box
     }
 
     private class HeaderHolder {
@@ -1135,6 +1169,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         var detail: TextView? = null
         var latency: TextView? = null
         var test: ImageView? = null
+        var testing: ProgressBar? = null
         var expand: ImageView? = null
     }
 
@@ -1158,8 +1193,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             Ui.clickable(card, Ui.LIST_RADIUS)
             Ui.press(card)
             card.setPadding(
-                Ui.dp(activity, 14f), Ui.dp(activity, 10f), Ui.dp(activity, 4f),
-                Ui.dp(activity, 10f)
+                Ui.dp(activity, 14f), Ui.dp(activity, 6f), Ui.dp(activity, 4f),
+                Ui.dp(activity, 6f)
             )
             holder.brand = ImageView(activity)
             card.addView(
@@ -1218,7 +1253,16 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 activity, R.drawable.ic_latency_test,
                 activity.getString(R.string.proxies_test_group)
             )
-            card.addView(holder.test)
+            val testPad = Ui.dp(activity, 13f)
+            holder.test!!.setPadding(testPad, testPad, testPad, testPad)
+            val testBox = FrameLayout(activity)
+            val target = Ui.dp(activity, 48f)
+            testBox.addView(holder.test, FrameLayout.LayoutParams(target, target))
+            holder.testing = ProgressBar(activity, null, android.R.attr.progressBarStyleSmall)
+            holder.testing!!.setIndeterminateTintList(ColorStateList.valueOf(Ui.color(activity, R.color.app_primary)))
+            val spinnerSize = Ui.dp(activity, 18f)
+            testBox.addView(holder.testing, FrameLayout.LayoutParams(spinnerSize, spinnerSize, Gravity.CENTER))
+            card.addView(testBox)
             holder.expand = Ui.icon(
                 activity, R.drawable.ic_expand,
                 R.color.app_on_surface_variant, 24f
@@ -1252,7 +1296,10 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         holder.root!!.setLongClickable(!drawer)
         holder.test!!.setVisibility(if (drawer) View.GONE else View.VISIBLE)
         holder.test!!.setOnClickListener(if (drawer) null else View.OnClickListener { v: View? -> testGroup(row.key) })
-        Ui.setEnabled(checkNotNull(holder.test), !testing.contains("group:" + row.key))
+        val busy = !drawer && testing.contains("group:" + row.key)
+        Ui.setEnabled(checkNotNull(holder.test), !busy)
+        if (busy) holder.test!!.setVisibility(View.INVISIBLE)
+        holder.testing!!.setVisibility(if (busy) View.VISIBLE else View.GONE)
         if (drawer) {
             holder.type!!.setText(
                 activity.getResources().getQuantityString(
@@ -1291,8 +1338,33 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             holder.latency!!.setText(delayText(delay))
             holder.latency!!.setTextColor(Ui.latencyColor(activity, delay))
         }
-        holder.expand!!.setRotation((if (row.open) 180 else 0).toFloat())
+        turnChevron(holder.expand!!, row)
         return convert
+    }
+
+    /** Turns with the group. The list may bind a row again meanwhile: the turn goes on from its place.  */
+    private fun turnChevron(chevron: View, row: Row) {
+        val angle = if (row.open) 180f else 0f
+        val since = SystemClock.uptimeMillis() - toggledAt
+        chevron.animate().cancel()
+        if (row.key != toggledKey || since >= Motion.SLOW || !Motion.enabled) {
+            chevron.setRotation(angle)
+            return
+        }
+        val left = 1f - Motion.OUT.getInterpolation(since / Motion.SLOW.toFloat())
+        chevron.setRotation(angle + (if (row.open) -180f else 180f) * left)
+        chevron.animate().rotation(angle).setDuration(Motion.SLOW - since).setInterpolator(Motion.OUT).start()
+    }
+
+    /** The rows of a group that was just opened drop in below it.  */
+    private fun dropIn(line: View, row: Row) {
+        val since = SystemClock.uptimeMillis() - toggledAt
+        line.animate().cancel()
+        val left = if (row.group == null || row.group != toggledKey || !Motion.enabled) 0f
+        else 1f - Motion.OUT.getInterpolation((since / Motion.SLOW.toFloat()).coerceIn(0f, 1f))
+        line.setAlpha(1f - left)
+        line.setTranslationY(-Ui.dp(activity, 12f) * left)
+        if (left > 0f) line.animate().alpha(1f).translationY(0f).setDuration(Motion.SLOW - since).setInterpolator(Motion.OUT).start()
     }
 
     /** What happens to open connections when the group switches node; long press explains it.  */
@@ -1317,6 +1389,10 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
 
     private class Cell {
         var root: LinearLayout? = null
+
+        /** The node it shows and whether that is selected, to tell a new choice from a new row.  */
+        var shown: String? = null
+        var selected = false
         var name: TextView? = null
         var layer: TextView? = null
         var badge: TextView? = null
@@ -1412,6 +1488,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             if (variants != null) bindMenu(cell, row.group, name, variants)
             else bindNode(cell, row.group, name, null, null)
         }
+        dropIn(line, row)
         return line
     }
 
@@ -1480,7 +1557,17 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val group = if (groupName == null) null else proxies.get(groupName)
         val selectable = group != null && SELECTABLE.contains(group.type)
         val proxy = proxies.get(name)
-        styleCell(cell, group != null && name == group.now)
+        val selected = group != null && name == group.now
+        val shown = groupName + "\n" + name
+        val chosen = selected && !cell.selected && cell.shown == shown
+        cell.shown = shown
+        cell.selected = selected
+        styleCell(cell, selected)
+        if (chosen) {
+            cell.root!!.setScaleX(0.96f)
+            cell.root!!.setScaleY(0.96f)
+            cell.root!!.animate().scaleX(1f).scaleY(1f).setDuration(Motion.SLOW).setInterpolator(Motion.SPRING).start()
+        }
         bindLayer(cell, proxy)
         if (base == null) {
             cell.name!!.setText(name)
@@ -1665,8 +1752,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 spinner.setAlpha(0f)
                 spinner.setScaleX(0.4f)
                 spinner.setScaleY(0.4f)
-                spinner.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
-                    .setInterpolator(DecelerateInterpolator()).start()
+                spinner.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.FAST)
+                    .setInterpolator(Motion.OUT).start()
             }
             return
         }
@@ -1692,7 +1779,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         val animator = ValueAnimator.ofFloat(0f, 1f)
         if (delay > 0) {
             animator.setDuration(REVEAL_MS)
-            animator.setInterpolator(DecelerateInterpolator(2f))
+            animator.setInterpolator(Motion.OUT)
             animator.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
                 val f = a!!.getAnimatedValue() as Float
                 latency.setText(Math.round(delay * f).toString() + " ms")
@@ -1700,7 +1787,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 latency.setTranslationY(shift * (1f - f))
             })
         } else {
-            animator.setDuration(420)
+            animator.setDuration(Motion.SLOW)
             animator.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
                 val f = a!!.getAnimatedValue() as Float
                 latency.setAlpha(min(1f, f * 4f))

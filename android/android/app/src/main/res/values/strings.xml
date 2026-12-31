@@ -19,6 +19,7 @@
     <string name="proceed">Continue</string>
     <string name="checking">Checking…</string>
     <string name="loading">Loading…</string>
+    <string name="retry">Retry</string>
     <string name="elapsed_seconds">%d s</string>
     <string name="elapsed_minutes">%d min</string>
     <string name="elapsed_hours">%1$d h %2$d min</string>

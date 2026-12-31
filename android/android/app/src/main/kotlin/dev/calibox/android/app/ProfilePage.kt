@@ -1074,13 +1074,13 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
             progressPanel!!.setTranslationY(-Ui.dp(activity, 6f).toFloat())
             progressPanel!!.setVisibility(View.VISIBLE)
         }
-        progressPanel!!.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        progressPanel!!.animate().alpha(1f).translationY(0f).setDuration(Motion.BASE).start()
     }
 
     private fun stage(stageRes: Int) {
         progressStage!!.setText(stageRes)
         progressStage!!.setAlpha(0.3f)
-        progressStage!!.animate().alpha(1f).setDuration(180).start()
+        progressStage!!.animate().alpha(1f).setDuration(Motion.FAST).start()
         progressBar!!.setIndeterminate(true)
     }
 
@@ -1106,7 +1106,7 @@ internal class ProfilePage(activity: MainActivity) : Page(activity) {
         if (!ok) return  // The failure stays until the next attempt; the log says why.
 
         progressPanel!!.animate().alpha(0f).translationY(-Ui.dp(activity, 6f).toFloat()).setStartDelay(1600)
-            .setDuration(260).withEndAction(Runnable {
+            .setDuration(Motion.BASE).withEndAction(Runnable {
                 progressPanel!!.setVisibility(View.GONE)
                 progressPanel!!.animate().setStartDelay(0)
             }).start()

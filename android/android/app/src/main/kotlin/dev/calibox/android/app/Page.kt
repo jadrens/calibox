@@ -3,7 +3,6 @@ package dev.calibox.android.app
 import android.view.View
 import android.view.View.OnScrollChangeListener
 import android.view.ViewGroup
-import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
@@ -67,8 +66,8 @@ internal abstract class Page(val activity: MainActivity) {
         page.setAlpha(1f)
         page.setTranslationY(0f)
         page.setTranslationX((direction * Ui.dp(activity, 16f)).toFloat())
-        page.animate().translationX(0f).setDuration(300)
-            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+        page.animate().translationX(0f).setDuration(Motion.SLOW)
+            .setInterpolator(Motion.STANDARD).start()
         Ui.stagger(checkNotNull(cards))
     }
 

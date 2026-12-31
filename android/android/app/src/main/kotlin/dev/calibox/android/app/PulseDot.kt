@@ -34,7 +34,7 @@ internal class PulseDot(context: Context) : View(context) {
             val from = if (color == 0) newColor else color
             if (isAttachedToWindow && windowVisibility == VISIBLE && isShown) {
                 val fade = ValueAnimator.ofArgb(from, newColor)
-                fade.setDuration(300)
+                fade.setDuration(Motion.SLOW)
                 fade.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
                     color = a!!.getAnimatedValue() as Int
                     invalidate()
@@ -59,7 +59,7 @@ internal class PulseDot(context: Context) : View(context) {
             return
         }
         val visible = isAttachedToWindow && windowVisibility == VISIBLE && isShown
-        if (visible) {
+        if (visible && Motion.enabled) {
             if (!pulse.isStarted) pulse.start()
             else if (pulse.isPaused) pulse.resume()
         } else if (pulse.isRunning) {
