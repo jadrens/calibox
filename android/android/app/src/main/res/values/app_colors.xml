@@ -27,4 +27,6 @@
     <color name="app_on_secondary_container">#FF573B33</color>
     <color name="app_outline_strong">#FF8A827B</color>
     <color name="app_good_soft">#FFD9E6DD</color>
+    <color name="app_level">#FF6B3FC2</color>
+    <color name="app_level_soft">#246B3FC2</color>
 </resources>

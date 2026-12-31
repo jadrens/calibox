@@ -33,6 +33,7 @@ object RegressionTests {
         selectionOrdering()
         readinessTimeout()
         relayNames()
+        nodeLabels()
         profileDownloadOptions()
         accentPalettes()
         dialers()
@@ -115,6 +116,19 @@ object RegressionTests {
         )
         check(pending.drain(false).isEmpty(), "logs delivered twice")
         println("  100,000 continuous/paused log entries: bounded and flushable")
+    }
+
+    private fun nodeLabels() {
+        for ((type, transport, label) in listOf(
+            Triple("VLESS", "adtp-ftcp-tls", "VLESS AFtls"),
+            Triple("LFP", "adtp-udp-quic", "LFP Aquic"),
+            Triple("VLESS", "reality", "VLESS reality"),
+            Triple("Tsubasa", "faketcp-tls", "Tsubasa Ftls"),
+            Triple("Hysteria2", "", "Hysteria2")
+        )) check(NodeLabel.type(type, transport) == label, "label of $type over $transport")
+        check(NodeLabel.layer("l4ut", true) == "L4UT", "layer of the core")
+        check(NodeLabel.layer("", true) == "UDP", "an older core must still show UDP")
+        check(NodeLabel.layer("", false).isEmpty(), "an older core without UDP")
     }
 
     fun check(condition: Boolean, message: String) {

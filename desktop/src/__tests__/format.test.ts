@@ -6,6 +6,8 @@ import {
   formatExpireDate,
   formatHumanWarning,
   formatProfileSource,
+  formatLayer,
+  formatNodeType,
   formatProxyType,
   formatRelativeUpdate,
   formatTunStackLabel,
@@ -66,6 +68,23 @@ describe('format utilities', () => {
     expect(formatProxyType('URLTest', zh)).toBe('自动选择');
     expect(formatProfileSource('subscription', zh)).toBe('订阅');
     expect(formatProfileSource('local', zh)).toBe('本地');
+  });
+
+  it('labels nodes with their transport and layer', () => {
+    expect(formatNodeType('VLESS', 'adtp-ftcp-tls', zh)).toBe('VLESS AFtls');
+    expect(formatNodeType('LFP', 'adtp-udp-quic', zh)).toBe('LFP Aquic');
+    expect(formatNodeType('VLESS', 'reality', zh)).toBe('VLESS reality');
+    expect(formatNodeType('Tsubasa', 'faketcp-tls', zh)).toBe('Tsubasa Ftls');
+    expect(formatNodeType('Hysteria2', undefined, zh)).toBe('Hysteria2');
+
+    const node = { name: 'n', type: 'VLESS', udp: true };
+    expect(formatLayer({ ...node, layer: 'l4ut' })).toBe('L4UT');
+    expect(formatLayer({ ...node, layer: 'l4t', udp: false })).toBe('L4T');
+    // An older core
+    expect(formatLayer(node)).toBe('UDP');
+    expect(formatLayer({ ...node, udp: false })).toBe('');
+    expect(formatLayer({ ...node, all: [] })).toBe('');
+    expect(formatLayer(undefined)).toBe('');
   });
 
   it('orders policy groups by GLOBAL.all and shows GLOBAL only in global mode', () => {

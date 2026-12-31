@@ -228,6 +228,35 @@ export function formatProxyType(type: string | undefined, t: Translate): string 
   return name ? t(name) : type;
 }
 
+/** Short names for the transports of the core whose own name is too long for a card. */
+const TRANSPORT_NAMES: Record<string, string> = {
+  'adtp-udp': 'Audp',
+  'adtp-udp-obfs': 'Aobfs',
+  'adtp-udp-quic': 'Aquic',
+  'adtp-ftcp': 'AFtcp',
+  'adtp-ftcp-tls': 'AFtls',
+  'tcp-plug-obfs': 'obfs',
+  'ws-plug-v2ray': 'v2ray',
+  'tcp-plug-sip003': 'sip003',
+  // Tsubasa: the transport with its look. Over Fake-TCP, both looks are TLS.
+  'udp-quic': 'quic',
+  faketcp: 'Ftcp',
+  'faketcp-tls': 'Ftls',
+  'faketcp-quic': 'Ftls',
+};
+
+/** Such as `VLESS AFtls`. Older cores send no transport. */
+export function formatNodeType(type: string | undefined, transport: string | undefined, t: Translate): string {
+  const name = formatProxyType(type, t);
+  return transport ? `${name} ${TRANSPORT_NAMES[transport] ?? transport}` : name;
+}
+
+/** `L3`, `L4UT` or `L4T`. Older cores only send whether there is UDP. Groups have no layer. */
+export function formatLayer(item: ProxyItem | undefined): string {
+  if (!item || item.all) return '';
+  return item.layer?.toUpperCase() ?? (item.udp ? 'UDP' : '');
+}
+
 const GROUP_TYPES = new Set(['Selector', 'URLTest', 'Fallback', 'LoadBalance', 'Relay']);
 
 export function orderProxyGroups(

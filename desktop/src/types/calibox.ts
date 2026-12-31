@@ -58,6 +58,10 @@ export interface ProxyItem {
   hidden?: boolean;
   fixed?: string;
   udp?: boolean;
+  /** `l3`, `l4ut` or `l4t`. */
+  layer?: string;
+  /** Such as `adtp-ftcp-tls`. Absent if the protocol leaves no choice. */
+  transport?: string;
   'switch-behavior'?: string;
   history?: DelayHistoryItem[];
 }

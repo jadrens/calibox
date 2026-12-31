@@ -19,6 +19,8 @@ export function proxyItemEqual(a: ProxyItem, b: ProxyItem): boolean {
     a.hidden !== b.hidden ||
     a.fixed !== b.fixed ||
     a.udp !== b.udp ||
+    a.layer !== b.layer ||
+    a.transport !== b.transport ||
     a['switch-behavior'] !== b['switch-behavior'] ||
     !stringArrayEqual(a.all, b.all)
   ) {

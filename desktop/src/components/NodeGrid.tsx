@@ -3,7 +3,7 @@ import { memo, type MouseEvent, useState } from 'react';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
-import { bestDelay, delayColor, formatDelayText, resolveDelay } from '~/utils/format';
+import { bestDelay, delayColor, formatDelayText, formatLayer, resolveDelay } from '~/utils/format';
 import { isGroupGridEqual } from '~/utils/nodesState';
 import type { FoldedNodeGroup } from '~/utils/relayNames';
 import { isChained } from './Dialers';
@@ -94,6 +94,7 @@ export const NodeGrid = memo(function NodeGrid({
             : health?.grade === 'bad'
               ? 'var(--danger)'
               : 'var(--warning)';
+        const layer = formatLayer(item);
         const targets = folded && !chosen ? f.variants.map((v) => v.name) : [node];
         const delay = bestDelay(proxies, targets);
         const busy = targets.some((n) => nodes.testing.has(n));
@@ -126,18 +127,17 @@ export const NodeGrid = memo(function NodeGrid({
               <b className="clip grow">
                 <NodeName name={folded ? f.base : node} group={Boolean(item?.all)} />
               </b>
-              {folded && chosen?.tag && <span className="node-pick clip">{chosen.tag}</span>}
+              {layer && <span className="node-badge node-layer">{layer}</span>}
               {folded && (
-                <span className="node-badge">
-                  {f.variants.length}
+                <span className={`node-badge ${chosen?.tag ? 'node-pick' : ''}`}>
+                  <span className="clip">{chosen?.tag ?? f.variants.length}</span>
                   <ChevronDown size={11} />
                 </span>
               )}
-              {!folded && item?.udp && !item.all && <span className="node-badge">UDP</span>}
             </div>
             <div className="node-line">
               <small>
-                <TypeLabel type={item?.type} />
+                <TypeLabel type={item?.type} transport={item?.transport} />
               </small>
               {health && health.samples >= 2 && (
                 <span
