@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
@@ -49,7 +50,8 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         var dialer: String = ""
         var switchBehavior: String = ""
         var all: MutableList<String>? = null
-        var udp: Boolean = false
+        var transport: String = ""
+        var layer: String = ""
         var hidden: Boolean = false
         var history: Int = -1
         val extra: MutableMap<String?, Int?> = HashMap<String?, Int?>()
@@ -1316,6 +1318,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
     private class Cell {
         var root: LinearLayout? = null
         var name: TextView? = null
+        var layer: TextView? = null
         var badge: TextView? = null
         var type: TextView? = null
         var bottom: LinearLayout? = null
@@ -1333,12 +1336,23 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         cell.name!!.setEllipsize(TextUtils.TruncateAt.END)
         cell.name!!.setMinLines(2)
         top.addView(cell.name, Ui.weight(1f))
+        // Below each other, so that the name keeps its width on a narrow phone.
+        val badges = Ui.vertical(activity)
+        badges.setGravity(Gravity.END)
+        cell.layer = Ui.chip(
+            activity, "", Ui.color(activity, R.color.app_level),
+            Ui.color(activity, R.color.app_level_soft)
+        )
+        cell.layer!!.setTextSize(9f)
+        cell.layer!!.setPadding(Ui.dp(activity, 5f), Ui.dp(activity, 1f), Ui.dp(activity, 5f), Ui.dp(activity, 1f))
+        badges.addView(cell.layer, Ui.wrap())
         cell.badge = Ui.chip(
             activity, "", Ui.color(activity, R.color.app_on_surface_variant),
             Ui.color(activity, R.color.app_badge)
         )
         cell.badge!!.setVisibility(View.GONE)
-        top.addView(cell.badge, Ui.margins(Ui.wrap(), activity, 6f, 0f, 0f, 0f))
+        badges.addView(cell.badge, Ui.margins(Ui.wrap(), activity, 0f, 2f, 0f, 0f))
+        top.addView(badges, Ui.margins(Ui.wrap(), activity, 6f, 0f, 0f, 0f))
         cell.root!!.addView(top, Ui.matchWidth())
         cell.bottom = Ui.horizontal(activity)
         cell.type = Ui.single(Ui.text(activity, "", 11f, R.color.app_on_surface_variant))
@@ -1455,12 +1469,19 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         badge.setVisibility(View.VISIBLE)
     }
 
+    private fun bindLayer(cell: Cell, proxy: Proxy?) {
+        val layer = if (proxy == null) "" else proxy.layer
+        cell.layer!!.setText(layer)
+        cell.layer!!.setVisibility(if (layer.isEmpty()) View.GONE else View.VISIBLE)
+    }
+
     /** One node; inside a dialer menu, base is the node it was folded into and onPick closes it.  */
     private fun bindNode(cell: Cell, groupName: String?, name: String, base: String?, onPick: Runnable?) {
         val group = if (groupName == null) null else proxies.get(groupName)
         val selectable = group != null && SELECTABLE.contains(group.type)
         val proxy = proxies.get(name)
         styleCell(cell, group != null && name == group.now)
+        bindLayer(cell, proxy)
         if (base == null) {
             cell.name!!.setText(name)
             cell.type!!.setText(typeText(proxy))
@@ -1472,7 +1493,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 0, base.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
             cell.name!!.setText(text)
-            cell.type!!.setText(if (proxy == null || proxy.dialer.isEmpty()) "" else "→ " + proxy.dialer)
+            cell.type!!.setText(typeText(proxy) + (if (proxy == null || proxy.dialer.isEmpty()) "" else " → " + proxy.dialer))
         }
         val measurable = proxy == null || !NO_LATENCY.contains(proxy.type)
         val target = testTarget(name)
@@ -1525,12 +1546,12 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             )
         )
         cell.badge!!.setVisibility(View.VISIBLE)
-        val baseTypeText = if (now != null && now != base) {
-            val picked = proxies.get(now)
-            val suffix = now.substring(base.length)
-            if (picked == null || picked.dialer.isEmpty()) suffix else suffix + " → " + picked.dialer
-        } else {
-            typeText(if (hasBase) proxies.get(base) else proxies.get(variants.get(0)))
+        val proxy = proxies.get(now ?: if (hasBase) base else variants.get(0))
+        bindLayer(cell, proxy)
+        var relay = ""
+        if (now != null && now != base) {
+            relay = " · " + now.substring(base.length)
+            if (proxy != null && !proxy.dialer.isEmpty()) relay += " → " + proxy.dialer
         }
         // Only the selected member's latency is shown; the spinner follows whichever is measured.
         var shown = now
@@ -1543,21 +1564,17 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
                 }
             }
         }
+        // The relay comes last: it may be long and get cut off.
+        val text = SpannableStringBuilder(typeText(proxy))
         val shownHealth = testTarget(shown)?.let { nodeHealth[it] }
         if (shownHealth != null && shownHealth.samples >= 2) {
-            val prefix = if (baseTypeText.isNullOrEmpty()) "" else "$baseTypeText · "
-            val rateStr = "${shownHealth.successRate}%"
-            val span = SpannableString(prefix + rateStr)
-            span.setSpan(
+            text.append(" · ").append(
+                "${shownHealth.successRate}%",
                 ForegroundColorSpan(healthGradeColor(shownHealth.grade)),
-                prefix.length,
-                prefix.length + rateStr.length,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
-            cell.type!!.setText(span)
-        } else {
-            cell.type!!.setText(baseTypeText)
         }
+        cell.type!!.setText(text.append(relay))
         bindLatency(
             cell.bottom, nodeTestKey(groupName, shown),
             if (now == null) -1 else delay(groupName, now, 0)
@@ -1957,7 +1974,6 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             proxy.now = value.optString("now", "")
             proxy.fixed = value.optString("fixed", "")
             proxy.testUrl = value.optString("testUrl", "")
-            proxy.udp = value.optBoolean("udp")
             proxy.hidden = value.optBoolean("hidden")
             proxy.dialer = value.optString("dialer-proxy", "")
             proxy.switchBehavior = value.optString("switch-behavior", "")
@@ -1965,6 +1981,9 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
             if (all != null) {
                 proxy.all = ArrayList<String>()
                 for (i in 0..<all.length()) proxy.all!!.add(all.optString(i))
+            } else {
+                proxy.transport = value.optString("transport", "")
+                proxy.layer = NodeLabel.layer(value.optString("layer", ""), value.optBoolean("udp"))
             }
             proxy.history = lastDelay(value.optJSONArray("history"))
             val extra = value.optJSONObject("extra")
@@ -2035,7 +2054,7 @@ internal class ProxiesPage(activity: MainActivity) : Page(activity) {
         }
 
         private fun typeText(proxy: Proxy?): String {
-            return if (proxy == null) "" else proxy.type + (if (proxy.udp) " · UDP" else "")
+            return if (proxy == null) "" else NodeLabel.type(proxy.type!!, proxy.transport)
         }
 
         private const val REVEAL_MS: Long = 600

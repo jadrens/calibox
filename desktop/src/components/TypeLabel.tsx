@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n } from '~/i18n';
-import { formatProxyType } from '~/utils/format';
+import { formatNodeType } from '~/utils/format';
 
 const ICONS: [RegExp, LucideIcon][] = [
   [/^select/, Pointer],
@@ -34,13 +34,13 @@ const ICONS: [RegExp, LucideIcon][] = [
   [/^(shadowsocks|ss|snell|anytls|mieru)/, Lock],
 ];
 
-export function TypeLabel({ type }: { type: string | undefined }) {
+export function TypeLabel({ type, transport }: { type: string | undefined; transport?: string }) {
   const { t } = useI18n();
   const Icon = ICONS.find(([re]) => re.test((type ?? '').toLowerCase()))?.[1];
   return (
     <>
       {Icon && <Icon size={12} aria-hidden="true" />}
-      <span className="clip">{formatProxyType(type, t)}</span>
+      <span className="clip">{formatNodeType(type, transport, t)}</span>
     </>
   );
 }

@@ -83,6 +83,16 @@ function createFakeTimers() {
   };
 }
 
+describe('Node labels', () => {
+  it('update when only the transport or the layer of a node changes', () => {
+    const prev = { a: makeProxy('a', 38, { transport: 'reality', layer: 'l4ut' }) };
+    for (const change of [{ transport: 'adtp-udp' }, { layer: 'l4t' }]) {
+      const next = { a: { ...prev.a, ...change } };
+      expect(reconcileProxies(prev, next).a).toBe(next.a);
+    }
+  });
+});
+
 describe('Connections render throttling and row reconciliation', () => {
   it('commits at most once per second and cancels pending commits on clear (pause)', () => {
     const timers = createFakeTimers();

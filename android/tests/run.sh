@@ -33,6 +33,7 @@ if command -v kotlinc >/dev/null 2>&1; then
         "$sources/app/LatencyResults.kt" \
         "$sources/app/NetworkSwitchRules.kt" \
         "$sources/app/NodeHealth.kt" \
+        "$sources/app/NodeLabel.kt" \
         "$sources/app/PagerMotion.kt" \
         "$sources/app/Palette.kt" \
         "$sources/app/PendingLogs.kt" \
