@@ -32,7 +32,7 @@ export function AddNodesDialog({ profile, onClose }: { profile: ProfileMeta; onC
           <Button disabled={busy} onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button kind="primary" disabled={busy || !links.trim()} onClick={() => void submit()}>
+          <Button kind="primary" busy={busy} disabled={!links.trim()} onClick={() => void submit()}>
             {busy ? t('Please wait…') : t('Add')}
           </Button>
         </>

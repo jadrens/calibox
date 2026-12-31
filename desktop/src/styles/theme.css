@@ -15,6 +15,10 @@
   --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+  /* Feedback, changes in place, things that move. src/app/motion.ts has the same. */
+  --fast: 0.15s;
+  --base: 0.22s;
+  --slow: 0.34s;
 }
 
 :root[data-theme='dark'] {
@@ -143,7 +147,38 @@ p {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(var(--from, 14px));
+  }
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 0));
+  }
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes ring {
+  from {
+    opacity: 0.45;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+@keyframes wait {
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -161,11 +196,64 @@ p {
 }
 
 .page-in {
-  animation: rise 0.32s var(--emphasized) backwards;
+  animation: rise var(--slow) var(--emphasized) backwards;
+}
+
+.panel-in {
+  animation: slide-in var(--base) var(--ease) backwards;
+}
+
+.panel-in.fill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.swap {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.power-button .swap,
+.power-button .swap > span {
+  display: grid;
+  place-items: center;
+}
+
+.settle {
+  display: inline-block;
+  animation: settle var(--slow) var(--emphasized);
+}
+
+.waiting {
+  opacity: 0.4;
+}
+
+/* Hidden at first: most answers come before anyone could read a placeholder. */
+.loading {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  animation:
+    slide-in var(--base) var(--ease) 0.2s backwards,
+    wait 1.6s ease-in-out 0.6s infinite;
+}
+
+.loading i {
+  height: 44px;
+  border-radius: 14px;
+  background: var(--surface-container-high);
+}
+
+.loading.tall i {
+  height: 74px;
+  border-radius: 20px;
 }
 
 .stagger > * {
-  animation: rise 0.4s var(--emphasized) backwards;
+  animation: rise var(--slow) var(--emphasized) backwards;
 }
 
 .stagger > :nth-child(2) {
@@ -295,10 +383,10 @@ p {
   background: var(--surface-container-highest);
   color: var(--on-surface-variant);
   transition:
-    border-radius 0.35s var(--emphasized),
-    background 0.25s var(--ease),
-    color 0.25s var(--ease),
-    transform 0.2s var(--ease);
+    border-radius var(--slow) var(--emphasized),
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--base) var(--ease);
 }
 
 .power-button:active {
@@ -336,6 +424,17 @@ p {
   animation: breathe 1.4s var(--ease) infinite;
 }
 
+/* Once, when the core has started. */
+.power.running .power-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--primary);
+  animation: ring 0.6s var(--ease) forwards;
+}
+
 .tiles {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -351,10 +450,10 @@ p {
   background: var(--surface-container-highest);
   font-weight: 550;
   transition:
-    border-radius 0.35s var(--emphasized),
-    background 0.25s var(--ease),
-    color 0.25s var(--ease),
-    transform 0.2s var(--ease);
+    border-radius var(--slow) var(--emphasized),
+    background var(--base) var(--ease),
+    color var(--base) var(--ease),
+    transform var(--base) var(--ease);
 }
 
 .tile svg {
@@ -406,7 +505,7 @@ p {
   color: var(--on-surface-variant);
   font-size: 14.5px;
   font-weight: 500;
-  transition: color 0.15s var(--ease);
+  transition: color var(--fast) var(--ease);
 }
 
 .app-nav-item > :not(.nav-pill, .ripple) {
@@ -524,7 +623,7 @@ p {
   inset: 0;
   width: 100%;
   border-radius: inherit;
-  transition: background 0.2s var(--ease);
+  transition: background var(--base) var(--ease);
 }
 
 .card-hit:hover:not(:disabled) {
@@ -545,10 +644,10 @@ p {
   font-weight: 550;
   white-space: nowrap;
   transition:
-    border-radius 0.25s var(--emphasized),
-    box-shadow 0.2s var(--ease),
-    background 0.2s var(--ease),
-    opacity 0.2s;
+    border-radius var(--base) var(--emphasized),
+    box-shadow var(--base) var(--ease),
+    background var(--base) var(--ease),
+    opacity var(--base);
 }
 
 .btn:hover:not(:disabled) {
@@ -561,6 +660,15 @@ p {
 
 .btn:disabled {
   opacity: 0.45;
+}
+
+.btn.busy {
+  opacity: 0.8;
+}
+
+.btn .spinner {
+  width: 16px;
+  height: 16px;
 }
 
 .btn.primary {
@@ -616,7 +724,7 @@ p {
   border-radius: 12px;
   background: var(--surface-container-highest);
   box-shadow: inset 0 0 0 1px transparent;
-  transition: box-shadow 0.15s var(--ease);
+  transition: box-shadow var(--fast) var(--ease);
 }
 
 .input {
@@ -663,7 +771,7 @@ textarea.input {
 .select svg {
   flex: none;
   color: var(--on-surface-variant);
-  transition: transform 0.25s var(--emphasized);
+  transition: transform var(--base) var(--emphasized);
 }
 
 .select[aria-expanded='true'] > svg {
@@ -719,8 +827,8 @@ textarea.input {
   background: var(--surface-container-highest);
   box-shadow: inset 0 0 0 2px var(--outline);
   transition:
-    background 0.2s var(--ease),
-    box-shadow 0.2s var(--ease);
+    background var(--base) var(--ease),
+    box-shadow var(--base) var(--ease);
 }
 
 .switch::after {
@@ -733,8 +841,8 @@ textarea.input {
   border-radius: 50%;
   background: var(--outline);
   transition:
-    transform 0.3s var(--emphasized),
-    background 0.2s var(--ease);
+    transform var(--slow) var(--emphasized),
+    background var(--base) var(--ease);
 }
 
 .switch[aria-checked='true'] {
@@ -776,7 +884,7 @@ textarea.input {
   font-weight: 500;
   text-align: center;
   white-space: nowrap;
-  transition: color 0.2s var(--ease);
+  transition: color var(--base) var(--ease);
 }
 
 .side .seg button {
@@ -825,8 +933,8 @@ textarea.input {
   font-weight: 500;
   white-space: nowrap;
   transition:
-    color 0.2s var(--ease),
-    background 0.2s var(--ease);
+    color var(--base) var(--ease),
+    background var(--base) var(--ease);
 }
 
 .tabs button:hover {
@@ -862,8 +970,8 @@ textarea.input {
   font-weight: 500;
   white-space: nowrap;
   transition:
-    background 0.2s var(--ease),
-    border-radius 0.25s var(--emphasized);
+    background var(--base) var(--ease),
+    border-radius var(--base) var(--emphasized);
 }
 
 .chip:hover {
@@ -946,7 +1054,7 @@ textarea.input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background 0.15s var(--ease);
+  transition: background var(--fast) var(--ease);
 }
 
 .table th:first-child,
@@ -976,6 +1084,10 @@ textarea.input {
 
 .table tr.clickable:hover td {
   background: var(--surface-container-high);
+}
+
+.table tr.clickable:focus-visible {
+  outline-offset: -2px;
 }
 
 .table tr.selected td {
@@ -1319,6 +1431,20 @@ textarea.input {
   color: var(--danger);
 }
 
+.toast > button[aria-label] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -3px -4px -3px 0;
+  border-radius: 14px;
+}
+
+.toast > button[aria-label]:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
 .toast svg {
   flex: none;
   margin-top: 2px;
@@ -1357,14 +1483,14 @@ textarea.input {
 
 .progress i {
   display: block;
-  width: 35%;
   height: 100%;
-  border-radius: inherit;
   background: var(--inverse-primary);
-  transition: width 0.4s var(--ease);
+  transform-origin: left;
+  transition: transform var(--slow) var(--ease);
 }
 
 .progress:not([aria-valuenow]) i {
+  width: 35%;
   animation: slide 1.3s var(--ease) infinite;
 }
 
@@ -1444,6 +1570,13 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
+.speed b .speed-value {
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
 .speed b span {
   margin-left: 6px;
   font-size: 14px;
@@ -1470,6 +1603,16 @@ textarea.input {
   position: relative;
   height: 150px;
   border-bottom: 1px solid var(--outline-variant);
+}
+
+.chart-plot,
+.chart-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.chart-plot {
+  overflow: hidden;
 }
 
 .chart svg {
@@ -1532,7 +1675,7 @@ textarea.input {
   margin: 0 -12px;
   padding: 0 12px;
   border-radius: 14px;
-  transition: background 0.2s var(--ease);
+  transition: background var(--base) var(--ease);
 }
 
 .quick:hover {
@@ -1548,6 +1691,7 @@ textarea.input {
 }
 
 .start {
+  animation: rise var(--slow) var(--emphasized) backwards;
   display: grid;
   gap: 16px;
   justify-items: start;
@@ -1738,7 +1882,7 @@ textarea.input {
   width: 0;
   overflow: hidden;
   opacity: 0;
-  transition: opacity 0.15s var(--ease);
+  transition: opacity var(--fast) var(--ease);
 }
 
 .group-bar:hover .group-tools,
@@ -1746,6 +1890,13 @@ textarea.input {
 .group-tools.busy {
   width: auto;
   opacity: 1;
+}
+
+@media (hover: none) {
+  .group-tools {
+    width: auto;
+    opacity: 1;
+  }
 }
 
 @container (max-width: 460px) {
@@ -1764,7 +1915,7 @@ textarea.input {
 .group-arrow {
   flex: none;
   color: var(--on-surface-variant);
-  transition: transform 0.3s var(--emphasized);
+  transition: transform var(--slow) var(--emphasized);
 }
 
 .open > .group-head .group-arrow,
@@ -1817,6 +1968,24 @@ textarea.input {
   padding: 0 10px 10px;
 }
 
+.test-progress {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 3px;
+  margin-bottom: -3px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.test-progress i {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left;
+  transition: transform var(--slow) var(--ease);
+}
+
 .tiles-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--node-min, 175px), 100%), 1fr));
@@ -1833,10 +2002,21 @@ textarea.input {
   background: var(--surface-container-highest);
   box-shadow: inset 0 0 0 1px transparent;
   transition:
-    background 0.25s var(--ease),
-    box-shadow 0.25s var(--ease),
-    border-radius 0.3s var(--emphasized),
-    opacity 0.2s;
+    background var(--base) var(--ease),
+    box-shadow var(--base) var(--ease),
+    border-radius var(--slow) var(--emphasized),
+    opacity var(--base),
+    transform var(--fast) var(--ease);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+
+.node:has(> .card-hit:active) {
+  transform: scale(0.98);
+}
+
+.node .card-hit:focus-visible {
+  outline-offset: -2px;
 }
 
 .drawer .node {
@@ -1879,6 +2059,17 @@ textarea.input {
 .node b {
   font-size: 13.5px;
   font-weight: 550;
+}
+
+/* A long name goes on in a second line instead of losing the part that tells it apart. */
+.node-name {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .node small {
@@ -1964,6 +2155,13 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
+/* A bigger target than the number itself. */
+.node-delay::before {
+  content: '';
+  position: absolute;
+  inset: -8px -6px -6px;
+}
+
 .node-delay:hover {
   background: color-mix(in srgb, var(--on-surface) 9%, transparent);
 }
@@ -2005,8 +2203,8 @@ textarea.input {
   margin-bottom: 10px;
   padding: 12px 14px 12px 20px;
   transition:
-    background 0.25s var(--ease),
-    border-radius 0.3s var(--emphasized);
+    background var(--base) var(--ease),
+    border-radius var(--slow) var(--emphasized);
 }
 
 .profile.on {
@@ -2040,7 +2238,7 @@ textarea.input {
   height: 20px;
   border-radius: 50%;
   box-shadow: inset 0 0 0 2px var(--outline);
-  transition: box-shadow 0.25s var(--emphasized);
+  transition: box-shadow var(--base) var(--emphasized);
 }
 
 .radio[aria-checked='true'] {
@@ -2152,7 +2350,7 @@ textarea.input {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  transition: border-radius 0.3s var(--emphasized);
+  transition: border-radius var(--slow) var(--emphasized);
 }
 
 .swatch[aria-pressed='true'] {
@@ -2232,9 +2430,13 @@ textarea.input {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
     transition: none !important;
+  }
+
+  /* Still tells that something is going on, but nothing turns. */
+  .spinner {
+    animation: wait 2s ease-in-out infinite !important;
   }
 }
 
@@ -2382,7 +2584,7 @@ textarea.input {
   justify-content: center;
   height: 56px;
   border-radius: 14px;
-  transition: border-radius 0.25s var(--emphasized);
+  transition: border-radius var(--base) var(--emphasized);
 }
 
 .heat.day:hover:not(:disabled),

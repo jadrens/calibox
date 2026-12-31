@@ -22,9 +22,6 @@ import android.util.TypedValue
 import android.view.*
 import android.view.View.MeasureSpec
 import android.view.View.OnTouchListener
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
-import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -138,12 +135,12 @@ internal object Ui {
             when (event!!.getActionMasked()) {
                 MotionEvent.ACTION_DOWN -> {
                     if (!v!!.isEnabled()) return@OnTouchListener false
-                    v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(110)
-                        .setInterpolator(DecelerateInterpolator()).start()
+                    v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(Motion.FAST)
+                        .setInterpolator(Motion.OUT).start()
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v!!.animate().scaleX(1f).scaleY(1f).setDuration(320)
-                    .setInterpolator(OvershootInterpolator(3f)).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v!!.animate().scaleX(1f).scaleY(1f).setDuration(Motion.SLOW)
+                    .setInterpolator(Motion.SPRING).start()
 
                 else -> {}
             }
@@ -162,7 +159,7 @@ internal object Ui {
             child.setAlpha(0f)
             child.setTranslationY(dp(column.getContext(), 24f).toFloat())
             child.animate().alpha(1f).translationY(0f).setStartDelay(min(shown, 6) * 45L)
-                .setDuration(340).setInterpolator(DecelerateInterpolator(2f))
+                .setDuration(Motion.SLOW).setInterpolator(Motion.OUT)
                 .withEndAction(Runnable { child.animate().setStartDelay(0) }).start()
             shown++
         }
@@ -202,14 +199,15 @@ internal object Ui {
             view.setVisibility(View.VISIBLE)
         }
         val animator = ValueAnimator.ofInt(from, to)
-        animator.setDuration((if (open) 300 else 240).toLong())
-        animator.setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+        animator.setDuration(if (open) Motion.SLOW else Motion.BASE)
+        animator.setInterpolator(Motion.STANDARD)
         animator.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
             params.height = a!!.getAnimatedValue() as Int
             view.setLayoutParams(params)
         })
-        view.setAlpha(if (open) 0f else 1f)
-        view.animate().alpha(if (open) 1f else 0f).setDuration((if (open) 260 else 160).toLong())
+        // Turning round halfway goes on from what is on the screen.
+        if (open && from == 0) view.setAlpha(0f)
+        view.animate().alpha(if (open) 1f else 0f).setDuration(if (open) Motion.BASE else Motion.FAST)
             .setStartDelay((if (open) 60 else 0).toLong()).start()
         animator.addListener(object : AnimatorListenerAdapter() {
             private var cancelled = false
@@ -283,8 +281,8 @@ internal object Ui {
         header.setOnClickListener(View.OnClickListener { v: View? ->
             val now = body.getVisibility() != View.VISIBLE || body.getLayoutParams().height == 0
             expand(body, now)
-            chevron.animate().rotation((if (now) 180 else 0).toFloat()).setDuration(300)
-                .setInterpolator(OvershootInterpolator(1.5f)).start()
+            chevron.animate().rotation((if (now) 180 else 0).toFloat()).setDuration(Motion.SLOW)
+                .setInterpolator(Motion.SPRING).start()
             prefs.edit().putBoolean(pref, now).apply()
         })
         return card
@@ -302,8 +300,8 @@ internal object Ui {
         val shift = dp(view.getContext(), 36f).toFloat()
         view.setTranslationX(direction * shift)
         view.setTranslationY((if (direction == 0) dp(view.getContext(), 14f) else 0).toFloat())
-        view.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(300)
-            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+        view.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(Motion.SLOW)
+            .setInterpolator(Motion.STANDARD).start()
     }
 
     fun cardParams(context: Context): LinearLayout.LayoutParams {
@@ -487,7 +485,7 @@ internal object Ui {
         view.setText(value)
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         view.setTextColor(color(context, R.color.app_on_surface))
-        view.setMinHeight(dp(context, 44f))
+        view.setMinHeight(dp(context, 48f))
         // The framework switch takes colorAccent from the theme, which a chosen accent can't change.
         val states = arrayOf<IntArray?>(intArrayOf(android.R.attr.state_checked), intArrayOf())
         val primary = color(context, R.color.app_primary)
@@ -936,8 +934,8 @@ internal object Ui {
             val toRight = target.getRight().toFloat()
             if (slide != null) slide!!.cancel()
             slide = ValueAnimator.ofFloat(0f, 1f)
-            slide!!.setDuration(380)
-            slide!!.setInterpolator(OvershootInterpolator(1.1f))
+            slide!!.setDuration(Motion.SLOW)
+            slide!!.setInterpolator(Motion.SPRING)
             slide!!.addUpdateListener(AnimatorUpdateListener { a: ValueAnimator? ->
                 val f = a!!.getAnimatedValue() as Float
                 left = fromLeft + (toLeft - fromLeft) * f

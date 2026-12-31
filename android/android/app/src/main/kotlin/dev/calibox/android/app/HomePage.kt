@@ -13,7 +13,6 @@ import android.view.View.AccessibilityDelegate
 import android.view.View.OnLongClickListener
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.animation.OvershootInterpolator
 import android.widget.*
 import dev.calibox.android.GeoDownload
 import dev.calibox.android.Lang
@@ -1139,7 +1138,7 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         )
         Ui.elevate(checkNotNull(fab), 4f)
         fab!!.setEnabled(state != FAB_IDLE)
-        fab!!.setAlpha(if (state == FAB_IDLE) 0.75f else 1f)
+        fab!!.animate().alpha(if (state == FAB_IDLE) 0.75f else 1f).setDuration(Motion.BASE).start()
         fabIcon!!.setImageTintList(ColorStateList.valueOf(Ui.color(a, tint)))
         // While busy or not set up the last icon stays (play before anything is known).
         val icon = if (state == FAB_STOP)
@@ -1163,8 +1162,8 @@ internal class HomePage(activity: MainActivity) : Page(activity) {
         fabIcon!!.setRotation(-90f)
         fabIcon!!.setScaleX(0.4f)
         fabIcon!!.setScaleY(0.4f)
-        fabIcon!!.animate().rotation(0f).scaleX(1f).scaleY(1f).setDuration(360)
-            .setInterpolator(OvershootInterpolator(2f)).start()
+        fabIcon!!.animate().rotation(0f).scaleX(1f).scaleY(1f).setDuration(Motion.SLOW)
+            .setInterpolator(Motion.SPRING).start()
     }
 
     private fun startRootWithTun() {

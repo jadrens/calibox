@@ -8,7 +8,6 @@ import android.content.Context
 import android.os.Bundle
 import android.view.*
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.PathInterpolator
 import android.widget.*
 import kotlin.math.*
 
@@ -85,7 +84,7 @@ internal class PagePager(context: Context, count: Int, private val listener: Lis
         val next = ValueAnimator.ofFloat(position, target.toFloat())
         animation = next
         next.setDuration(min(420.0, 260 * sqrt(abs(position - target).toDouble()) + 80).toLong())
-        next.setInterpolator(PathInterpolator(.2f, 0f, 0f, 1f))
+        next.setInterpolator(Motion.STANDARD)
         next.addUpdateListener(AnimatorUpdateListener { value: ValueAnimator? ->
             scrollTo(
                 Math.round(value!!.getAnimatedValue() as Float * pageWidth), 0

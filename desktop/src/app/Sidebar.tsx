@@ -21,7 +21,7 @@ import {
 import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { Button, Menu, type MenuState, Segmented, Spinner, Tag } from '~/components/ui';
+import { Button, Menu, type MenuState, Segmented, Spinner, Swap, Tag } from '~/components/ui';
 import { ensureLanguage, LANGUAGES, msg, resolveLanguage, useI18n } from '~/i18n';
 import {
   activeTabAtom,
@@ -159,10 +159,12 @@ export function Sidebar({
           aria-label={action}
           onClick={() => void (running ? core.stop() : core.start())}
         >
-          {busy ? <Spinner /> : <Power size={22} strokeWidth={2.4} />}
+          <Swap id={busy ? 'busy' : 'power'}>{busy ? <Spinner /> : <Power size={22} strokeWidth={2.4} />}</Swap>
         </button>
         <div className="grow">
-          <b className="clip">{stateText}</b>
+          <b className="clip" role="status">
+            <Swap id={stateText}>{stateText}</Swap>
+          </b>
           <small className="num clip">
             {running ? <Uptime startedAt={status.startedAt} /> : geodataHint ?? (!busy && action)}
           </small>

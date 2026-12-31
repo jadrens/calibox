@@ -51,7 +51,7 @@ export function RuleDialog({ rule = '', note = '', onClose, onDone }: { rule?: s
       footer={
         <>
           <Button onClick={onClose}>{t('Cancel')}</Button>
-          <Button kind="primary" disabled={busy || !text.trim()} onClick={() => void submit()}>
+          <Button kind="primary" busy={busy} disabled={!text.trim()} onClick={() => void submit()}>
             {t('Add')}
           </Button>
         </>

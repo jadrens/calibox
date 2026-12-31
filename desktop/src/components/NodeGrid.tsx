@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
-import { memo, type MouseEvent, useState } from 'react';
+import { memo, type MouseEvent, startTransition, useEffect, useRef, useState } from 'react';
+import { SLOW } from '~/app/motion';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
@@ -12,6 +13,23 @@ import { TypeLabel } from './TypeLabel';
 import { Menu, type MenuState, Spinner } from './ui';
 
 const isSelectable = (type: string) => !['LoadBalance', 'Relay'].includes(type);
+
+/** About two screens of nodes. The others follow once the group has opened, so that it opens smoothly. */
+const FIRST = 40;
+
+/** A delay that was just measured settles in. The ones already known only stand there. */
+export function Delay({ busy, delay, waiting }: { busy: boolean; delay: number | null; waiting?: boolean }) {
+  const { t } = useI18n();
+  const measured = useRef(false);
+  if (busy || waiting) measured.current = true;
+  if (busy) return <Spinner />;
+  const text = formatDelayText(delay, t);
+  return (
+    <span key={waiting ? 'waiting' : 'done'} className={waiting ? 'waiting' : measured.current ? 'settle' : ''}>
+      {text}
+    </span>
+  );
+}
 
 type NodeGridProps = {
   group: ProxyItem;
@@ -32,6 +50,7 @@ function areNodeGridPropsEqual(prev: NodeGridProps, next: NodeGridProps): boolea
     return false;
   }
   if (prev.nodes === next.nodes) return true;
+  if (prev.nodes.testing.has(prev.group.name) !== next.nodes.testing.has(next.group.name)) return false;
   return isGroupGridEqual(
     next.group,
     next.list,
@@ -54,6 +73,15 @@ export const NodeGrid = memo(function NodeGrid({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const proxies = nodes.proxies ?? {};
   const selectable = isSelectable(group.type);
+  const waiting = nodes.testing.has(group.name);
+  const chosenAt = list.findIndex((f) => f.variants.some((v) => v.name === group.now));
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    const rest = setTimeout(() => startTransition(() => setAll(true)), SLOW * 1000 + 60);
+    return () => clearTimeout(rest);
+  }, []);
+  // The chosen node is always there, as the page can scroll to it.
+  const drawn = all ? list : list.slice(0, Math.max(FIRST, chosenAt + 1));
 
   const openVariants = (e: MouseEvent, f: FoldedNodeGroup) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -81,7 +109,7 @@ export const NodeGrid = memo(function NodeGrid({
 
   return (
     <div className="tiles-grid" role="radiogroup" aria-label={group.name}>
-      {list.map((f) => {
+      {drawn.map((f) => {
         const folded = f.variants.length > 1;
         const chosen = f.variants.find((v) => v.name === group.now);
         const node = chosen?.name ?? f.primary;
@@ -124,7 +152,7 @@ export const NodeGrid = memo(function NodeGrid({
               }}
             />
             <div className="node-line">
-              <b className="clip grow">
+              <b className="node-name grow">
                 <NodeName name={folded ? f.base : node} group={Boolean(item?.all)} />
               </b>
               {layer && <span className="node-badge node-layer">{layer}</span>}
@@ -166,7 +194,7 @@ export const NodeGrid = memo(function NodeGrid({
                 </button>
               )}
               <button type="button" className="node-delay" title={t('Test')} style={{ color: delayColor(delay) }} onClick={test}>
-                {busy ? <Spinner /> : formatDelayText(delay, t)}
+                <Delay busy={busy} waiting={waiting} delay={delay} />
               </button>
             </div>
           </div>

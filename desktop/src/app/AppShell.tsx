@@ -1,9 +1,10 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { AnimatePresence, MotionConfig } from 'motion/react';
-import { type ComponentType, lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentType, type CSSProperties, lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { Button, ConfirmHost, Field, Modal, Spinner, ToastHost } from '~/components/ui';
+import { SPRING } from '~/app/motion';
 import { useCoreReleaseCheck } from '~/app/useCoreRelease';
 import { ensureLanguage, resolveLanguage, useI18n } from '~/i18n';
 import { HomePage } from '~/pages/Home';
@@ -410,7 +411,7 @@ function DeepLinkDialog() {
           <Button disabled={busy} onClick={close}>
             {t('Cancel')}
           </Button>
-          <Button kind="primary" disabled={busy} onClick={() => void confirm()}>
+          <Button kind="primary" busy={busy} onClick={() => void confirm()}>
             {busy ? t('Importing…') : t('Import')}
           </Button>
         </>
@@ -460,13 +461,20 @@ export function AppShell() {
     return () => window.clearTimeout(timer);
   }, []);
   const Current = PAGES[tab];
+  const place = NAV.findIndex(({ id }) => id === tab);
+  const before = useRef(place);
+  const side = useRef(1);
+  if (before.current !== place) {
+    side.current = Math.sign(place - before.current);
+    before.current = place;
+  }
   return (
-    <MotionConfig reducedMotion="user" transition={{ type: 'spring', bounce: 0.14, visualDuration: 0.32 }}>
+    <MotionConfig reducedMotion="user" transition={SPRING}>
     <div className="app">
       <Sidebar onPreloadTab={(id) => void preloadTab(id)} onSelectTab={selectTab} />
       <main className="app-content">
         <Suspense fallback={<div className="empty"><Spinner /></div>}>
-          <div key={tab} className="page page-in">
+          <div key={tab} className="page page-in" style={{ '--from': `${side.current * 14}px` } as CSSProperties}>
             <ErrorBoundary>
               <Current />
             </ErrorBoundary>

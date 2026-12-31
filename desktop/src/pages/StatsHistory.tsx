@@ -2,6 +2,7 @@ import { useAtomValue } from 'jotai';
 import { CalendarDays, ChartLine, ChevronLeft, ChevronRight, Grid3x3, Table2, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
+import { onRowKey } from '~/app/rowKey';
 import { useDocumentVisible, useRefresh } from '~/app/useCore';
 import { useSettings } from '~/app/useSettings';
 import { CalendarView, DayBars, HoursView, LineView } from '~/components/HistoryCharts';
@@ -173,7 +174,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
           </thead>
           <tbody>
             {rows.slice(0, TABLE_ROWS).map((p) => (
-              <tr key={p.start} className={`clickable ${selection?.start === p.start ? 'selected' : ''}`} onClick={() => pick(p)}>
+              <tr key={p.start} className={`clickable ${selection?.start === p.start ? 'selected' : ''}`} tabIndex={0} onClick={() => pick(p)} onKeyDown={onRowKey(() => pick(p))}>
                 <td>
                   <button type="button">{formatSlot(p.start, data.step, lang)}</button>
                 </td>
@@ -330,7 +331,7 @@ export function StatsHistory({ scope, startedAt, search }: { scope: StatsScope; 
                 const on = entry?.by === kind && entry.key === k.key;
                 const toggle = () => setEntry(on ? null : { by: kind, key: k.key });
                 return (
-                  <tr key={k.key} className={`clickable ${on ? 'selected' : ''}`} onClick={toggle}>
+                  <tr key={k.key} className={`clickable ${on ? 'selected' : ''}`} tabIndex={0} onClick={toggle} onKeyDown={onRowKey(toggle)}>
                     <td title={k.key}>
                       <button type="button" title={t('Show only its history')}>
                         {k.key}

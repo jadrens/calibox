@@ -2,20 +2,21 @@ import { useAtom, useAtomValue } from 'jotai';
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Folder, Link, PinOff, Plus, SlidersHorizontal, Zap } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SETTLE, useTiming } from '~/app/motion';
 import { useCore } from '~/app/useCore';
 import { type Nodes, useNodes } from '~/app/useNodes';
 import { AddNodesDialog } from '~/components/AddNodes';
 import { DialerDialog, DialersDialog, isChained } from '~/components/Dialers';
 import { NodeDisplay } from '~/components/NodeDisplay';
-import { NodeGrid } from '~/components/NodeGrid';
+import { Delay, NodeGrid } from '~/components/NodeGrid';
 import { NodeName } from '~/components/NodeName';
 import { TypeLabel } from '~/components/TypeLabel';
-import { Button, CoreStopped, Empty, Modal, Page, SearchBox, Spinner, Tag } from '~/components/ui';
+import { Button, CoreStopped, Empty, Loading, LoadFailed, Modal, Page, SearchBox, Swap, Tag } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { foldRelayNodesAtom, profilesAtom } from '~/store/app';
 import { hideFailedAtom, nodeSortAtom, openGroupsAtom } from '~/store/nodes';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
-import { delayColor, formatDelayText, resolveDelay } from '~/utils/format';
+import { delayColor, resolveDelay } from '~/utils/format';
 import { groupEntries, listNodes, nameMatches, type NodeFilter, nowChain } from '~/utils/nodeList';
 import { foldedNodeGroupsEqual, isGroupGridEqual } from '~/utils/nodesState';
 import { type FoldedNodeGroup, parseGroupName } from '~/utils/relayNames';
@@ -34,7 +35,7 @@ function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: 'auto', opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          transition={{ type: 'spring', bounce: 0, visualDuration: 0.28 }}
+          transition={useTiming(SETTLE)}
         >
           {children}
         </motion.div>
@@ -167,21 +168,21 @@ const GroupCard = memo(function GroupCard({
                   <Crosshair size={15} />
                 </Button>
               )}
-              <Button kind="quiet" small icon={t('Test')} disabled={busy} onClick={() => void nodes.testGroup(name)}>
-                {busy ? <Spinner /> : <Zap size={15} />}
+              <Button kind="quiet" small icon={t('Test')} busy={busy} onClick={() => void nodes.testGroup(name)}>
+                <Zap size={15} />
               </Button>
             </span>
             {delay !== null && (
               <span className="num group-delay" style={{ color: delayColor(delay) }}>
-                {formatDelayText(delay, t)}
+                <Delay busy={false} waiting={busy} delay={delay} />
               </span>
             )}
             <ChevronDown size={18} className="group-arrow" />
           </div>
           <div className="group-now">
             <i style={{ background: delay === null ? 'var(--outline)' : delayColor(delay) }} />
-            <span className="clip" title={chainText}>
-              {chainText || t('Automatic')}
+            <span className="grow" title={chainText}>
+              <Swap id={chainText}>{chainText || t('Automatic')}</Swap>
             </span>
           </div>
         </div>
@@ -300,7 +301,7 @@ export function NodesPage() {
       title={
         <>
           <h1>{title}</h1>
-          <Tag tone="accent">{t('{0} groups', names.length)}</Tag>
+          {proxies && <Tag tone="accent">{t('{0} groups', names.length)}</Tag>}
         </>
       }
       tools={
@@ -318,12 +319,17 @@ export function NodesPage() {
               <Plus size={17} />
             </Button>
           )}
-          <Button icon={t('Test all groups')} disabled={testing} onClick={() => void nodes.testAll(names)}>
-            {testing ? <Spinner /> : <Zap size={17} />}
+          {nodes.progress && (
+            <span className="muted num" role="status">
+              {t('Tested {0} of {1}', nodes.progress.done, nodes.progress.total)}
+            </span>
+          )}
+          <Button icon={t('Test all groups')} busy={testing} disabled={names.length === 0} onClick={() => void nodes.testAll(names)}>
+            <Zap size={17} />
           </Button>
           <Button
             icon={anyOpen ? t('Collapse all') : t('Expand all')}
-            disabled={Boolean(query)}
+            disabled={Boolean(query) || names.length === 0}
             onClick={() =>
               setOpened((prev) => {
                 const next = anyOpen ? [] : allKeys;
@@ -339,6 +345,12 @@ export function NodesPage() {
         </>
       }
     >
+      {nodes.progress && (
+        <div className="test-progress" aria-hidden="true">
+          <i style={{ transform: `scaleX(${nodes.progress.done / Math.max(1, nodes.progress.total)})` }} />
+        </div>
+      )}
+      {!proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={6} tall />)}
       {proxies && entries.length === 0 && (
         <Empty title={query ? t('No matching group or node') : t('This profile has no groups')} />
       )}

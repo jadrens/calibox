@@ -3,9 +3,10 @@ import { Pause, Play, X } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
+import { onRowKey } from '~/app/rowKey';
 import { useCore, useDocumentVisible } from '~/app/useCore';
 import { RuleDialog } from '~/components/RuleDialog';
-import { Button, CoreStopped, Empty, KeyValue, Modal, Page, SearchBox } from '~/components/ui';
+import { Button, CoreStopped, Empty, KeyValue, Loading, Modal, Page, SearchBox } from '~/components/ui';
 import { useI18n } from '~/i18n';
 import { apiConfigAtom, askConfirm, attempt } from '~/store/app';
 import type { ConnectionsSnapshot } from '~/types/calibox';
@@ -38,7 +39,7 @@ const ConnectionRowItem = memo(function ConnectionRowItem({
 }) {
   const host = hostOf(c);
   return (
-    <tr className="clickable" onClick={() => onSelect(c)}>
+    <tr className="clickable" tabIndex={0} onClick={() => onSelect(c)} onKeyDown={onRowKey(() => onSelect(c))}>
       <td title={host}>
         {host}
         <span className="muted">:{c.metadata.destinationPort}</span>
@@ -77,6 +78,7 @@ export function ConnectionsPage() {
   const visible = useDocumentVisible();
   const [rows, setRows] = useState<ConnectionRow[]>([]);
   const [totals, setTotals] = useState({ up: 0, down: 0 });
+  const [loaded, setLoaded] = useState(false);
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('time');
@@ -100,6 +102,7 @@ export function ConnectionsPage() {
         const reconciled = reconcileConnectionRows(rowsRef.current, list, bytes, at, before);
         rowsRef.current = reconciled.rows;
         last.current = { at, bytes: reconciled.bytes };
+        setLoaded(true);
         setRows((prev) => (prev === reconciled.rows ? prev : reconciled.rows));
         setTotals((prev) => reconcileTotals(prev, snap.uploadTotal ?? 0, snap.downloadTotal ?? 0));
         setNow((prev) => reconcileNow(prev, at, list.length > 0 || selectedIdRef.current !== null));
@@ -211,7 +214,9 @@ export function ConnectionsPage() {
         </>
       }
     >
-      {shown.length === 0 ? (
+      {!loaded ? (
+        <Loading rows={8} />
+      ) : shown.length === 0 ? (
         <Empty title={search ? t('No matching connection') : t('No open connections')} />
       ) : (
         <div className="scroll">

@@ -1,8 +1,9 @@
 import { useAtom, useAtomValue } from 'jotai';
 import { Check, ChevronDown, CircleAlert, Download, Info, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BASE, FAST, LEAVE, SETTLE, useTiming } from '~/app/motion';
 import { useCore } from '~/app/useCore';
 import { useI18n } from '~/i18n';
 import {
@@ -42,12 +43,69 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   kind?: 'primary' | 'danger' | 'quiet';
   small?: boolean;
   icon?: string;
+  /** What it started is still running. An icon makes way for the spinner. */
+  busy?: boolean;
 };
 
-export function Button({ kind, small, icon, className = '', ...rest }: ButtonProps) {
-  const names = ['btn', kind, small && 'small', icon && 'icon', className].filter(Boolean).join(' ');
-  return <button type="button" className={names} title={icon} aria-label={icon} {...rest} />;
+export function Button({ kind, small, icon, busy, disabled, className = '', children, ...rest }: ButtonProps) {
+  const names = ['btn', kind, small && 'small', icon && 'icon', busy && 'busy', className].filter(Boolean).join(' ');
+  return (
+    <button type="button" className={names} title={icon} aria-label={icon} aria-busy={busy || undefined} disabled={disabled || busy} {...rest}>
+      {busy && <Spinner />}
+      {!(busy && icon) && children}
+    </button>
+  );
 }
+
+/** Replaces a short text or icon by the next one. `id` tells them apart. */
+export function Swap({ id, className = '', children }: { id: string; className?: string; children: ReactNode }) {
+  return (
+    <span className={`swap ${className}`}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={id}
+          className="clip"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8, transition: useTiming({ duration: FAST }) }}
+          transition={useTiming({ duration: BASE })}
+        >
+          {children}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+/** Tab keeps to the dialog. A dialog opened from it has its own. */
+export function keepFocus(e: ReactKeyboardEvent<HTMLElement>) {
+  const box = e.currentTarget;
+  if (e.key !== 'Tab' || !box.contains(e.target as Node)) return;
+  const list = [...box.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex="0"]')].filter(
+    (el) => !el.matches(':disabled, [tabindex="-1"]') && el.offsetParent !== null,
+  );
+  const [first, last] = [list[0], list[list.length - 1]];
+  const at = document.activeElement;
+  if (!first) e.preventDefault();
+  else if (e.shiftKey ? at === first || at === box : at === last) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}
+
+/** Arrow keys choose among options that are one stop for Tab. */
+function chooseByArrow(e: ReactKeyboardEvent<HTMLElement>) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const list = [...e.currentTarget.querySelectorAll('button')];
+  const next = list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length];
+  next?.focus();
+  next?.click();
+}
+
+const tabStop = <T extends string>(options: Option<T>[], value: T, i: number) =>
+  options[i].value === value || (i === 0 && options.every((o) => o.value !== value)) ? 0 : -1;
 
 export function Switch({
   checked,
@@ -88,9 +146,9 @@ export function Segmented<T extends string>({
 }) {
   const id = useId();
   return (
-    <div className="seg" role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} onClick={() => onChange(o.value)}>
+    <div className="seg" role="radiogroup" aria-label={label} onKeyDown={chooseByArrow}>
+      {options.map((o, i) => (
+        <button key={o.value} type="button" role="radio" tabIndex={tabStop(options, value, i)} aria-checked={o.value === value} onClick={() => onChange(o.value)}>
           {o.value === value && <motion.i layoutId={id} className="seg-thumb" />}
           <span>{o.label}</span>
         </button>
@@ -110,9 +168,9 @@ export function Tabs<T extends string>({
 }) {
   const id = useId();
   return (
-    <div className="tabs" role="tablist">
-      {options.map((o) => (
-        <button key={o.value} type="button" role="tab" aria-selected={o.value === value} onClick={() => onChange(o.value)}>
+    <div className="tabs" role="tablist" onKeyDown={chooseByArrow}>
+      {options.map((o, i) => (
+        <button key={o.value} type="button" role="tab" tabIndex={tabStop(options, value, i)} aria-selected={o.value === value} onClick={() => onChange(o.value)}>
           {o.label}
           {o.value === value && <motion.i layoutId={id} className="tab-line" />}
         </button>
@@ -164,13 +222,60 @@ export function Empty({ title, hint, children }: { title: string; hint?: string;
   );
 }
 
+/** The content of a tab. It comes from the side on which its tab is. */
+export function TabPanel({ index, className = '', children }: { index: number; className?: string; children: ReactNode }) {
+  const from = useRef(index);
+  const side = useRef(0);
+  if (from.current !== index) {
+    side.current = Math.sign(index - from.current);
+    from.current = index;
+  }
+  return (
+    <div key={index} role="tabpanel" className={`panel-in ${className}`} style={{ '--from': `${side.current * 24}px` } as CSSProperties}>
+      {children}
+    </div>
+  );
+}
+
+/** Stands for content that is on its way. It stays hidden for a moment, as most answers are quick. */
+export function Loading({ rows = 4, tall }: { rows?: number; tall?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className={`loading ${tall ? 'tall' : ''}`} role="status" aria-label={t('Loading')}>
+      {Array.from({ length: rows }, (_, i) => (
+        <i key={i} />
+      ))}
+    </div>
+  );
+}
+
+export function LoadFailed({ error, onRetry }: { error: string; onRetry: () => unknown }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const retry = async () => {
+    setBusy(true);
+    await onRetry();
+    setBusy(false);
+  };
+  return (
+    <div className="empty" role="alert">
+      <CircleAlert size={28} className="danger" />
+      <b>{t('Could not load')}</b>
+      <span className="selectable">{error}</span>
+      <Button busy={busy} onClick={() => void retry()}>
+        {t('Retry')}
+      </Button>
+    </div>
+  );
+}
+
 export function CoreStopped({ title }: { title: string }) {
   const { t } = useI18n();
   const { busy, start } = useCore();
   return (
     <Page title={title} fill>
       <Empty title={t('The core is not running')} hint={t('Start it to see this page.')}>
-        <Button kind="primary" disabled={busy} onClick={() => void start()}>
+        <Button kind="primary" busy={busy} onClick={() => void start()}>
           {t('Start')}
         </Button>
       </Empty>
@@ -293,7 +398,7 @@ export function Modal({
     (target ?? box.current)?.focus();
   }, []);
   return createPortal(
-    <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: 0.18 }}>
+    <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} transition={useTiming({ duration: BASE })}>
       <motion.div
         ref={box}
         tabIndex={-1}
@@ -301,9 +406,10 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        onKeyDown={keepFocus}
         initial={{ y: 32, scale: 0.94 }}
         animate={{ y: 0, scale: 1 }}
-        exit={{ y: 12, scale: 0.97, transition: { duration: 0.15 } }}
+        exit={{ y: 12, scale: 0.97, transition: LEAVE }}
       >
         <header>
           <h2 className="clip">{title}</h2>
@@ -370,6 +476,10 @@ function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
     (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector('button'))?.focus();
   }, [menu]);
   const move = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      return onClose();
+    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step || !box.current) return;
     e.preventDefault();
@@ -387,8 +497,8 @@ function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
         style={{ ...pos, minWidth: menu.width, transformOrigin: 'top' }}
         initial={{ opacity: 0, scaleY: 0.7, y: -6 }}
         animate={{ opacity: 1, scaleY: 1, y: 0 }}
-        exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.1 } }}
-        transition={{ type: 'spring', bounce: 0.1, visualDuration: 0.2 }}
+        exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: FAST } }}
+        transition={useTiming({ ...SETTLE, visualDuration: BASE })}
         onKeyDown={move}
       >
         {menu.items.map((item, i) => (
@@ -440,7 +550,7 @@ export function GeodataProgressView({
         aria-valuemax={100}
         aria-valuenow={percent ?? undefined}
       >
-        <i style={percent !== null ? { width: `${percent}%` } : undefined} />
+        <i style={percent !== null ? { transform: `scaleX(${percent / 100})` } : undefined} />
       </div>
       <small>
         {geodata.received > 0
@@ -471,7 +581,7 @@ export function ToastHost() {
             className="toast info"
             initial={{ opacity: 0, y: 40, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
+            exit={{ opacity: 0, scale: 0.94, transition: LEAVE }}
           >
             <Download size={17} />
             <GeodataProgressView geodata={geodata} />
@@ -484,7 +594,7 @@ export function ToastHost() {
             className={`toast ${toast.tone}`}
             initial={{ opacity: 0, y: 40, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.15 } }}
+            exit={{ opacity: 0, scale: 0.94, transition: LEAVE }}
           >
             {toast.tone === 'success' ? <Check size={17} /> : toast.tone === 'error' ? <CircleAlert size={17} /> : <Info size={17} />}
             <span>{toast.message}</span>

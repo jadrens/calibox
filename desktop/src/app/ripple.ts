@@ -1,9 +1,11 @@
+import { motionReduced } from './motion';
+
 const TARGETS = '.btn, .chip, .select, .tile, .power-button, .app-nav-item, .card-hit, .quick, .seg button, .tabs button, .menu button';
 
 export function installRipple(): void {
   document.addEventListener('pointerdown', (e) => {
     const target = e.button === 0 && e.target instanceof Element ? e.target.closest<HTMLButtonElement>(TARGETS) : null;
-    if (!target || target.disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!target || target.disabled || motionReduced()) return;
     const box = target.getBoundingClientRect();
     const x = e.clientX - box.left;
     const y = e.clientY - box.top;

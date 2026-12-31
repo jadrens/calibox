@@ -7,7 +7,7 @@ import { useCore, useRefresh } from '~/app/useCore';
 import { useCoreRelease } from '~/app/useCoreRelease';
 import { useSettings } from '~/app/useSettings';
 import { NodeDisplay } from '~/components/NodeDisplay';
-import { Button, Field, KeyValue, Page, Segmented, Select, SettingRow, Switch, Tabs, Tag } from '~/components/ui';
+import { Button, Field, KeyValue, Page, Segmented, Select, SettingRow, Switch, TabPanel, Tabs, Tag } from '~/components/ui';
 import { LANGUAGES, useI18n } from '~/i18n';
 import { apiConfigAtom, appSettingsAtom, askConfirm, attempt, coreUpdateAtom, notify, platformInfoAtom, refreshAll, settingsSectionAtom, tunStatusAtom } from '~/store/app';
 import { ACCENT_PRESETS, normalizeHexColor } from '~/styles/palette';
@@ -609,15 +609,15 @@ function CoreVersion() {
           </Button>
         )}
         {coreUpdate ? (
-          <Button kind="primary" disabled={busy} onClick={() => void updateCore()}>
+          <Button kind="primary" busy={busy} onClick={() => void updateCore()}>
             {t('Update core')}
           </Button>
         ) : release ? (
-          <Button kind="primary" disabled={busy} onClick={() => void changeCore(true)}>
+          <Button kind="primary" busy={busy} onClick={() => void changeCore(true)}>
             {download === null ? t('Download and update') : t('Downloading {0}%', download)}
           </Button>
         ) : (
-          <Button disabled={busy || checking} onClick={() => void check()}>
+          <Button busy={checking} disabled={busy} onClick={() => void check()}>
             {checking ? t('Checking…') : t('Check for updates')}
           </Button>
         )}
@@ -1092,9 +1092,9 @@ export function SettingsPage() {
           { value: 'appearance', label: t('Appearance') },
         ]}
       />
-      <div key={section} className="scroll page-in">
+      <TabPanel index={Object.keys(SECTIONS).indexOf(section)} className="scroll">
         <Section />
-      </div>
+      </TabPanel>
     </Page>
   );
 }
