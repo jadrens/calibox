@@ -206,6 +206,7 @@ export interface AppSettings {
   controllerHost: string;
   controllerPort: number;
   controllerSecret: string;
+  protectApi: boolean;
   manualController: ControllerConfig | null;
   systemProxyEnabled?: boolean;
   systemProxyMode: 'manual' | 'pac' | string;

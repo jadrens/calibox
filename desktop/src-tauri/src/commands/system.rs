@@ -230,6 +230,7 @@ pub async fn update_app_settings(
         should_reload = cur.geoip_url != next.geoip_url
             || cur.geosite_url != next.geosite_url
             || cur.allow_lan != next.allow_lan
+            || cur.protect_api != next.protect_api
             || cur.config_overrides != next.config_overrides;
         proxy_changed = cur.system_proxy_bypass != next.system_proxy_bypass
             || cur.system_proxy_mode != next.system_proxy_mode
@@ -610,6 +611,7 @@ fn merge_preserved_device_settings(restored: &mut AppSettings, existing: &AppSet
     restored.pac_script = existing.pac_script.clone();
     restored.tun_enabled = existing.tun_enabled;
     restored.allow_lan = existing.allow_lan;
+    restored.protect_api = existing.protect_api;
     restored.geoip_url = existing.geoip_url.clone();
     restored.geosite_url = existing.geosite_url.clone();
     restored.check_core_updates = existing.check_core_updates;
@@ -1384,6 +1386,7 @@ mod tests {
             Some("function FindProxyForURL(){return 'DIRECT';}".to_string());
         backup_settings.tun_enabled = Some(true);
         backup_settings.allow_lan = true;
+        backup_settings.protect_api = false;
         backup_settings.geoip_url = Some("https://backup.example/geoip.dat".to_string());
         backup_settings.geosite_url = Some("https://backup.example/geosite.dat".to_string());
         backup_settings.check_core_updates = false;
@@ -1453,6 +1456,7 @@ mod tests {
         assert_eq!(restored.pac_script, local.pac_script);
         assert_eq!(restored.tun_enabled, local.tun_enabled);
         assert_eq!(restored.allow_lan, local.allow_lan);
+        assert!(restored.protect_api);
         assert_eq!(restored.geoip_url, local.geoip_url);
         assert_eq!(restored.geosite_url, local.geosite_url);
         assert_eq!(restored.check_core_updates, local.check_core_updates);

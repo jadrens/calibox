@@ -43,6 +43,8 @@
   "All": "全部",
   "All rules {0}": "全部规则 {0}",
   "Allow LAN": "允许局域网连接",
+  "Protect the core API": "保护内核 API",
+  "Only this computer can reach it, with a password that the app chose. Turn off to use the address, password and web panel of the profile.": "仅限本机访问，密码由应用生成。关闭后使用配置中的地址、密码和 Web 面板。",
   "An inbound listener was skipped due to insufficient port privileges or a port conflict.": "因缺少低位端口权限或端口已被占用，部分入站监听被跳过，请检查端口占用或授予网络权限。",
   "An outbound requiring packet-driver privileges was disabled to prevent unencrypted fallback. Authorize privileges to restore it.": "为避免缺少权限时明文回退，部分加速节点已暂时停用，授予内核权限后即可恢复。",
   "Another program asked for this. Import it only if you trust the source.": "请求来自其他程序，确认来源可信再导入。",

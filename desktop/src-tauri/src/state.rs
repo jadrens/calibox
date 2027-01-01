@@ -379,6 +379,8 @@ pub struct AppSettings {
     pub controller_host: String,
     pub controller_port: u16,
     pub controller_secret: String,
+    /// The API listens only on this device, with the secret above, whatever the profile says.
+    pub protect_api: bool,
     pub manual_controller: Option<ControllerConfig>,
     pub system_proxy_enabled: bool,
     pub system_proxy_mode: String,
@@ -423,6 +425,7 @@ impl Default for AppSettings {
             controller_host: "127.0.0.1".to_string(),
             controller_port: 9090,
             controller_secret: crate::settings::generate_controller_secret(),
+            protect_api: true,
             manual_controller: None,
             system_proxy_enabled: false,
             system_proxy_mode: "manual".to_string(),

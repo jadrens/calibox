@@ -174,6 +174,16 @@ function NetworkSettings() {
             onChange={(allowLan) => void update({ allowLan })}
           />
         </SettingRow>
+        <SettingRow
+          label={t('Protect the core API')}
+          hint={t('Only this computer can reach it, with a password that the app chose. Turn off to use the address, password and web panel of the profile.')}
+        >
+          <Switch
+            checked={settings.protectApi}
+            label={t('Protect the core API')}
+            onChange={(protectApi) => void update({ protectApi })}
+          />
+        </SettingRow>
         <SettingRow label={t('Addresses that skip the proxy')}>
           <TextSetting
             width={360}
