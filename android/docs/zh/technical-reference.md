@@ -64,7 +64,7 @@ adb shell pm grant dev.calibox.tsu android.permission.POST_NOTIFICATIONS
 | 连接 | 每秒刷新的活动连接、实时速度、筛选与排序、详情、断开单个或全部 |
 | 日志 | 按级别实时日志、筛选、暂停、清空 |
 
-界面与 `calibox-core/client-dashboard` 网页面板使用同样的布局、圆角、组件样式和默认的 calibox 暖色配色，由本项目的原生 Kotlin 视图实现（`Ui.kt`）；动效沿用 [FlClash](https://github.com/chen08209/FlClash) 与 [LibChecker](https://github.com/LibChecker/LibChecker) 的做法：
+界面与 `calibox-core/dashboard` 网页面板使用同样的布局、圆角、组件样式和默认的 calibox 暖色配色，由本项目的原生 Kotlin 视图实现（`Ui.kt`）；动效沿用 [FlClash](https://github.com/chen08209/FlClash) 与 [LibChecker](https://github.com/LibChecker/LibChecker) 的做法：
 
 - 分区卡片圆角 14dp、列表卡片 12dp、节点 8dp，均为 1px 描边、无阴影；标题前是 40dp 的色调图标块。
 - 代理组标出切换节点时对已有连接的处理方式（`reset-conn`、`keep-conn`、`trans-conn`，长按显示说明）；内核因权限不足而停用或替换功能时，“核心”卡片显示告警数，点按查看详情（`/warnings`）。

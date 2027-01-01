@@ -64,7 +64,7 @@ Dashboard parts:
 | Connections | Active connections refreshed every second, live speed, filter and sort, details, close one or all |
 | Logs | Live logs by level, filter, pause, clear |
 
-The app shares its layout, corner sizes, component styles and default warm calibox palette with the web panel in `calibox-core/client-dashboard`, implemented with this project's native Kotlin views (`Ui.kt`). Motion still follows [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker):
+The app shares its layout, corner sizes, component styles and default warm calibox palette with the web panel in `calibox-core/dashboard`, implemented with this project's native Kotlin views (`Ui.kt`). Motion still follows [FlClash](https://github.com/chen08209/FlClash) and [LibChecker](https://github.com/LibChecker/LibChecker):
 
 - Section cards have 14dp corners, list cards 12dp and nodes 8dp, all with a 1px outline and no shadow; titles start with a 40dp tonal icon tile.
 - Proxy groups show what happens to open connections when they switch node (`reset-conn`, `keep-conn`, `trans-conn`; long press explains it). When the core disables or replaces a feature for lack of a permission, the Core card shows a warning count; tap it for details (`/warnings`).
