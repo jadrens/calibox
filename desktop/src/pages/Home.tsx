@@ -7,7 +7,7 @@ import { motionReduced, SLOW } from '~/app/motion';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
-import { Delay } from '~/components/NodeGrid';
+import { Delay } from '~/components/Delay';
 import { Button, GeodataProgressView, Loading, LoadFailed, Page, Select, Swap } from '~/components/ui';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';

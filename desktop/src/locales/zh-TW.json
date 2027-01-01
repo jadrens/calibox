@@ -708,6 +708,7 @@
   "{0} min": "{0} 分鐘",
   "{0} more in the profile": "設定檔檔案裡另有 {0} 個",
   "{0} nodes": "{0} 個節點",
+  "{0} relays": "{0} 個中轉",
   "{0} nodes, {1} groups, {2} rules, port {3}": "{0} 個節點，{1} 個策略組，{2} 條規則，埠 {3}",
   "{0} open": "{0} 個",
   "{0} open. Downloads in progress will stop.": "共 {0} 個，正在進行的下載會中斷。",

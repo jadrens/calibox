@@ -1,35 +1,22 @@
 import { ChevronDown } from 'lucide-react';
-import { memo, type MouseEvent, startTransition, useEffect, useRef, useState } from 'react';
+import { memo, type MouseEvent, startTransition, useEffect, useState } from 'react';
 import { SLOW } from '~/app/motion';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
-import { bestDelay, delayColor, formatDelayText, formatLayer, resolveDelay } from '~/utils/format';
+import { bestDelay, delayColor, formatLayer } from '~/utils/format';
 import { isGroupGridEqual } from '~/utils/nodesState';
 import type { FoldedNodeGroup } from '~/utils/relayNames';
 import { isChained } from './Dialers';
+import { Delay } from './Delay';
 import { NodeName } from './NodeName';
+import { type RelayPick, RelayPicker } from './RelayPicker';
 import { TypeLabel } from './TypeLabel';
-import { Menu, type MenuState, Spinner } from './ui';
 
 const isSelectable = (type: string) => !['LoadBalance', 'Relay'].includes(type);
 
 /** About two screens of nodes. The others follow once the group has opened, so that it opens smoothly. */
 const FIRST = 40;
-
-/** A delay that was just measured settles in. The ones already known only stand there. */
-export function Delay({ busy, delay, waiting }: { busy: boolean; delay: number | null; waiting?: boolean }) {
-  const { t } = useI18n();
-  const measured = useRef(false);
-  if (busy || waiting) measured.current = true;
-  if (busy) return <Spinner />;
-  const text = formatDelayText(delay, t);
-  return (
-    <span key={waiting ? 'waiting' : 'done'} className={waiting ? 'waiting' : measured.current ? 'settle' : ''}>
-      {text}
-    </span>
-  );
-}
 
 type NodeGridProps = {
   group: ProxyItem;
@@ -70,7 +57,7 @@ export const NodeGrid = memo(function NodeGrid({
   onDialer,
 }: NodeGridProps) {
   const { t } = useI18n();
-  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [pick, setPick] = useState<RelayPick | null>(null);
   const proxies = nodes.proxies ?? {};
   const selectable = isSelectable(group.type);
   const waiting = nodes.testing.has(group.name);
@@ -83,28 +70,9 @@ export const NodeGrid = memo(function NodeGrid({
   // The chosen node is always there, as the page can scroll to it.
   const drawn = all ? list : list.slice(0, Math.max(FIRST, chosenAt + 1));
 
-  const openVariants = (e: MouseEvent, f: FoldedNodeGroup) => {
+  const openVariants = (e: MouseEvent, node: FoldedNodeGroup) => {
     const box = e.currentTarget.getBoundingClientRect();
-    setMenu({
-      x: box.left,
-      y: box.bottom + 6,
-      width: Math.max(box.width, 220),
-      items: f.variants.map((v) => {
-        const delay = resolveDelay(proxies, v.name);
-        return {
-          checked: v.name === group.now,
-          run: () => v.name !== group.now && nodes.select(group.name, v.name),
-          label: (
-            <span className="row">
-              <span className="grow clip">{v.tag ?? t('No relay')}</span>
-              <span className="num" style={{ color: delayColor(delay) }}>
-                {formatDelayText(delay, t)}
-              </span>
-            </span>
-          ),
-        };
-      }),
-    });
+    setPick({ at: { x: box.left, y: box.bottom + 6, width: Math.max(box.width, 250) }, node });
   };
 
   return (
@@ -169,7 +137,7 @@ export const NodeGrid = memo(function NodeGrid({
               </small>
               {health && health.samples >= 2 && (
                 <span
-                  className="node-badge num"
+                  className="node-badge node-health num"
                   style={{ color: healthColor }}
                   title={t(
                     'Stability {0}% · P50 {1} ms · P95 {2} ms ({3} probes)',
@@ -200,7 +168,7 @@ export const NodeGrid = memo(function NodeGrid({
           </div>
         );
       })}
-      <Menu menu={menu} onClose={() => setMenu(null)} />
+      <RelayPicker pick={pick} group={group} nodes={nodes} onClose={() => setPick(null)} />
     </div>
   );
 }, areNodeGridPropsEqual);
