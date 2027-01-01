@@ -1,5 +1,6 @@
 package dev.calibox.android
 
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LocalServerSocket
 import android.net.LocalSocket
@@ -11,6 +12,7 @@ import android.util.Log
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -130,6 +132,16 @@ internal class OwnerResolver(
                         }
                         output.flush()
                     }
+                    OP_RESOLVE_FOLDER_BY_UID -> {
+                        val uid = input.readInt()
+                        val folder = resolvePackage(uid)?.let(::resolveFolder)
+                        if (folder == null) {
+                            output.write(0)
+                        } else {
+                            writeFound(output, uid, folder)
+                        }
+                        output.flush()
+                    }
                     else -> break
                 }
             }
@@ -222,6 +234,15 @@ internal class OwnerResolver(
         val ttl = if (resolved != null) CACHE_HIT_TTL_MS else CACHE_MISS_TTL_MS
         cache[uid] = CacheEntry(resolved, now + ttl)
         return resolved
+    }
+
+    /** The folder with the APK files of an app, where the core looks for its native libraries. */
+    private fun resolveFolder(pkg: String): String? = try {
+        service.packageManager.getApplicationInfo(pkg, 0).sourceDir
+            ?.let { File(it).parent }
+            ?.takeIf { it.toByteArray(StandardCharsets.UTF_8).size <= MAX_PACKAGE_BYTES }
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
     }
 
     private fun resolvePackageUncached(uid: Int): String? {
@@ -317,6 +338,7 @@ internal class OwnerResolver(
         private const val TAG = "CaliboxOwner"
         private const val OP_RESOLVE_CONNECTION = 1
         private const val OP_RESOLVE_PACKAGE_BY_UID = 2
+        private const val OP_RESOLVE_FOLDER_BY_UID = 3
         private const val MAX_WORKERS = 4
         private const val IDLE_TIMEOUT_MS = 30_000
         private const val MAX_PACKAGE_BYTES = 512

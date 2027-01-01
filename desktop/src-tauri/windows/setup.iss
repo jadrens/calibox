@@ -83,6 +83,7 @@ Filename: "{app}\calibox-desktop.exe"; Description: "{cm:LaunchProgram,Calibox}"
 [UninstallDelete]
 Type: files; Name: "{app}\geoip.dat"
 Type: files; Name: "{app}\geosite.dat"
+Type: files; Name: "{app}\geoapp.dat"
 Type: files; Name: "{app}\ASN.mmdb"
 
 [UninstallRun]
