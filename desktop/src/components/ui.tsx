@@ -462,63 +462,93 @@ export function ConfirmHost() {
 export type MenuItem = { label: ReactNode; checked?: boolean; danger?: boolean; run: () => unknown };
 export type MenuState = { x: number; y: number; width?: number; items: MenuItem[] };
 
-function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
+type PopupProps = {
+  at: { x: number; y: number; width?: number };
+  /** A menu is one stop for Tab. A dialog has more to reach than its options. */
+  role: 'menu' | 'dialog';
+  label?: string;
+  className?: string;
+  onClose: () => void;
+  children: ReactNode;
+};
+
+/** A box next to what opened it. Arrow keys move between its options. */
+export function Popup({ at, role, label, className = '', onClose, children }: PopupProps) {
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: menu.x, top: menu.y });
+  const [pos, setPos] = useState({ left: at.x, top: at.y });
   useLayer(onClose);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     setPos({
-      left: Math.max(8, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8)),
-      top: Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)),
+      left: Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8)),
+      top: Math.max(8, Math.min(at.y, window.innerHeight - el.offsetHeight - 8)),
     });
-    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector('button'))?.focus();
-  }, [menu]);
-  const move = (e: ReactKeyboardEvent) => {
+    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('[role^="menuitem"], [role="radio"]'))?.focus();
+  }, [at]);
+  const move = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === 'Tab') {
+      if (role === 'dialog') return keepFocus(e);
       e.preventDefault();
       return onClose();
     }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step || !box.current) return;
     e.preventDefault();
-    const list = [...box.current.querySelectorAll('button')];
-    list[(list.indexOf(document.activeElement as HTMLButtonElement) + step + list.length) % list.length]?.focus();
+    const list = [...box.current.querySelectorAll<HTMLElement>('[role^="menuitem"], [role="radio"]')];
+    const row = document.activeElement?.closest('.relay');
+    const from = list.findIndex((el) => el === document.activeElement || (row !== null && el.parentElement === row));
+    list[(from + step + list.length) % list.length]?.focus();
   };
-  const picking = menu.items.some((item) => item.checked !== undefined);
   return (
     <div onClick={(e) => e.stopPropagation()}>
-      <div className="shade" onClick={onClose} />
+      <div
+        className="shade"
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      />
       <motion.div
         ref={box}
-        className="menu"
-        role="menu"
-        style={{ ...pos, minWidth: menu.width, transformOrigin: 'top' }}
+        className={`menu ${className}`}
+        role={role}
+        aria-label={label}
+        style={{ ...pos, minWidth: at.width, transformOrigin: 'top' }}
         initial={{ opacity: 0, scaleY: 0.7, y: -6 }}
         animate={{ opacity: 1, scaleY: 1, y: 0 }}
         exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: FAST } }}
         transition={useTiming({ ...SETTLE, visualDuration: BASE })}
         onKeyDown={move}
       >
-        {menu.items.map((item, i) => (
-          <button
-            key={i}
-            type="button"
-            role={picking ? 'menuitemradio' : 'menuitem'}
-            aria-checked={picking ? Boolean(item.checked) : undefined}
-            className={item.danger ? 'danger' : ''}
-            onClick={() => {
-              onClose();
-              void item.run();
-            }}
-          >
-            <span className="clip grow">{item.label}</span>
-            {item.checked && <Check size={16} />}
-          </button>
-        ))}
+        {children}
       </motion.div>
     </div>
+  );
+}
+
+function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
+  const picking = menu.items.some((item) => item.checked !== undefined);
+  return (
+    <Popup at={menu} role="menu" onClose={onClose}>
+      {menu.items.map((item, i) => (
+        <button
+          key={i}
+          type="button"
+          role={picking ? 'menuitemradio' : 'menuitem'}
+          aria-checked={picking ? Boolean(item.checked) : undefined}
+          className={item.danger ? 'danger' : ''}
+          onClick={() => {
+            onClose();
+            void item.run();
+          }}
+        >
+          <span className="clip grow">{item.label}</span>
+          {item.checked && <Check size={16} />}
+        </button>
+      ))}
+    </Popup>
   );
 }
 
