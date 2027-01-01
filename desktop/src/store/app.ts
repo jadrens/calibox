@@ -65,6 +65,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   controllerHost: '127.0.0.1',
   controllerPort: 9090,
   controllerSecret: '',
+  protectApi: true,
   manualController: null,
   systemProxyEnabled: false,
   systemProxyMode: 'manual',

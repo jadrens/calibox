@@ -43,6 +43,8 @@
   "All": "すべて",
   "All rules {0}": "すべてのルール {0}",
   "Allow LAN": "LAN からの接続を許可",
+  "Protect the core API": "コア API を保護",
+  "Only this computer can reach it, with a password that the app chose. Turn off to use the address, password and web panel of the profile.": "この端末からのみ、アプリが生成したパスワードで接続できます。オフにすると、プロファイルのアドレス、パスワード、Web パネルを使用します。",
   "An inbound listener was skipped due to insufficient port privileges or a port conflict.": "ポートの権限不足または競合のため、一部のインバウンドを起動しませんでした。",
   "An outbound requiring packet-driver privileges was disabled to prevent unencrypted fallback. Authorize privileges to restore it.": "暗号化されない通信への切り替えを防ぐため、パケットドライバーの権限が必要なアウトバウンドを無効にしました。権限を承認すると元に戻ります。",
   "Another program asked for this. Import it only if you trust the source.": "別のプログラムからの要求です。提供元を信頼できる場合だけインポートしてください。",

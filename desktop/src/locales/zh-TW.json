@@ -43,6 +43,8 @@
   "All": "全部",
   "All rules {0}": "全部規則 {0}",
   "Allow LAN": "允許區域網路連線",
+  "Protect the core API": "保護核心 API",
+  "Only this computer can reach it, with a password that the app chose. Turn off to use the address, password and web panel of the profile.": "僅限本機存取，密碼由應用程式產生。關閉後使用設定檔中的位址、密碼和 Web 面板。",
   "An inbound listener was skipped due to insufficient port privileges or a port conflict.": "因缺少低位埠權限或埠已被佔用，部分入站監聽被跳過，請檢查端口占用或授予網路權限。",
   "An outbound requiring packet-driver privileges was disabled to prevent unencrypted fallback. Authorize privileges to restore it.": "為避免缺少權限時明文回退，部分加速節點已暫時停用，授予核心權限後即可恢復。",
   "Another program asked for this. Import it only if you trust the source.": "請求來自其他程式，確認來源可信再匯入。",

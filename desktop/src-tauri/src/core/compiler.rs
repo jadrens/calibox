@@ -471,7 +471,14 @@ fn compile_profile_doc(
     root.remove(&key("updates"));
     {
         let cfg = ensure_mapping(root, "config");
-        cfg.remove(&key("updates"));
+        let updates = cfg.remove(&key("updates"));
+        // The web panel belongs to the API of the profile.
+        if let Some(ui) = updates
+            .filter(|_| !settings.protect_api)
+            .and_then(|updates| updates.get("ui").cloned())
+        {
+            ensure_mapping(cfg, "updates").insert(key("ui"), ui);
+        }
         cfg.insert(
             key("data-dir"),
             Value::String(work_dir.to_string_lossy().to_string()),
@@ -507,7 +514,8 @@ fn compile_profile_doc(
         }
     }
 
-    // 2. Always set `api.listen` (loopback) and `api.secret` from app settings
+    // 2. Set `api.listen` (loopback) and `api.secret` from app settings. Without `protect_api`,
+    // this only fills in what the profile does not have.
     for legacy in [
         "external-controller",
         "secret",
@@ -525,15 +533,36 @@ fn compile_profile_doc(
             api.insert(key("redact-logs"), Value::Bool(true));
         }
 
-        let secret = if !settings.controller_secret.trim().is_empty() {
+        let theirs = |name: &str| {
+            api.get(key(name))
+                .and_then(Value::as_str)
+                .filter(|value| !settings.protect_api && !value.trim().is_empty())
+        };
+        let own_listen = theirs("listen")
+            .and_then(|listen| listen.trim().parse::<std::net::SocketAddr>().ok())
+            .filter(|listen| listen.port() != 0);
+
+        let secret = if let Some(secret) = theirs("secret") {
+            secret.to_string()
+        } else if !settings.controller_secret.trim().is_empty() {
             settings.controller_secret.trim().to_string()
         } else {
             crate::settings::generate_controller_secret()
         };
 
-        let host = normalize_loopback_host(&settings.controller_host);
-        let port = settings.controller_port;
-        let addr = format_host_port(&host, port);
+        let (host, port, addr) = match own_listen {
+            Some(listen) => (
+                normalize_connect_host(&listen.ip().to_string()),
+                listen.port(),
+                listen.to_string(),
+            ),
+            None => {
+                let host = normalize_loopback_host(&settings.controller_host);
+                let port = settings.controller_port;
+                let addr = format_host_port(&host, port);
+                (host, port, addr)
+            }
+        };
         api.insert(key("listen"), Value::String(addr));
         api.insert(key("secret"), Value::String(secret.clone()));
 
@@ -1382,6 +1411,54 @@ route:
         );
         assert!(compile("'lan.example:7890'", false).is_err());
         assert!(compile("7890", false).is_err());
+    }
+
+    #[test]
+    fn the_api_of_the_profile_is_used_only_if_it_is_not_protected() {
+        let compile = |api: &str, protect_api: bool| {
+            let settings = AppSettings {
+                controller_secret: "of-the-app".to_string(),
+                protect_api,
+                ..AppSettings::default()
+            };
+            let raw = format!(
+                "version: 2\nconfig:\n  updates:\n    core: {{ url: https://a.example/core }}\n    ui: {{ url: https://a.example/ui.zip }}\napi: {api}\noutbounds:\n  - {{ name: DIRECT, type: direct }}\nroute: ['MATCH,DIRECT']\n"
+            );
+            let compiled =
+                compile_profile_for_os(&raw, &settings, Path::new("/tmp/w"), false, false).unwrap();
+            let doc: Value = serde_yaml_ng::from_str(&compiled.yaml).unwrap();
+            (compiled.controller, doc)
+        };
+        let text = |value: &Value| value.as_str().map(str::to_string);
+
+        let theirs = "{ enable: true, listen: '0.0.0.0:9191', secret: theirs, ui: ./panel }";
+        let (controller, doc) = compile(theirs, true);
+        assert_eq!(text(&doc["api"]["listen"]).unwrap(), "127.0.0.1:9090");
+        assert_eq!(controller.secret, "of-the-app");
+        assert!(doc["config"]["updates"].is_null());
+
+        let (controller, doc) = compile(theirs, false);
+        assert_eq!(text(&doc["api"]["listen"]).unwrap(), "0.0.0.0:9191");
+        assert_eq!(text(&doc["api"]["secret"]).unwrap(), "theirs");
+        assert_eq!(text(&doc["api"]["ui"]).unwrap(), "./panel");
+        assert!(doc["config"]["updates"]["ui"].is_mapping());
+        assert!(doc["config"]["updates"]["core"].is_null());
+        assert_eq!(
+            (controller.host.as_str(), controller.port),
+            ("127.0.0.1", 9191)
+        );
+        assert_eq!(controller.secret, "theirs");
+
+        // The core refuses an open address without a secret, and the app needs some address.
+        let (controller, doc) = compile("{ listen: '[::]:9191' }", false);
+        assert_eq!(text(&doc["api"]["listen"]).unwrap(), "[::]:9191");
+        assert_eq!(text(&doc["api"]["secret"]).unwrap(), "of-the-app");
+        assert_eq!(controller.host, "127.0.0.1");
+        let (controller, _) = compile("{ enable: false, listen: nonsense }", false);
+        assert_eq!(
+            (controller.port, controller.secret.as_str()),
+            (9090, "of-the-app")
+        );
     }
 
     #[test]

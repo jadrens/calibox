@@ -43,6 +43,8 @@
   "All": "Все",
   "All rules {0}": "Все правила {0}",
   "Allow LAN": "Разрешить подключения из LAN",
+  "Protect the core API": "Защищать API ядра",
+  "Only this computer can reach it, with a password that the app chose. Turn off to use the address, password and web panel of the profile.": "Доступ только с этого компьютера и с паролем, созданным приложением. Если выключить, используются адрес, пароль и веб-панель из профиля.",
   "An inbound listener was skipped due to insufficient port privileges or a port conflict.": "Входящее подключение пропущено: не хватает прав на порт или порт занят.",
   "An outbound requiring packet-driver privileges was disabled to prevent unencrypted fallback. Authorize privileges to restore it.": "Исходящий узел, которому нужны права на пакетный драйвер, отключён, чтобы не передавать данные без шифрования. Предоставьте права, чтобы вернуть его.",
   "Another program asked for this. Import it only if you trust the source.": "Запрос пришёл от другой программы. Импортируйте, только если доверяете источнику.",
