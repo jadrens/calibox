@@ -9,6 +9,7 @@ import {
   HeartPulse,
   Keyboard,
   KeyRound,
+  Languages,
   LayoutGrid,
   Leaf,
   type LucideIcon,
@@ -98,6 +99,14 @@ function General() {
   return (
     <div className="narrow">
       <section className="section">
+      <SettingRow label={t('Language')}>
+        <Select
+          value={settings.language === 'system' ? 'system' : lang}
+          label={t('Language')}
+          onChange={(language) => void update({ language })}
+          options={[{ value: 'system', label: t('Follow system'), icon: Languages }, ...LANGUAGES.map(({ id, name }) => ({ value: id, label: name, icon: Languages }))]}
+        />
+      </SettingRow>
       <SettingRow label={t('When the window is closed')} hint={closing[settings.closeAction]?.[1]}>
         <Select
           label={t('When the window is closed')}
@@ -132,14 +141,6 @@ function General() {
           checked={settings.autoConvertClashProfiles}
           label={t('Convert other profile formats')}
           onChange={(v) => void update({ autoConvertClashProfiles: v })}
-        />
-      </SettingRow>
-      <SettingRow label={t('Language')}>
-        <Select
-          value={settings.language === 'system' ? 'system' : lang}
-          label={t('Language')}
-          onChange={(language) => void update({ language })}
-          options={[{ value: 'system', label: t('Follow system') }, ...LANGUAGES.map(({ id, name }) => ({ value: id, label: name }))]}
         />
       </SettingRow>
       <SettingRow label={t('Open a folder')}>
