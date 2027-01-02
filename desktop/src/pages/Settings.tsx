@@ -100,11 +100,12 @@ function General() {
     <div className="narrow">
       <section className="section">
       <SettingRow label={t('Language')}>
+        <Languages size={18} aria-hidden="true" />
         <Select
           value={settings.language === 'system' ? 'system' : lang}
           label={t('Language')}
           onChange={(language) => void update({ language })}
-          options={[{ value: 'system', label: t('Follow system'), icon: Languages }, ...LANGUAGES.map(({ id, name }) => ({ value: id, label: name, icon: Languages }))]}
+          options={[{ value: 'system', label: t('Follow system') }, ...LANGUAGES.map(({ id, name }) => ({ value: id, label: name }))]}
         />
       </SettingRow>
       <SettingRow label={t('When the window is closed')} hint={closing[settings.closeAction]?.[1]}>
