@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
+import { ChevronRight, Copy, Download, Layers, Plug, RefreshCw, Terminal, Wifi } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
@@ -259,7 +259,12 @@ function QuickGroups() {
   }, [nodes.groups.length]);
   return (
     <section className="card">
-      <div className="subhead">{t('Groups')}</div>
+      <div className="subhead">
+        <span className="with-icon">
+          <Layers size={16} aria-hidden="true" />
+          {t('Groups')}
+        </span>
+      </div>
       {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       {nodes.groups.map((g) => {
@@ -325,7 +330,10 @@ function NetworkFacts() {
     <>
       <section className="card">
         <div className="subhead">
-          {t('Connectivity')}
+          <span className="with-icon">
+            <Wifi size={16} aria-hidden="true" />
+            {t('Connectivity')}
+          </span>
           <Button small busy={busy} onClick={() => void check()}>
             {!busy && <RefreshCw size={13} />}
             {busy ? t('Checking…') : t('Check')}
@@ -348,7 +356,10 @@ function NetworkFacts() {
       </section>
       <section className="card">
         <div className="subhead">
-          {t('Proxy address')}
+          <span className="with-icon">
+            <Plug size={16} aria-hidden="true" />
+            {t('Proxy address')}
+          </span>
           <Button
             small
             title={t('Paste it into a terminal to use the proxy there')}
@@ -358,6 +369,7 @@ function NetworkFacts() {
               }, t('Terminal proxy command copied'))
             }
           >
+            <Terminal size={13} />
             {t('Copy for terminal')}
           </Button>
         </div>

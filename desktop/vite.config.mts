@@ -9,6 +9,21 @@ export default defineConfig({
       '~': resolve(__dirname, 'src'),
     },
   },
+  css: {
+    postcss: {
+      plugins: [
+        {
+          postcssPlugin: 'own-fonts',
+          Declaration: {
+            // The files are here at once, so never show another font first.
+            'font-display': (rule) => {
+              if (rule.value !== 'block') rule.value = 'block';
+            },
+          },
+        },
+      ],
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,

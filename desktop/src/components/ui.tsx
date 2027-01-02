@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue } from 'jotai';
-import { Check, ChevronDown, CircleAlert, Download, Info, Search, X } from 'lucide-react';
+import { Check, ChevronDown, CircleAlert, Download, Info, type LucideIcon, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -131,7 +131,7 @@ export function Switch({
   );
 }
 
-export type Option<T extends string> = { value: T; label: ReactNode };
+export type Option<T extends string> = { value: T; label: ReactNode; icon?: LucideIcon };
 
 export function Segmented<T extends string>({
   value,
@@ -171,6 +171,7 @@ export function Tabs<T extends string>({
     <div className="tabs" role="tablist" onKeyDown={chooseByArrow}>
       {options.map((o, i) => (
         <button key={o.value} type="button" role="tab" tabIndex={tabStop(options, value, i)} aria-selected={o.value === value} onClick={() => onChange(o.value)}>
+          {o.icon && <o.icon size={16} aria-hidden="true" />}
           {o.label}
           {o.value === value && <motion.i layoutId={id} className="tab-line" />}
         </button>
@@ -333,7 +334,7 @@ export function Select<T extends string>({
             x: box.left,
             y: box.bottom + 4,
             width: box.width,
-            items: options.map((o) => ({ label: o.label, checked: o.value === value, run: () => o.value !== value && onChange(o.value) })),
+            items: options.map((o) => ({ label: o.label, icon: o.icon, checked: o.value === value, run: () => o.value !== value && onChange(o.value) })),
           });
         }}
       >
@@ -459,7 +460,7 @@ export function ConfirmHost() {
   );
 }
 
-export type MenuItem = { label: ReactNode; checked?: boolean; danger?: boolean; run: () => unknown };
+export type MenuItem = { label: ReactNode; icon?: LucideIcon; checked?: boolean; danger?: boolean; run: () => unknown };
 export type MenuState = { x: number; y: number; width?: number; items: MenuItem[] };
 
 type PopupProps = {
@@ -544,6 +545,7 @@ function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
             void item.run();
           }}
         >
+          {item.icon && <item.icon size={17} aria-hidden="true" />}
           <span className="clip grow">{item.label}</span>
           {item.checked && <Check size={16} />}
         </button>

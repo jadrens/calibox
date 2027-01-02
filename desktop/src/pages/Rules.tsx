@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Route, Search, Trash2, UserPen } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
@@ -153,9 +153,9 @@ export function RulesPage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'active', label: t('All rules {0}', rules?.length ?? '') },
-          { value: 'mine', label: t('Added by me {0}', rules ? list.length : '') },
-          { value: 'dns', label: t('DNS lookup') },
+          { value: 'active', label: t('All rules {0}', rules?.length ?? ''), icon: Route },
+          { value: 'mine', label: t('Added by me {0}', rules ? list.length : ''), icon: UserPen },
+          { value: 'dns', label: t('DNS lookup'), icon: Search },
         ]}
       />
       <TabPanel index={['active', 'mine', 'dns'].indexOf(tab)} className="fill">

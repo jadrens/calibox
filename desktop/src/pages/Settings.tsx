@@ -1,5 +1,30 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  Cloud,
+  Cpu,
+  FolderOpen,
+  Globe,
+  HardDrive,
+  HeartPulse,
+  Keyboard,
+  KeyRound,
+  LayoutGrid,
+  Leaf,
+  type LucideIcon,
+  Network,
+  Package,
+  Palette,
+  PanelBottomClose,
+  Plus,
+  Power,
+  RotateCcw,
+  Route,
+  SlidersHorizontal,
+  Trash2,
+  Unplug,
+  Waypoints,
+} from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
@@ -53,14 +78,15 @@ function General() {
   const { settings, update } = useSettings();
   const [autostart, setAutostart] = useState(false);
   useEffect(() => void tauriApi.isAutostartEnabled().then(setAutostart, () => {}), []);
-  const closing: Record<CloseAction, [string, string]> = {
-    light: [t('Light mode'), t('The window is unloaded to free memory. Tray and core keep working.')],
+  const closing: Record<CloseAction, [string, string, LucideIcon]> = {
+    light: [t('Light mode'), t('The window is unloaded to free memory. Tray and core keep working.'), Leaf],
     detach: [
       t('Detached mode'),
       t('The app quits and the core keeps running. Opening the app again reconnects. Subscriptions are not updated meanwhile.'),
+      Unplug,
     ],
-    hide: [t('Hide to tray'), t('Opens fastest, but the window stays in memory.')],
-    quit: [t('Quit and stop the core'), t('The proxy stops too.')],
+    hide: [t('Hide to tray'), t('Opens fastest, but the window stays in memory.'), PanelBottomClose],
+    quit: [t('Quit and stop the core'), t('The proxy stops too.'), Power],
   };
   const folders = [
     ['profiles', t('Profiles')],
@@ -77,7 +103,7 @@ function General() {
           label={t('When the window is closed')}
           value={settings.closeAction}
           onChange={(closeAction) => void update({ closeAction })}
-          options={Object.entries(closing).map(([key, [name]]) => ({ value: key as CloseAction, label: name }))}
+          options={Object.entries(closing).map(([key, [name, , icon]]) => ({ value: key as CloseAction, label: name, icon }))}
         />
       </SettingRow>
       <SettingRow label={t('Open at login')} hint={t('Starts in the tray without opening the window.')}>
@@ -119,6 +145,7 @@ function General() {
       <SettingRow label={t('Open a folder')}>
         {folders.map(([id, name]) => (
           <Button key={id} small onClick={() => void attempt(() => tauriApi.openAppDir(id))}>
+            <FolderOpen size={14} />
             {name}
           </Button>
         ))}
@@ -152,7 +179,10 @@ function NetworkSettings() {
   return (
     <div className="narrow">
       <section className="section">
-        <h2>{t('System proxy')}</h2>
+        <h2>
+          <Globe size={17} aria-hidden="true" />
+          {t('System proxy')}
+        </h2>
         <SettingRow label={t('Proxy mode')} hint={t('Detached mode only supports address and port and switches by itself.')}>
           <Segmented
             value={settings.systemProxyMode === 'pac' ? 'pac' : 'manual'}
@@ -206,7 +236,10 @@ function NetworkSettings() {
         )}
       </section>
       <section className="section">
-        <h2>TUN</h2>
+        <h2>
+          <Waypoints size={17} aria-hidden="true" />
+          TUN
+        </h2>
         <SettingRow
           label={t('Permission')}
           hint={
@@ -269,7 +302,10 @@ function NetworkSettings() {
         </SettingRow>
       </section>
       <section className="section">
-        <h2>{t('Extra rules')}</h2>
+        <h2>
+          <Route size={17} aria-hidden="true" />
+          {t('Extra rules')}
+        </h2>
         <p className="muted" style={{ margin: '4px 0 10px' }}>
           {t('One per line. They apply to every profile.')}
         </p>
@@ -378,7 +414,10 @@ function NetworkHealthAndSwitching() {
   return (
     <>
       <section className="section">
-        <h2>{t('Node health & background probe')}</h2>
+        <h2>
+          <HeartPulse size={17} aria-hidden="true" />
+          {t('Node health & background probe')}
+        </h2>
         <SettingRow label={t('Current network')} hint={envSummary}>
           <Button
             small
@@ -680,7 +719,10 @@ function CoreSettings() {
     <div className="narrow">
       {running && config && (
         <section className="section">
-          <h2>{t('Running core')}</h2>
+          <h2>
+            <Cpu size={17} aria-hidden="true" />
+            {t('Running core')}
+          </h2>
           <SettingRow label={t('Log level')}>
             <Select
               label={t('Log level')}
@@ -755,7 +797,10 @@ function CoreSettings() {
         </section>
       )}
       <section className="section">
-        <h2>{t('Program')}</h2>
+        <h2>
+          <Package size={17} aria-hidden="true" />
+          {t('Program')}
+        </h2>
         <SettingRow label={t('Core location')} hint={t('Choose a file to override the bundled core.')}>
           {settings.coreBinaryPath && (
             <span className="muted mono clip" style={{ maxWidth: 240 }} title={settings.coreBinaryPath}>
@@ -865,7 +910,10 @@ function Backup() {
   return (
     <div className="narrow">
       <section className="section stack">
-        <h2>{t('Encryption & compatibility')}</h2>
+        <h2>
+          <KeyRound size={17} aria-hidden="true" />
+          {t('Encryption & compatibility')}
+        </h2>
         <Field label={t('Backup password (optional)')}>
           <input
             className="input"
@@ -887,7 +935,10 @@ function Backup() {
         </SettingRow>
       </section>
       <section className="section">
-        <h2>{t('Local file')}</h2>
+        <h2>
+          <HardDrive size={17} aria-hidden="true" />
+          {t('Local file')}
+        </h2>
         <SettingRow label={t('Settings and all profiles')} hint={t('The file contains subscription links and passwords. Keep it safe.')}>
           <Button
             disabled={busy}
@@ -917,7 +968,10 @@ function Backup() {
         </p>
       </section>
       <section className="section stack">
-        <h2>WebDAV</h2>
+        <h2>
+          <Cloud size={17} aria-hidden="true" />
+          WebDAV
+        </h2>
         {field('url', t('Address'), undefined, 'https://')}
         {isPublicPlaintextHttpUrl(dav.url) && (
           <small style={{ color: 'var(--warning)' }}>
@@ -1070,11 +1124,17 @@ function Appearance() {
       </SettingRow>
       </section>
       <section className="section">
-        <h2>{t('Nodes page')}</h2>
+        <h2>
+          <LayoutGrid size={17} aria-hidden="true" />
+          {t('Nodes page')}
+        </h2>
         <NodeDisplay />
       </section>
       <section className="section">
-        <h2>{t('Shortcuts')}</h2>
+        <h2>
+          <Keyboard size={17} aria-hidden="true" />
+          {t('Shortcuts')}
+        </h2>
         <KeyValue label="Ctrl + 1–9">{t('Switch pages')}</KeyValue>
         <KeyValue label="Ctrl + F  ·  /">{t('Search')}</KeyValue>
         <KeyValue label="Ctrl + R">{t('Refresh')}</KeyValue>
@@ -1095,11 +1155,11 @@ export function SettingsPage() {
         value={section}
         onChange={setSection}
         options={[
-          { value: 'general', label: t('General') },
-          { value: 'network', label: t('Network') },
-          { value: 'core', label: t('Core') },
-          { value: 'backup', label: t('Backup') },
-          { value: 'appearance', label: t('Appearance') },
+          { value: 'general', label: t('General'), icon: SlidersHorizontal },
+          { value: 'network', label: t('Network'), icon: Network },
+          { value: 'core', label: t('Core'), icon: Cpu },
+          { value: 'backup', label: t('Backup'), icon: Archive },
+          { value: 'appearance', label: t('Appearance'), icon: Palette },
         ]}
       />
       <TabPanel index={Object.keys(SECTIONS).indexOf(section)} className="scroll">

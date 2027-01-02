@@ -4,6 +4,7 @@ import { AppShell } from './app/AppShell';
 import { hideNativeMenu } from './app/contextMenu';
 import { installRipple } from './app/ripple';
 import { ensureLanguage, resolveLanguage } from './i18n';
+import './styles/fonts';
 import './styles/theme.css';
 
 installRipple();

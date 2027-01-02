@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
-  --latin: Roboto, system-ui, 'Segoe UI';
-  --font: var(--latin), 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  /* These two come with the app, see fonts.ts, so that it looks the same on all systems. */
+  --font: 'Inter Variable', 'Noto Sans SC Variable', sans-serif;
   --level: #6b3fc2;
   --success: #146c2e;
   --warning: #8a5000;
@@ -12,7 +12,7 @@
   --download: #2a78d6;
   --upload: #eb6834;
   --shadow: 0 2px 6px rgb(0 0 0 / 12%), 0 10px 32px rgb(0 0 0 / 18%);
-  --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace;
+  --mono: 'JetBrains Mono Variable', 'Noto Sans SC Variable', monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* Feedback, changes in place, things that move. src/app/motion.ts has the same. */
@@ -35,13 +35,14 @@
   --shadow: 0 2px 8px rgb(0 0 0 / 40%), 0 16px 40px rgb(0 0 0 / 50%);
 }
 
-/* Chinese and Japanese draw many of the same characters differently. */
+/* Chinese and Japanese draw many of the same characters differently. The font of the system has the
+   right shapes; the one of the app is for systems without it. */
 :root:lang(zh-TW) {
-  --font: var(--latin), 'Noto Sans CJK TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK TC', 'Noto Sans TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans SC Variable', sans-serif;
 }
 
 :root:lang(ja) {
-  --font: var(--latin), 'Noto Sans CJK JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK JP', 'Noto Sans JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', 'Noto Sans SC Variable', sans-serif;
 }
 
 * {
@@ -932,6 +933,9 @@ textarea.input {
 }
 
 .tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   height: 42px;
   padding: 0 16px;
   border-radius: 12px 12px 0 0;
@@ -1235,6 +1239,9 @@ textarea.input {
 }
 
 .section > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--primary);
 }
 
@@ -1244,6 +1251,12 @@ textarea.input {
   justify-content: space-between;
   gap: 8px;
   min-height: 36px;
+}
+
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .narrow {
@@ -1379,11 +1392,16 @@ textarea.input {
 .menu > button {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
   min-height: 42px;
   padding: 0 14px;
   border-radius: 13px;
+}
+
+.menu > button > svg {
+  flex: none;
+  opacity: 0.8;
 }
 
 .menu > button:hover,

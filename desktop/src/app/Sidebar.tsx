@@ -6,9 +6,11 @@ import {
   Globe,
   House,
   Languages,
+  Leaf,
   LogOut,
   Moon,
   Network,
+  PanelBottomClose,
   Power,
   Radar,
   RotateCcw,
@@ -16,6 +18,7 @@ import {
   ScrollText,
   Settings,
   Sun,
+  Unplug,
   Waypoints,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -139,12 +142,12 @@ export function Sidebar({
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: t('Hide to tray'), run: tauriApi.hideToTray },
-        { label: t('Light mode: close the window, free memory'), run: tauriApi.enterLightweightMode },
+        { label: t('Hide to tray'), icon: PanelBottomClose, run: tauriApi.hideToTray },
+        { label: t('Light mode: close the window, free memory'), icon: Leaf, run: tauriApi.enterLightweightMode },
         ...(running
-          ? [{ label: t('Detached mode: quit, keep the core running'), run: () => tauriApi.quitApp(true) }]
+          ? [{ label: t('Detached mode: quit, keep the core running'), icon: Unplug, run: () => tauriApi.quitApp(true) }]
           : []),
-        { label: running ? t('Quit and stop the core') : t('Quit'), danger: true, run: () => tauriApi.quitApp(false) },
+        { label: running ? t('Quit and stop the core') : t('Quit'), icon: Power, danger: true, run: () => tauriApi.quitApp(false) },
       ],
     });
 

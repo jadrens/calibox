@@ -1,5 +1,5 @@
 import { useAtomValue, useSetAtom } from 'jotai';
-import { Plus, Trash2 } from 'lucide-react';
+import { Activity, BadgeCheck, LockOpen, Plus, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
@@ -329,9 +329,9 @@ export function CapturePage() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: 'traffic', label: t('Traffic') },
-          { value: 'decrypt', label: t('Decrypt and rewrite') },
-          { value: 'certificate', label: t('Certificate') },
+          { value: 'traffic', label: t('Traffic'), icon: Activity },
+          { value: 'decrypt', label: t('Decrypt and rewrite'), icon: LockOpen },
+          { value: 'certificate', label: t('Certificate'), icon: BadgeCheck },
         ]}
       />
       {tab === 'traffic' && <CaptureTraffic status={status} onStatus={show} />}
