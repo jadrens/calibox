@@ -1,14 +1,14 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
-import { animate, AnimatePresence } from 'motion/react';
-import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
+import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { motionReduced, SLOW } from '~/app/motion';
 import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { Delay } from '~/components/Delay';
 import { Button, GeodataProgressView, Loading, LoadFailed, Page, Select, Swap } from '~/components/ui';
+import { Speed } from '~/components/Speed';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
@@ -29,7 +29,6 @@ import {
   delayColor,
   formatBytes,
   formatHumanWarning,
-  formatSpeedParts,
   isPlaintextHttpUrl,
   resolveDelay,
 } from '~/utils/format';
@@ -206,33 +205,6 @@ function Warnings() {
         </Button>
       )}
     </details>
-  );
-}
-
-/** Counts to the next speed. It writes the text itself, so React has nothing to do between two samples. */
-function Speed({ value }: { value: number }) {
-  const number = useRef<HTMLSpanElement>(null);
-  const unit = useRef<HTMLSpanElement>(null);
-  const now = useRef(value);
-  const [first] = useState(() => formatSpeedParts(value));
-  useEffect(() => {
-    const show = (v: number) => {
-      now.current = v;
-      const parts = formatSpeedParts(v);
-      if (number.current) number.current.textContent = parts.value;
-      if (unit.current) unit.current.textContent = parts.unit;
-    };
-    if (motionReduced() || now.current === value) return show(value);
-    const count = animate(now.current, value, { duration: SLOW, ease: 'easeOut', onUpdate: show });
-    return () => count.stop();
-  }, [value]);
-  return (
-    <b>
-      <span ref={number} className="speed-value">
-        {first.value}
-      </span>
-      <span ref={unit}>{first.unit}</span>
-    </b>
   );
 }
 

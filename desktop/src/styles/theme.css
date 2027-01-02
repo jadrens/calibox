@@ -158,6 +158,12 @@ p {
   }
 }
 
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
 @keyframes settle {
   from {
     opacity: 0;
@@ -1395,7 +1401,7 @@ textarea.input {
 .relays {
   display: flex;
   flex-direction: column;
-  width: 270px;
+  width: 300px;
   padding: 0;
   overflow: hidden;
 }
@@ -1451,6 +1457,14 @@ textarea.input {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
   font-weight: 600;
+}
+
+.relay-type {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
 .relay-mark {
@@ -1647,18 +1661,32 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
-.speed b .speed-value {
-  margin: 0;
-  font: inherit;
-  letter-spacing: inherit;
-  color: inherit;
+.speed-value,
+.speed-unit {
+  display: inline-flex;
 }
 
-.speed b span {
+/* Only as tall as one digit. The column behind it slides. */
+.digit {
+  height: 1.2em;
+  overflow: hidden;
+}
+
+.digit > span {
+  display: grid;
+  transition: transform var(--slow) var(--ease);
+}
+
+.speed-unit {
   margin-left: 6px;
+  overflow: hidden;
   font-size: 14px;
   letter-spacing: 0;
   color: var(--on-surface-variant);
+}
+
+.speed-unit > span {
+  animation: slide-up var(--slow) var(--ease);
 }
 
 .facts {
