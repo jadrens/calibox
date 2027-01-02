@@ -1,7 +1,8 @@
 :root {
   color-scheme: light;
-  /* These two come with the app, see fonts.ts, so that it looks the same on all systems. */
-  --font: 'Inter Variable', 'Noto Sans SC Variable', sans-serif;
+  /* Inter and Noto come with the app, see fonts.ts. PingFang is used where it is installed, as on macOS:
+     its license does not let the app bring it along. */
+  --font: 'Inter Variable', 'PingFang SC', 'Noto Sans SC Variable', sans-serif;
   --level: #6b3fc2;
   --success: #146c2e;
   --warning: #8a5000;
