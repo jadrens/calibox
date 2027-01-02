@@ -1,5 +1,20 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { ChevronRight, Copy, Download, Layers, Plug, RefreshCw, Terminal, Wifi } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Copy,
+  Download,
+  Globe,
+  Layers,
+  MemoryStick,
+  Plug,
+  RefreshCw,
+  Route,
+  Terminal,
+  Wifi,
+  Zap,
+} from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
@@ -7,7 +22,7 @@ import { useCore } from '~/app/useCore';
 import { useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { Delay } from '~/components/Delay';
-import { Button, GeodataProgressView, Loading, LoadFailed, Page, Select, Swap } from '~/components/ui';
+import { Button, GeodataProgressView, Loading, LoadFailed, Page, Segmented, Select, Swap } from '~/components/ui';
 import { Speed } from '~/components/Speed';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
@@ -32,7 +47,7 @@ import {
   isPlaintextHttpUrl,
   resolveDelay,
 } from '~/utils/format';
-import { parseGroupName } from '~/utils/relayNames';
+import { parseGroupName, splitRelayName } from '~/utils/relayNames';
 
 let nodeSheetPromise: Promise<{ default: typeof import('~/components/NodeSheet').NodeSheet }> | null = null;
 
@@ -208,6 +223,23 @@ function Warnings() {
   );
 }
 
+function ModeSelect() {
+  const { t } = useI18n();
+  const core = useCore();
+  return (
+    <Segmented
+      value={core.mode}
+      label={t('Routing mode')}
+      onChange={(m) => void core.setMode(m)}
+      options={[
+        { value: 'rule', label: t('Rule'), icon: Route },
+        { value: 'global', label: t('Global'), icon: Globe },
+        { value: 'direct', label: t('Direct'), icon: ArrowRight },
+      ]}
+    />
+  );
+}
+
 function Speeds() {
   const { t } = useI18n();
   const history = useAtomValue(trafficHistoryAtom);
@@ -217,33 +249,40 @@ function Speeds() {
     <div className="speeds">
       <div className="speed">
         <small>
-          <i style={{ background: 'var(--download)' }} />
+          <ArrowDown size={15} style={{ color: 'var(--download)' }} aria-hidden="true" />
           {t('Download')}
         </small>
         <Speed value={last?.down ?? 0} />
+        <small className="num">
+          {t('Downloaded')} {formatBytes(last?.downTotal ?? 0)}
+        </small>
       </div>
       <div className="speed">
         <small>
-          <i style={{ background: 'var(--upload)' }} />
+          <ArrowUp size={15} style={{ color: 'var(--upload)' }} aria-hidden="true" />
           {t('Upload')}
         </small>
         <Speed value={last?.up ?? 0} />
+        <small className="num">
+          {t('Uploaded')} {formatBytes(last?.upTotal ?? 0)}
+        </small>
       </div>
-      <div className="facts num">
-        <div>
-          <small>{t('Downloaded')}</small>
-          {formatBytes(last?.downTotal ?? 0)}
-        </div>
-        <div>
-          <small>{t('Uploaded')}</small>
-          {formatBytes(last?.upTotal ?? 0)}
-        </div>
-        <div>
-          <small>{t('Memory')}</small>
-          {formatBytes(memory.inuse)}
-        </div>
-      </div>
+      <small className="muted with-icon num speeds-memory">
+        <MemoryStick size={14} aria-hidden="true" />
+        {t('Memory')} {formatBytes(memory.inuse)}
+      </small>
     </div>
+  );
+}
+
+/** What a group uses now. The relay is a label of its own, as on the page of nodes. */
+function Choice({ name }: { name: string }) {
+  const { base, tag } = splitRelayName(name);
+  return (
+    <>
+      <span className="clip">{parseGroupName(base).displayName}</span>
+      {tag && <span className="node-badge node-pick">{tag}</span>}
+    </>
   );
 }
 
@@ -258,44 +297,54 @@ function QuickGroups() {
     return () => window.clearTimeout(timer);
   }, [nodes.groups.length]);
   return (
-    <section className="card">
+    <section className="home-groups">
       <div className="subhead">
         <span className="with-icon">
           <Layers size={16} aria-hidden="true" />
           {t('Groups')}
         </span>
+        {nodes.groups.length > 0 && (
+          <Button small title={t('Test all groups')} busy={nodes.progress !== null} onClick={() => void nodes.testAll(nodes.groups.map((g) => g.name))}>
+            {nodes.progress ? `${nodes.progress.done}/${nodes.progress.total}` : <Zap size={13} />}
+            {!nodes.progress && t('Test')}
+          </Button>
+        )}
       </div>
       {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
-      {nodes.groups.map((g) => {
-        const delay = resolveDelay(proxies, g.name);
-        const busy = nodes.testing.has(g.name);
-        return (
-          <button
-            key={g.name}
-            type="button"
-            className="quick"
-            onPointerEnter={() => void preloadNodeSheet()}
-            onFocus={() => void preloadNodeSheet()}
-            onClick={() => setOpen(g.name)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (!busy) void nodes.testGroup(g.name);
-            }}
-          >
-            <span className="clip">
-              <NodeName name={parseGroupName(g.name).displayName} group />
-            </span>
-            <span className="muted">
-              <Swap id={g.now ?? ''}>{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</Swap>
-            </span>
-            <span className="num" style={{ color: delayColor(delay) }}>
-              <Delay busy={busy} delay={delay} />
-            </span>
-            <ChevronRight size={16} className="muted" />
-          </button>
-        );
-      })}
+      <div className="quick-grid">
+        {nodes.groups.map((g) => {
+          const delay = resolveDelay(proxies, g.name);
+          const busy = nodes.testing.has(g.name);
+          return (
+            <button
+              key={g.name}
+              type="button"
+              className="quick"
+              title={g.now ? `${g.name} → ${g.now}` : g.name}
+              onPointerEnter={() => void preloadNodeSheet()}
+              onFocus={() => void preloadNodeSheet()}
+              onClick={() => setOpen(g.name)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (!busy) void nodes.testGroup(g.name);
+              }}
+            >
+              <span className="quick-line">
+                <b className="clip grow">
+                  <NodeName name={parseGroupName(g.name).displayName} group />
+                </b>
+                <span className="num quick-delay" style={{ color: delayColor(delay) }}>
+                  <Delay busy={busy} delay={delay} />
+                </span>
+              </span>
+              <span className="quick-line muted">
+                <Swap id={g.now ?? ''}>{g.now ? <Choice name={g.now} /> : t('Automatic')}</Swap>
+              </span>
+            </button>
+          );
+        })}
+      </div>
       <Suspense fallback={null}>
         <AnimatePresence>{open && <LazyNodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
       </Suspense>
@@ -395,13 +444,13 @@ export function HomePage() {
 
   if (!running) {
     return (
-      <Page title={profiles?.length ? <ProfileSelect /> : ''}>
+      <Page title={profiles?.length ? <ProfileSelect /> : ''} tools={profiles?.length ? <ModeSelect /> : undefined}>
         <div style={{ display: 'grid', minHeight: '100%' }}>{profiles?.length === 0 ? <FirstRun /> : <NotRunning />}</div>
       </Page>
     );
   }
   return (
-    <Page title={<ProfileSelect />}>
+    <Page title={<ProfileSelect />} tools={<ModeSelect />}>
       <Warnings />
       <div className="home stagger">
         <section className="card home-traffic">
@@ -409,7 +458,7 @@ export function HomePage() {
           <TrafficChart />
         </section>
         <QuickGroups />
-        <div className="home-side">
+        <div className="home-network">
           <NetworkFacts />
         </div>
       </div>

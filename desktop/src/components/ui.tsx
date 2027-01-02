@@ -150,7 +150,10 @@ export function Segmented<T extends string>({
       {options.map((o, i) => (
         <button key={o.value} type="button" role="radio" tabIndex={tabStop(options, value, i)} aria-checked={o.value === value} onClick={() => onChange(o.value)}>
           {o.value === value && <motion.i layoutId={id} className="seg-thumb" />}
-          <span>{o.label}</span>
+          <span className={o.icon ? 'with-icon' : undefined}>
+            {o.icon && <o.icon size={15} aria-hidden="true" />}
+            {o.label}
+          </span>
         </button>
       ))}
     </div>

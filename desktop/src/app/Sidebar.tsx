@@ -24,7 +24,7 @@ import {
 import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { Button, Menu, type MenuState, Segmented, Spinner, Swap, Tag } from '~/components/ui';
+import { Button, Menu, type MenuState, Spinner, Swap, Tag } from '~/components/ui';
 import { ensureLanguage, LANGUAGES, msg, resolveLanguage, useI18n } from '~/i18n';
 import {
   activeTabAtom,
@@ -207,17 +207,6 @@ export function Sidebar({
           onChange={(v) => void core.setTun(v)}
         />
       </div>
-      <Segmented
-        value={core.mode}
-        label={t('Routing mode')}
-        onChange={(m) => void core.setMode(m)}
-        options={[
-          { value: 'rule', label: t('Rule') },
-          { value: 'global', label: t('Global') },
-          { value: 'direct', label: t('Direct') },
-        ]}
-      />
-
       <nav className="nav" aria-label={t('Pages')}>
         {NAV.map(({ id, name, icon: Icon }, i) => (
           <button
