@@ -376,6 +376,8 @@ pub struct AppSettings {
     pub check_core_updates: bool,
     pub capture_connection_size: Option<u64>,
     pub node_min_width: u32,
+    /// What delays are measured to.
+    pub delay_test_url: String,
     pub controller_host: String,
     pub controller_port: u16,
     pub controller_secret: String,
@@ -422,6 +424,7 @@ impl Default for AppSettings {
             check_core_updates: true,
             capture_connection_size: None,
             node_min_width: 175,
+            delay_test_url: "https://www.gstatic.com/generate_204".to_string(),
             controller_host: "127.0.0.1".to_string(),
             controller_port: 9090,
             controller_secret: crate::settings::generate_controller_secret(),

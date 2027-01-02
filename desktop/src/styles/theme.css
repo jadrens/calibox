@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
-  --latin: Roboto, system-ui, 'Segoe UI';
-  --font: var(--latin), 'Noto Sans CJK SC', 'Source Han Sans SC', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  /* These two come with the app, see fonts.ts, so that it looks the same on all systems. */
+  --font: 'Inter Variable', 'MiSans', sans-serif;
   --level: #6b3fc2;
   --success: #146c2e;
   --warning: #8a5000;
@@ -12,7 +12,7 @@
   --download: #2a78d6;
   --upload: #eb6834;
   --shadow: 0 2px 6px rgb(0 0 0 / 12%), 0 10px 32px rgb(0 0 0 / 18%);
-  --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Consolas, 'Noto Sans Mono CJK SC', monospace;
+  --mono: 'JetBrains Mono Variable', 'MiSans', monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* Feedback, changes in place, things that move. src/app/motion.ts has the same. */
@@ -35,13 +35,14 @@
   --shadow: 0 2px 8px rgb(0 0 0 / 40%), 0 16px 40px rgb(0 0 0 / 50%);
 }
 
-/* Chinese and Japanese draw many of the same characters differently. */
+/* Chinese and Japanese draw many of the same characters differently. The font of the system has the
+   right shapes; the one of the app is for systems without it. */
 :root:lang(zh-TW) {
-  --font: var(--latin), 'Noto Sans CJK TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK TC', 'Noto Sans TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', 'MiSans', sans-serif;
 }
 
 :root:lang(ja) {
-  --font: var(--latin), 'Noto Sans CJK JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK JP', 'Noto Sans JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', 'MiSans', sans-serif;
 }
 
 * {
@@ -155,6 +156,12 @@ p {
   from {
     opacity: 0;
     transform: translateX(var(--from, 0));
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
   }
 }
 
@@ -926,6 +933,9 @@ textarea.input {
 }
 
 .tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   height: 42px;
   padding: 0 16px;
   border-radius: 12px 12px 0 0;
@@ -1095,6 +1105,32 @@ textarea.input {
   color: var(--on-secondary-container);
 }
 
+.conns td {
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--outline-variant) 45%, transparent);
+  font-weight: 500;
+}
+
+.conns small {
+  font-weight: 400;
+}
+
+.table .flow i {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.table .flow .down {
+  color: var(--download);
+}
+
+.table .flow .up {
+  color: var(--upload);
+}
+
+.table .idle {
+  color: color-mix(in srgb, var(--on-surface-variant) 60%, transparent);
+}
+
 .table small {
   display: block;
   overflow: hidden;
@@ -1229,6 +1265,9 @@ textarea.input {
 }
 
 .section > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--primary);
 }
 
@@ -1238,6 +1277,16 @@ textarea.input {
   justify-content: space-between;
   gap: 8px;
   min-height: 36px;
+}
+
+.with-icon > svg {
+  flex: none;
+}
+
+.with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .narrow {
@@ -1373,11 +1422,16 @@ textarea.input {
 .menu > button {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
   min-height: 42px;
   padding: 0 14px;
   border-radius: 13px;
+}
+
+.menu > button > svg {
+  flex: none;
+  opacity: 0.8;
 }
 
 .menu > button:hover,
@@ -1395,7 +1449,7 @@ textarea.input {
 .relays {
   display: flex;
   flex-direction: column;
-  width: 270px;
+  width: 300px;
   padding: 0;
   overflow: hidden;
 }
@@ -1451,6 +1505,14 @@ textarea.input {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
   font-weight: 600;
+}
+
+.relay-type {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--on-surface-variant);
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
 .relay-mark {
@@ -1600,27 +1662,81 @@ textarea.input {
 
 .home {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  align-items: start;
-  gap: 14px;
+  gap: 16px;
 }
 
 .home-traffic {
-  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 28px;
   padding-bottom: 20px;
 }
 
-.home-side {
+.home-traffic .chart {
+  height: auto;
+  min-height: 190px;
+}
+
+.home-groups {
   display: grid;
-  gap: 14px;
+  gap: 8px;
+}
+
+.home-network {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  align-items: start;
+  gap: 16px;
 }
 
 .speeds {
+  display: grid;
+  align-content: space-between;
+  gap: 14px;
+}
+
+.home-facts {
   display: flex;
-  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 6px 32px;
-  margin-bottom: 12px;
+  gap: 10px;
+}
+
+.home-facts > div {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--surface-container-low);
+  overflow: hidden;
+}
+
+.home-facts small {
+  display: flex;
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+}
+
+.home-facts small .clip {
+  margin-left: auto;
+}
+
+.home-facts b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* How much is used, along the bottom edge. */
+.home-facts .bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  border-radius: 0;
+}
+
+.speeds-memory {
+  font-size: 12.5px;
 }
 
 .speed small {
@@ -1629,12 +1745,6 @@ textarea.input {
   gap: 7px;
   color: var(--on-surface-variant);
   font-size: 13px;
-}
-
-.speed small i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
 }
 
 .speed b {
@@ -1647,33 +1757,32 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 
-.speed b .speed-value {
-  margin: 0;
-  font: inherit;
-  letter-spacing: inherit;
-  color: inherit;
+.speed-value,
+.speed-unit {
+  display: inline-flex;
 }
 
-.speed b span {
+/* Only as tall as one digit. The column behind it slides. */
+.digit {
+  height: 1.2em;
+  overflow: hidden;
+}
+
+.digit > span {
+  display: grid;
+  transition: transform var(--slow) var(--ease);
+}
+
+.speed-unit {
   margin-left: 6px;
+  overflow: hidden;
   font-size: 14px;
   letter-spacing: 0;
   color: var(--on-surface-variant);
 }
 
-.facts {
-  display: flex;
-  gap: 24px;
-  margin-left: auto;
-  font-weight: 500;
-  text-align: right;
-}
-
-.facts small {
-  display: block;
-  color: var(--on-surface-variant);
-  font-size: 12.5px;
-  font-weight: 400;
+.speed-unit > span {
+  animation: slide-up var(--slow) var(--ease);
 }
 
 .chart {
@@ -1742,28 +1851,64 @@ textarea.input {
   min-height: 38px;
 }
 
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
 .quick {
   display: grid;
-  grid-template-columns: minmax(80px, 0.9fr) minmax(0, 1.1fr) 76px 16px;
-  align-items: center;
-  gap: 12px;
-  width: calc(100% + 24px);
-  min-height: 46px;
-  margin: 0 -12px;
-  padding: 0 12px;
-  border-radius: 14px;
-  transition: background var(--base) var(--ease);
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: var(--surface-container-low);
+  text-align: left;
+  transition:
+    background var(--base) var(--ease),
+    transform var(--fast) var(--ease);
 }
 
 .quick:hover {
-  background: color-mix(in srgb, var(--on-surface) 6%, transparent);
+  background: var(--surface-container-high);
 }
 
-.quick .num {
-  text-align: right;
+.quick:active {
+  transform: scale(0.98);
 }
 
-.quick > :first-child {
+.quick-line,
+.quick-line > span:not(.quick-delay) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quick-line {
+  height: 22px;
+}
+
+.quick-line b {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.quick-line.muted {
+  font-size: 12.5px;
+}
+
+.quick-line .swap > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quick-delay {
+  flex: none;
+  font-size: 12.5px;
   font-weight: 550;
 }
 
@@ -2138,16 +2283,15 @@ textarea.input {
   font-weight: 550;
 }
 
-/* A long name goes on in a second line instead of losing the part that tells it apart. Its flag stays beside it. */
+/* One line, cut off at the end. The tooltip has the whole name. */
 .node-name {
   position: relative;
-  display: -webkit-box;
+  display: block;
   min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
   line-height: 1.4;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .node-name:has(> .name-icon) {
@@ -2181,8 +2325,8 @@ textarea.input {
   gap: 1px;
   flex: none;
   margin-right: 5px;
-  padding: 3px 6px;
-  border-radius: 7px;
+  padding: 3px 3px 3px 5px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--on-surface) 9%, transparent);
   color: var(--on-surface-variant);
   font: 550 10.5px/1 var(--mono);
@@ -2192,20 +2336,18 @@ textarea.input {
   flex: none;
 }
 
+/* Beside the type and without a box, so that the name has the first line for itself. */
 .node-layer {
-  margin-right: 0;
-  background: color-mix(in srgb, var(--level) 14%, transparent);
+  flex: none;
   color: var(--level);
-}
-
-.node-layer:last-child {
-  margin-right: 5px;
+  font: 600 9px/1 var(--mono);
+  opacity: 0.8;
 }
 
 .node-pick {
   max-width: 45%;
-  background: var(--primary);
-  color: var(--on-primary);
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
 }
 
 .node-via {
@@ -2262,6 +2404,12 @@ textarea.input {
 /* A narrow tile leaves out what is also in the picker or on the page of front hops. */
 @container (max-width: 230px) {
   .node-health {
+    display: none;
+  }
+}
+
+@container (max-width: 175px) {
+  .node-layer {
     display: none;
   }
 }
@@ -2476,10 +2624,6 @@ textarea.input {
     padding-right: 18px;
   }
 
-  .home {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .search .input {
     width: 170px;
   }
@@ -2524,6 +2668,10 @@ textarea.input {
 
   .chart {
     height: 110px;
+  }
+
+  .home-traffic .chart {
+    min-height: 150px;
   }
 }
 

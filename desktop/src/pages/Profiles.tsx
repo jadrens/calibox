@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { Copy, Download, Eye, FilePen, ListPlus, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
@@ -264,19 +264,22 @@ export function ProfilesPage() {
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: t('Add nodes from links'), run: () => setAddingNodes(p) },
-        { label: t('Edit content'), run: () => setEditing(p) },
+        { label: t('Add nodes from links'), icon: ListPlus, run: () => setAddingNodes(p) },
+        { label: t('Edit content'), icon: FilePen, run: () => setEditing(p) },
         {
           label: p.source === 'subscription' ? t('Edit name and link') : t('Rename'),
+          icon: Pencil,
           run: () => setSettings(p),
         },
         {
           label: t('View configuration in use'),
+          icon: Eye,
           run: async () => setPreview((await attempt(() => tauriApi.previewCompiledProfile(p.id))) ?? null),
         },
-        { label: t('Duplicate'), run: () => run(p.id, () => tauriApi.duplicateProfile(p.id)) },
+        { label: t('Duplicate'), icon: Copy, run: () => run(p.id, () => tauriApi.duplicateProfile(p.id)) },
         {
           label: t('Export'),
+          icon: Download,
           run: () =>
             attempt(async () => {
               if (await tauriApi.exportProfileYaml(p.id)) {
@@ -286,6 +289,7 @@ export function ProfilesPage() {
         },
         {
           label: t('Delete'),
+          icon: Trash2,
           danger: true,
           run: () =>
             askConfirm({

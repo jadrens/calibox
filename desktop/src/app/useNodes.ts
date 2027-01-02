@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { apiConfigAtom, attempt, notify } from '~/store/app';
+import { apiConfigAtom, appSettingsAtom, attempt, notify } from '~/store/app';
 import type { DialerInfo, ProxyItem } from '~/types/calibox';
 import type { NodeHealthSummary } from '~/types/ipc';
 import { orderProxyGroups } from '~/utils/format';
@@ -19,6 +19,7 @@ const REFRESH_COALESCE_MS = 350;
 
 export function useNodes() {
   const api = useAtomValue(apiConfigAtom);
+  const testUrl = useAtomValue(appSettingsAtom).delayTestUrl;
   const { running, mode } = useCore();
   const [proxies, setProxies] = useState<Record<string, ProxyItem> | null>(null);
   const [dialers, setDialers] = useState<Record<string, DialerInfo>>({});
@@ -120,7 +121,7 @@ export function useNodes() {
     async (name: string) => {
       setBusy(name, true);
       try {
-        const delays = await attempt(() => caliboxApi.testGroupDelay(api, name));
+        const delays = await attempt(() => caliboxApi.testGroupDelay(api, name, testUrl));
         if (delays) {
           const testedAt = new Date().toISOString();
           setProxies((prev) => applyGroupDelays(prev, delays, testedAt));
@@ -137,14 +138,14 @@ export function useNodes() {
         setBusy(name, false);
       }
     },
-    [api, coalescer, setBusy],
+    [api, coalescer, setBusy, testUrl],
   );
 
   const testNode = useCallback(
     async (name: string) => {
       setBusy(name, true);
       try {
-        const res = await attempt(() => caliboxApi.testProxyDelay(api, name));
+        const res = await attempt(() => caliboxApi.testProxyDelay(api, name, testUrl));
         if (res !== undefined) {
           const delay = typeof res?.delay === 'number' ? res.delay : 0;
           const testedAt = new Date().toISOString();
@@ -162,7 +163,7 @@ export function useNodes() {
         setBusy(name, false);
       }
     },
-    [api, coalescer, setBusy],
+    [api, coalescer, setBusy, testUrl],
   );
 
   const unpin = useCallback(

@@ -182,7 +182,7 @@ export const caliboxApi = {
   testProxyDelay: (
     cfg: CaliboxApiConfig,
     name: string,
-    url = 'https://www.gstatic.com/generate_204',
+    url: string,
     timeout = 5000,
   ) =>
     reqJson<{ delay?: number }>(
@@ -192,7 +192,7 @@ export const caliboxApi = {
   testGroupDelay: (
     cfg: CaliboxApiConfig,
     group: string,
-    url = 'https://www.gstatic.com/generate_204',
+    url: string,
     timeout = 5000,
   ) =>
     reqJson<Record<string, number>>(

@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   checkCoreUpdates: true,
   captureConnectionSize: null,
   nodeMinWidth: 175,
+  delayTestUrl: 'https://www.gstatic.com/generate_204',
   controllerHost: '127.0.0.1',
   controllerPort: 9090,
   controllerSecret: '',

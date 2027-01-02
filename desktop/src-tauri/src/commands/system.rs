@@ -168,6 +168,13 @@ fn validate_settings_update(current: &AppSettings, next: &AppSettings) -> AppRes
             "Core binary path must be selected from the file dialog".to_string(),
         ));
     }
+    if !url::Url::parse(&next.delay_test_url)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+    {
+        return Err(AppError::InvalidInput(
+            "The speed test address must start with http:// or https://".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -1481,6 +1488,16 @@ mod tests {
         let mut changed = current.clone();
         changed.core_binary_path = Some("/tmp/other-binary".to_string());
         assert!(validate_settings_update(&current, &changed).is_err());
+
+        let mut address = current.clone();
+        for (url, valid) in [
+            ("http://a.test/204", true),
+            ("file:///etc", false),
+            ("", false),
+        ] {
+            address.delay_test_url = url.to_string();
+            assert_eq!(validate_settings_update(&current, &address).is_ok(), valid);
+        }
 
         let sanitized = sanitize_dialog_file_name("../dir/bad:name?.yaml", "fallback.yaml");
         assert!(!sanitized.contains('/'));

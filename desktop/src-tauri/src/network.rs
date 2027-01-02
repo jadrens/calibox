@@ -854,13 +854,14 @@ pub async fn run_background_group_probe_once(state: &AppState, fingerprint: &str
         return false;
     }
 
+    let test_url: String =
+        url::form_urlencoded::byte_serialize(state.settings.lock().await.delay_test_url.as_bytes())
+            .collect();
     let mut merged_samples: HashMap<String, u32> = HashMap::new();
     for group in group_names {
         let encoded: String = url::form_urlencoded::byte_serialize(group.as_bytes()).collect();
         let path_seg = encoded.replace('+', "%20");
-        let url = format!(
-            "{base}/group/{path_seg}/delay?url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
-        );
+        let url = format!("{base}/group/{path_seg}/delay?url={test_url}&timeout=5000");
         let mut dreq = client.get(&url).timeout(Duration::from_secs(8));
         if !status.controller.secret.is_empty() {
             dreq = dreq.bearer_auth(&status.controller.secret);

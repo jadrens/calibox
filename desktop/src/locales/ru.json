@@ -721,5 +721,10 @@
   "{0}m {1}s": "{0} мин {1} с",
   "{0}s": "{0} с",
   "Could not load": "Не удалось загрузить",
-  "Tested {0} of {1}": "Проверено {0} из {1}"
+  "Tested {0} of {1}": "Проверено {0} из {1}",
+  "Speed test address": "Адрес проверки",
+  "Custom…": "Другой…",
+  "Delays are measured to this address, through each node.": "Задержка измеряется до этого адреса через каждый узел.",
+  "Enter an address that starts with http:// or https://": "Введите адрес, который начинается с http:// или https://",
+  "Provider": "Провайдер"
 }

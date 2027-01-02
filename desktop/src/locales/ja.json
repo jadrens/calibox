@@ -721,5 +721,10 @@
   "{0}m {1}s": "{0} 分 {1} 秒",
   "{0}s": "{0} 秒",
   "Could not load": "読み込めませんでした",
-  "Tested {0} of {1}": "テスト済み {0} / {1}"
+  "Tested {0} of {1}": "テスト済み {0} / {1}",
+  "Speed test address": "遅延テストの宛先",
+  "Custom…": "カスタム…",
+  "Delays are measured to this address, through each node.": "各ノード経由でこのアドレスまでの遅延を測定します。",
+  "Enter an address that starts with http:// or https://": "http:// または https:// で始まるアドレスを入力してください",
+  "Provider": "プロバイダー"
 }

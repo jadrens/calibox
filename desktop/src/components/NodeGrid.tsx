@@ -112,7 +112,7 @@ export const NodeGrid = memo(function NodeGrid({
               className="card-hit"
               aria-checked={Boolean(chosen)}
               aria-label={folded ? t('{0}, {1} variants', f.base, f.variants.length) : node}
-              title={node}
+              title={layer ? `${node} · ${layer}` : node}
               disabled={!selectable && !folded}
               onClick={(e) => {
                 if (folded) openVariants(e, f);
@@ -123,7 +123,6 @@ export const NodeGrid = memo(function NodeGrid({
               <b className="node-name grow">
                 <NodeName name={folded ? f.base : node} group={Boolean(item?.all)} />
               </b>
-              {layer && <span className="node-badge node-layer">{layer}</span>}
               {folded && (
                 <span className={`node-badge ${chosen?.tag ? 'node-pick' : ''}`}>
                   <span className="clip">{chosen?.tag ?? f.variants.length}</span>
@@ -135,6 +134,7 @@ export const NodeGrid = memo(function NodeGrid({
               <small>
                 <TypeLabel type={item?.type} transport={item?.transport} />
               </small>
+              {layer && <span className="node-layer">{layer}</span>}
               {health && health.samples >= 2 && (
                 <span
                   className="node-badge node-health num"

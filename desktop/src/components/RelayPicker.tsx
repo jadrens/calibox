@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { ProxyItem } from '~/types/calibox';
-import { delayColor, resolveDelay } from '~/utils/format';
+import { delayColor, formatNodeType, resolveDelay } from '~/utils/format';
 import type { FoldedNodeGroup } from '~/utils/relayNames';
 import { Delay } from './Delay';
 import { NodeName } from './NodeName';
@@ -50,6 +50,9 @@ function RelayBox({ pick, group, nodes, onClose }: Props & { pick: RelayPick }) 
           const on = v.name === group.now;
           const delay = resolveDelay(proxies, v.name);
           const health = nodes.health?.[v.name];
+          // The protocol to the relay. The one of the node itself is the same in all rows.
+          const relay = v.tag ? proxies[nodes.dialers[v.name]?.now ?? ''] : undefined;
+          const type = relay && relay.type !== 'Direct' ? formatNodeType(relay.type, relay.transport, t) : '';
           return (
             <div
               key={v.name}
@@ -73,6 +76,11 @@ function RelayBox({ pick, group, nodes, onClose }: Props & { pick: RelayPick }) 
               />
               <span className="relay-mark">{on && <Check size={12} strokeWidth={3} />}</span>
               <span className={`grow clip ${v.tag ? '' : 'muted'}`}>{v.tag ?? t('No relay')}</span>
+              {type && (
+                <small className="relay-type clip" title={relay?.name}>
+                  {type}
+                </small>
+              )}
               {health && health.samples >= 2 && <small className="num muted">{health.successRate}%</small>}
               <button
                 type="button"

@@ -1,18 +1,38 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
-import { animate, AnimatePresence } from 'motion/react';
-import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Copy,
+  Download,
+  FileText,
+  Gauge,
+  Globe,
+  MemoryStick,
+  Network,
+  Plug,
+  RefreshCw,
+  Route,
+  Terminal,
+  Wifi,
+  Zap,
+} from 'lucide-react';
+import { AnimatePresence } from 'motion/react';
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { motionReduced, SLOW } from '~/app/motion';
-import { useCore } from '~/app/useCore';
-import { useNodes } from '~/app/useNodes';
+import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
+import { type Nodes, useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { Delay } from '~/components/Delay';
-import { Button, GeodataProgressView, Loading, LoadFailed, Page, Select, Swap } from '~/components/ui';
+import { Button, GeodataProgressView, Loading, LoadFailed, Page, Segmented, Select, Swap } from '~/components/ui';
+import { Speed } from '~/components/Speed';
+import { TestAddress } from '~/components/TestAddress';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
+  apiConfigAtom,
   appSettingsAtom,
   attempt,
   geodataDownloadAtom,
@@ -28,12 +48,14 @@ import type { ConnectivityTargetResult, OutboundIpInfo } from '~/types/ipc';
 import {
   delayColor,
   formatBytes,
+  formatExpireDate,
   formatHumanWarning,
-  formatSpeedParts,
+  formatRelativeUpdate,
   isPlaintextHttpUrl,
+  quotaBarColor,
   resolveDelay,
 } from '~/utils/format';
-import { parseGroupName } from '~/utils/relayNames';
+import { parseGroupName, splitRelayName } from '~/utils/relayNames';
 
 let nodeSheetPromise: Promise<{ default: typeof import('~/components/NodeSheet').NodeSheet }> | null = null;
 
@@ -209,30 +231,20 @@ function Warnings() {
   );
 }
 
-/** Counts to the next speed. It writes the text itself, so React has nothing to do between two samples. */
-function Speed({ value }: { value: number }) {
-  const number = useRef<HTMLSpanElement>(null);
-  const unit = useRef<HTMLSpanElement>(null);
-  const now = useRef(value);
-  const [first] = useState(() => formatSpeedParts(value));
-  useEffect(() => {
-    const show = (v: number) => {
-      now.current = v;
-      const parts = formatSpeedParts(v);
-      if (number.current) number.current.textContent = parts.value;
-      if (unit.current) unit.current.textContent = parts.unit;
-    };
-    if (motionReduced() || now.current === value) return show(value);
-    const count = animate(now.current, value, { duration: SLOW, ease: 'easeOut', onUpdate: show });
-    return () => count.stop();
-  }, [value]);
+function ModeSelect() {
+  const { t } = useI18n();
+  const core = useCore();
   return (
-    <b>
-      <span ref={number} className="speed-value">
-        {first.value}
-      </span>
-      <span ref={unit}>{first.unit}</span>
-    </b>
+    <Segmented
+      value={core.mode}
+      label={t('Routing mode')}
+      onChange={(m) => void core.setMode(m)}
+      options={[
+        { value: 'rule', label: t('Rule'), icon: Route },
+        { value: 'global', label: t('Global'), icon: Globe },
+        { value: 'direct', label: t('Direct'), icon: ArrowRight },
+      ]}
+    />
   );
 }
 
@@ -245,39 +257,55 @@ function Speeds() {
     <div className="speeds">
       <div className="speed">
         <small>
-          <i style={{ background: 'var(--download)' }} />
+          <ArrowDown size={15} style={{ color: 'var(--download)' }} aria-hidden="true" />
           {t('Download')}
         </small>
         <Speed value={last?.down ?? 0} />
+        <small className="num">
+          {t('Downloaded')} {formatBytes(last?.downTotal ?? 0)}
+        </small>
       </div>
       <div className="speed">
         <small>
-          <i style={{ background: 'var(--upload)' }} />
+          <ArrowUp size={15} style={{ color: 'var(--upload)' }} aria-hidden="true" />
           {t('Upload')}
         </small>
         <Speed value={last?.up ?? 0} />
+        <small className="num">
+          {t('Uploaded')} {formatBytes(last?.upTotal ?? 0)}
+        </small>
       </div>
-      <div className="facts num">
-        <div>
-          <small>{t('Downloaded')}</small>
-          {formatBytes(last?.downTotal ?? 0)}
-        </div>
-        <div>
-          <small>{t('Uploaded')}</small>
-          {formatBytes(last?.upTotal ?? 0)}
-        </div>
-        <div>
-          <small>{t('Memory')}</small>
-          {formatBytes(memory.inuse)}
-        </div>
-      </div>
+      <small className="muted with-icon num speeds-memory">
+        <MemoryStick size={14} aria-hidden="true" />
+        {t('Memory')} {formatBytes(memory.inuse)}
+      </small>
     </div>
   );
 }
 
-function QuickGroups() {
+/** What a group uses now. The relay is a label of its own, as on the page of nodes. */
+function Choice({ name }: { name: string }) {
+  const { base, tag } = splitRelayName(name);
+  return (
+    <>
+      <span className="clip">{parseGroupName(base).displayName}</span>
+      {tag && <span className="node-badge node-pick">{tag}</span>}
+    </>
+  );
+}
+
+function TestAll({ nodes }: { nodes: Nodes }) {
   const { t } = useI18n();
-  const nodes = useNodes();
+  if (nodes.groups.length === 0) return null;
+  return (
+    <Button icon={t('Test all groups')} busy={nodes.progress !== null} onClick={() => void nodes.testAll(nodes.groups.map((g) => g.name))}>
+      <Zap size={15} />
+    </Button>
+  );
+}
+
+function QuickGroups({ nodes }: { nodes: Nodes }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const proxies = nodes.proxies ?? {};
   useEffect(() => {
@@ -286,42 +314,103 @@ function QuickGroups() {
     return () => window.clearTimeout(timer);
   }, [nodes.groups.length]);
   return (
-    <section className="card">
-      <div className="subhead">{t('Groups')}</div>
+    <section className="home-groups" aria-label={t('Groups')}>
       {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
-      {nodes.groups.map((g) => {
-        const delay = resolveDelay(proxies, g.name);
-        const busy = nodes.testing.has(g.name);
-        return (
-          <button
-            key={g.name}
-            type="button"
-            className="quick"
-            onPointerEnter={() => void preloadNodeSheet()}
-            onFocus={() => void preloadNodeSheet()}
-            onClick={() => setOpen(g.name)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (!busy) void nodes.testGroup(g.name);
-            }}
-          >
-            <span className="clip">
-              <NodeName name={parseGroupName(g.name).displayName} group />
-            </span>
-            <span className="muted">
-              <Swap id={g.now ?? ''}>{g.now ? parseGroupName(g.now).displayName : t('Automatic')}</Swap>
-            </span>
-            <span className="num" style={{ color: delayColor(delay) }}>
-              <Delay busy={busy} delay={delay} />
-            </span>
-            <ChevronRight size={16} className="muted" />
-          </button>
-        );
-      })}
+      <div className="quick-grid">
+        {nodes.groups.map((g) => {
+          const delay = resolveDelay(proxies, g.name);
+          const busy = nodes.testing.has(g.name);
+          return (
+            <button
+              key={g.name}
+              type="button"
+              className="quick"
+              title={g.now ? `${g.name} → ${g.now}` : g.name}
+              onPointerEnter={() => void preloadNodeSheet()}
+              onFocus={() => void preloadNodeSheet()}
+              onClick={() => setOpen(g.name)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                if (!busy) void nodes.testGroup(g.name);
+              }}
+            >
+              <span className="quick-line">
+                <b className="clip grow">
+                  <NodeName name={parseGroupName(g.name).displayName} group />
+                </b>
+                <span className="num quick-delay" style={{ color: delayColor(delay) }}>
+                  <Delay busy={busy} delay={delay} />
+                </span>
+              </span>
+              <span className="quick-line muted">
+                <Swap id={g.now ?? ''}>{g.now ? <Choice name={g.now} /> : t('Automatic')}</Swap>
+              </span>
+            </button>
+          );
+        })}
+      </div>
       <Suspense fallback={null}>
         <AnimatePresence>{open && <LazyNodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
       </Suspense>
+    </section>
+  );
+}
+
+/** The numbers of the core, and what the subscription has left. */
+function Overview() {
+  const { t } = useI18n();
+  const api = useAtomValue(apiConfigAtom);
+  const visible = useDocumentVisible();
+  const profile = useAtomValue(profilesAtom)?.find((p) => p.active);
+  const [connections, setConnections] = useState<number | null>(null);
+  const [rules, setRules] = useState<number | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => void caliboxApi.getStats(api).then((s) => setConnections(s.activeConnections), () => {});
+    read();
+    const timer = setInterval(read, 3000);
+    return () => clearInterval(timer);
+  }, [api, visible]);
+  const loadRules = useCallback(async () => {
+    await caliboxApi.getRules(api).then((r) => setRules(r.rules.length), () => {});
+  }, [api]);
+  useEffect(() => void loadRules(), [loadRules]);
+  useRefresh(loadRules);
+  const sub = profile?.subscriptionInfo;
+  const used = sub ? sub.upload + sub.download : 0;
+  const percent = sub?.total ? Math.min(100, (used / sub.total) * 100) : 0;
+  const facts = [
+    [Network, t('Connections'), connections ?? '—'],
+    [Route, t('Rules'), rules ?? '—'],
+    ...(profile ? [[FileText, t('Profiles'), formatRelativeUpdate(profile.updatedAt, t)] as const] : []),
+  ] as const;
+  return (
+    <section className="home-facts num">
+      {facts.map(([Icon, label, value]) => (
+        <div key={label}>
+          <small className="with-icon">
+            <Icon size={14} aria-hidden="true" />
+            {label}
+          </small>
+          <b className="clip">{value}</b>
+        </div>
+      ))}
+      {sub && sub.total > 0 && (
+        <div title={formatExpireDate(sub.expire, t)}>
+          <small className="with-icon">
+            <Gauge size={14} aria-hidden="true" />
+            {t('Subscription')}
+            <span className="clip">{formatExpireDate(sub.expire, t)}</span>
+          </small>
+          <b className="clip">
+            {formatBytes(used)} / {formatBytes(sub.total)}
+          </b>
+          <div className="bar">
+            <i style={{ width: `${percent}%`, background: quotaBarColor(percent) }} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -353,7 +442,10 @@ function NetworkFacts() {
     <>
       <section className="card">
         <div className="subhead">
-          {t('Connectivity')}
+          <span className="with-icon">
+            <Wifi size={16} aria-hidden="true" />
+            {t('Connectivity')}
+          </span>
           <Button small busy={busy} onClick={() => void check()}>
             {!busy && <RefreshCw size={13} />}
             {busy ? t('Checking…') : t('Check')}
@@ -365,6 +457,14 @@ function NetworkFacts() {
             {exit ? [exit.ip, exit.country].filter(Boolean).join(' · ') : t('Not checked')}
           </span>
         </div>
+        {exit?.org && (
+          <div className="line">
+            <span className="muted">{t('Provider')}</span>
+            <span className="grow clip" style={{ textAlign: 'right' }} title={exit.org}>
+              {exit.org}
+            </span>
+          </div>
+        )}
         {sites.map((s) => (
           <div key={s.name} className="line">
             <span className="muted">{s.name}</span>
@@ -376,7 +476,10 @@ function NetworkFacts() {
       </section>
       <section className="card">
         <div className="subhead">
-          {t('Proxy address')}
+          <span className="with-icon">
+            <Plug size={16} aria-hidden="true" />
+            {t('Proxy address')}
+          </span>
           <Button
             small
             title={t('Paste it into a terminal to use the proxy there')}
@@ -386,6 +489,7 @@ function NetworkFacts() {
               }, t('Terminal proxy command copied'))
             }
           >
+            <Terminal size={13} />
             {t('Copy for terminal')}
           </Button>
         </div>
@@ -411,21 +515,36 @@ export function HomePage() {
 
   if (!running) {
     return (
-      <Page title={profiles?.length ? <ProfileSelect /> : ''}>
+      <Page title={profiles?.length ? <ProfileSelect /> : ''} tools={profiles?.length ? <ModeSelect /> : undefined}>
         <div style={{ display: 'grid', minHeight: '100%' }}>{profiles?.length === 0 ? <FirstRun /> : <NotRunning />}</div>
       </Page>
     );
   }
+  return <RunningHome />;
+}
+
+function RunningHome() {
+  const nodes = useNodes();
   return (
-    <Page title={<ProfileSelect />}>
+    <Page
+      title={<ProfileSelect />}
+      tools={
+        <>
+          <TestAddress />
+          <TestAll nodes={nodes} />
+          <ModeSelect />
+        </>
+      }
+    >
       <Warnings />
       <div className="home stagger">
         <section className="card home-traffic">
           <Speeds />
           <TrafficChart />
         </section>
-        <QuickGroups />
-        <div className="home-side">
+        <Overview />
+        <QuickGroups nodes={nodes} />
+        <div className="home-network">
           <NetworkFacts />
         </div>
       </div>

@@ -5,10 +5,11 @@ import {
   FileText,
   Globe,
   House,
-  Languages,
+  Leaf,
   LogOut,
   Moon,
   Network,
+  PanelBottomClose,
   Power,
   Radar,
   RotateCcw,
@@ -16,17 +17,16 @@ import {
   ScrollText,
   Settings,
   Sun,
+  Unplug,
   Waypoints,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
-import { Button, Menu, type MenuState, Segmented, Spinner, Swap, Tag } from '~/components/ui';
-import { ensureLanguage, LANGUAGES, msg, resolveLanguage, useI18n } from '~/i18n';
+import { Button, Menu, type MenuState, Spinner, Swap, Tag } from '~/components/ui';
+import { msg, useI18n } from '~/i18n';
 import {
   activeTabAtom,
-  appSettingsAtom,
-  attempt,
   captureActiveAtom,
   darkThemeAtom,
   geodataDownloadAtom,
@@ -34,6 +34,7 @@ import {
 } from '~/store/app';
 import { formatDuration } from '~/utils/format';
 import { useCore, useDocumentVisible } from './useCore';
+import { useSettings } from './useSettings';
 
 export const NAV: Array<{ id: AppTab; name: string; icon: typeof Activity }> = [
   { id: 'overview', name: msg('Home'), icon: House },
@@ -90,11 +91,11 @@ export function Sidebar({
   onPreloadTab?: (tab: AppTab) => void;
   onSelectTab?: (tab: AppTab) => void;
 } = {}) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const core = useCore();
   const { status, running, busy, proxy, tun } = core;
   const [tab, setTab] = useAtom(activeTabAtom);
-  const [settings, setSettings] = useAtom(appSettingsAtom);
+  const { update } = useSettings();
   const capturing = useAtomValue(captureActiveAtom);
   const geodata = useAtomValue(geodataDownloadAtom);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -116,35 +117,17 @@ export function Sidebar({
   const dark = useAtomValue(darkThemeAtom);
   const action = running ? t('Stop') : status.state === 'error' ? t('Click to retry') : t('Click to start');
 
-  const save = (change: Partial<typeof settings>) =>
-    void attempt(async () => {
-      if (change.language !== undefined) {
-        await ensureLanguage(resolveLanguage(change.language));
-      }
-      setSettings(await tauriApi.updateAppSettings({ ...settings, ...change }));
-    });
-  const openLanguageMenu = (e: React.MouseEvent) =>
-    setMenu({
-      x: e.clientX,
-      y: e.clientY,
-      items: [{ id: 'system', name: t('Follow system') }, ...LANGUAGES].map(({ id, name }) => ({
-        label: name,
-        checked: id === (settings.language === 'system' ? 'system' : lang),
-        run: () => save({ language: id }),
-      })),
-    });
-
   const openLeaveMenu = (e: React.MouseEvent) =>
     setMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
-        { label: t('Hide to tray'), run: tauriApi.hideToTray },
-        { label: t('Light mode: close the window, free memory'), run: tauriApi.enterLightweightMode },
+        { label: t('Hide to tray'), icon: PanelBottomClose, run: tauriApi.hideToTray },
+        { label: t('Light mode: close the window, free memory'), icon: Leaf, run: tauriApi.enterLightweightMode },
         ...(running
-          ? [{ label: t('Detached mode: quit, keep the core running'), run: () => tauriApi.quitApp(true) }]
+          ? [{ label: t('Detached mode: quit, keep the core running'), icon: Unplug, run: () => tauriApi.quitApp(true) }]
           : []),
-        { label: running ? t('Quit and stop the core') : t('Quit'), danger: true, run: () => tauriApi.quitApp(false) },
+        { label: running ? t('Quit and stop the core') : t('Quit'), icon: Power, danger: true, run: () => tauriApi.quitApp(false) },
       ],
     });
 
@@ -204,17 +187,6 @@ export function Sidebar({
           onChange={(v) => void core.setTun(v)}
         />
       </div>
-      <Segmented
-        value={core.mode}
-        label={t('Routing mode')}
-        onChange={(m) => void core.setMode(m)}
-        options={[
-          { value: 'rule', label: t('Rule') },
-          { value: 'global', label: t('Global') },
-          { value: 'direct', label: t('Direct') },
-        ]}
-      />
-
       <nav className="nav" aria-label={t('Pages')}>
         {NAV.map(({ id, name, icon: Icon }, i) => (
           <button
@@ -239,12 +211,9 @@ export function Sidebar({
         <Button
           kind="quiet"
           icon={dark ? t('Use light theme') : t('Use dark theme')}
-          onClick={() => save({ themeMode: dark ? 'light' : 'dark' })}
+          onClick={() => void update({ themeMode: dark ? 'light' : 'dark' })}
         >
           {dark ? <Sun size={17} /> : <Moon size={17} />}
-        </Button>
-        <Button kind="quiet" icon={t('Language')} onClick={openLanguageMenu}>
-          <Languages size={17} />
         </Button>
         <Button kind="quiet" icon={t('Close or quit')} onClick={openLeaveMenu}>
           <LogOut size={17} />
