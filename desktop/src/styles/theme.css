@@ -2181,8 +2181,8 @@ textarea.input {
   gap: 1px;
   flex: none;
   margin-right: 5px;
-  padding: 3px 6px;
-  border-radius: 7px;
+  padding: 3px 3px 3px 5px;
+  border-radius: 6px;
   background: color-mix(in srgb, var(--on-surface) 9%, transparent);
   color: var(--on-surface-variant);
   font: 550 10.5px/1 var(--mono);
@@ -2192,20 +2192,18 @@ textarea.input {
   flex: none;
 }
 
+/* Beside the type and without a box, so that the name has the first line for itself. */
 .node-layer {
-  margin-right: 0;
-  background: color-mix(in srgb, var(--level) 14%, transparent);
+  flex: none;
   color: var(--level);
-}
-
-.node-layer:last-child {
-  margin-right: 5px;
+  font: 600 9px/1 var(--mono);
+  opacity: 0.8;
 }
 
 .node-pick {
   max-width: 45%;
-  background: var(--primary);
-  color: var(--on-primary);
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
 }
 
 .node-via {
@@ -2262,6 +2260,12 @@ textarea.input {
 /* A narrow tile leaves out what is also in the picker or on the page of front hops. */
 @container (max-width: 230px) {
   .node-health {
+    display: none;
+  }
+}
+
+@container (max-width: 175px) {
+  .node-layer {
     display: none;
   }
 }
