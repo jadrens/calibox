@@ -1,0 +1,7 @@
+/* From scripts/fetch-font.mjs. */
+@font-face {
+  font-family: 'MiSans';
+  font-weight: 150 700;
+  font-display: block;
+  src: url('../assets/MiSansVF.ttf') format('truetype');
+}

@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "bun scripts/fetch-font.mjs && vite",
+    "build": "bun scripts/fetch-font.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
@@ -17,7 +17,6 @@
   "dependencies": {
     "@fontsource-variable/inter": "6.0.3",
     "@fontsource-variable/jetbrains-mono": "6.0.3",
-    "@fontsource-variable/noto-sans-sc": "6.0.2",
     "@material/material-color-utilities": "^0.4.0",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-autostart": "^2.3.0",

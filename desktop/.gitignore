@@ -9,3 +9,4 @@ src-tauri/gen
 worktree
 .DS_Store
 *.log
+src/assets/MiSansVF.ttf*

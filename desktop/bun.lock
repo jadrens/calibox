@@ -7,7 +7,6 @@
       "dependencies": {
         "@fontsource-variable/inter": "6.0.3",
         "@fontsource-variable/jetbrains-mono": "6.0.3",
-        "@fontsource-variable/noto-sans-sc": "6.0.2",
         "@material/material-color-utilities": "^0.4.0",
         "@tauri-apps/api": "^2.5.0",
         "@tauri-apps/plugin-autostart": "^2.3.0",
@@ -126,8 +125,6 @@
     "@fontsource-variable/inter": ["@fontsource-variable/inter@6.0.3", "https://registry.npmmirror.com/@fontsource-variable/inter/-/inter-6.0.3.tgz", {}, "sha512-QzlUocp2GxMmIfps17LnUZytDXffgL7UM+1t2h36j0am6bKF1WMsyaBspS5/J3vTF6me+IIyvO0xzKwE82dkDw=="],
 
     "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@6.0.3", "https://registry.npmmirror.com/@fontsource-variable/jetbrains-mono/-/jetbrains-mono-6.0.3.tgz", {}, "sha512-XZiuWH+HXF2s0GmKXoNvMbKD7bMDPa027GpRsRdb6oly4OrgXtQ8lx0D0vXd8JGXi6jEZwIUTDYZsYE142bIkQ=="],
-
-    "@fontsource-variable/noto-sans-sc": ["@fontsource-variable/noto-sans-sc@6.0.2", "https://registry.npmmirror.com/@fontsource-variable/noto-sans-sc/-/noto-sans-sc-6.0.2.tgz", {}, "sha512-a4/fndDsi63CaF1kuY7JgeiYAsH4l/M8jMXCthyjSWIthiUbcdeKYt2Y1rbDHk0cnF2i253NQT9AsxyyjK/QnA=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "https://registry.npmmirror.com/@jridgewell/gen-mapping/-/gen-mapping-0.3.13.tgz", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

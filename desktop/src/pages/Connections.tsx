@@ -50,16 +50,27 @@ const ConnectionRowItem = memo(function ConnectionRowItem({
         {c.chains.length > 1 && <small>{c.chains[c.chains.length - 1]}</small>}
       </td>
       <td className="wide-only" title={ruleText(c)}>
-        {c.rule || '—'}
-        {c.rulePayload && <small>{c.rulePayload}</small>}
+        {c.rulePayload || c.rule || '—'}
+        {c.rulePayload && <small>{c.rule}</small>}
       </td>
-      <td className="right">
-        ↓ {formatSpeed(c.down)}
-        <small>↑ {formatSpeed(c.up)}</small>
+      {/* What is idle steps back, so that the connections in use stand out. */}
+      <td className={`right flow ${c.down + c.up > 0 ? '' : 'idle'}`}>
+        {c.down + c.up > 0 ? (
+          <>
+            <i className="down">↓</i> {formatSpeed(c.down)}
+            <small>
+              <i className="up">↑</i> {formatSpeed(c.up)}
+            </small>
+          </>
+        ) : (
+          '—'
+        )}
       </td>
-      <td className="right">
-        ↓ {formatBytes(c.download)}
-        <small>↑ {formatBytes(c.upload)}</small>
+      <td className="right flow">
+        <i className="down">↓</i> {formatBytes(c.download)}
+        <small>
+          <i className="up">↑</i> {formatBytes(c.upload)}
+        </small>
       </td>
       <td className="right muted">{ageText}</td>
       <td className="right" onClick={(e) => e.stopPropagation()}>
@@ -220,10 +231,10 @@ export function ConnectionsPage() {
         <Empty title={search ? t('No matching connection') : t('No open connections')} />
       ) : (
         <div className="scroll">
-          <table className="table num">
+          <table className="table num conns">
             <thead>
               <tr>
-                <th style={{ width: '32%' }}>{t('Target')}</th>
+                <th style={{ width: '30%' }}>{t('Target')}</th>
                 <th>{t('Node')}</th>
                 <th className="wide-only">{t('Rule')}</th>
                 <th className="right" style={{ width: 104 }}>

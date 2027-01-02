@@ -1,8 +1,7 @@
 :root {
   color-scheme: light;
-  /* Inter and Noto come with the app, see fonts.ts. PingFang is used where it is installed, as on macOS:
-     its license does not let the app bring it along. */
-  --font: 'Inter Variable', 'PingFang SC', 'Noto Sans SC Variable', sans-serif;
+  /* These two come with the app, see fonts.ts, so that it looks the same on all systems. */
+  --font: 'Inter Variable', 'MiSans', sans-serif;
   --level: #6b3fc2;
   --success: #146c2e;
   --warning: #8a5000;
@@ -13,7 +12,7 @@
   --download: #2a78d6;
   --upload: #eb6834;
   --shadow: 0 2px 6px rgb(0 0 0 / 12%), 0 10px 32px rgb(0 0 0 / 18%);
-  --mono: 'JetBrains Mono Variable', 'Noto Sans SC Variable', monospace;
+  --mono: 'JetBrains Mono Variable', 'MiSans', monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* Feedback, changes in place, things that move. src/app/motion.ts has the same. */
@@ -39,11 +38,11 @@
 /* Chinese and Japanese draw many of the same characters differently. The font of the system has the
    right shapes; the one of the app is for systems without it. */
 :root:lang(zh-TW) {
-  --font: 'Inter Variable', 'Noto Sans CJK TC', 'Noto Sans TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', 'Noto Sans SC Variable', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK TC', 'Noto Sans TC', 'Source Han Sans TC', 'Microsoft JhengHei UI', 'PingFang TC', 'MiSans', sans-serif;
 }
 
 :root:lang(ja) {
-  --font: 'Inter Variable', 'Noto Sans CJK JP', 'Noto Sans JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', 'Noto Sans SC Variable', sans-serif;
+  --font: 'Inter Variable', 'Noto Sans CJK JP', 'Noto Sans JP', 'Source Han Sans JP', 'Yu Gothic UI', 'Meiryo UI', 'Hiragino Sans', 'MiSans', sans-serif;
 }
 
 * {
@@ -1104,6 +1103,32 @@ textarea.input {
 .table tr.selected td {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
+}
+
+.conns td {
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--outline-variant) 45%, transparent);
+  font-weight: 500;
+}
+
+.conns small {
+  font-weight: 400;
+}
+
+.table .flow i {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.table .flow .down {
+  color: var(--download);
+}
+
+.table .flow .up {
+  color: var(--upload);
+}
+
+.table .idle {
+  color: color-mix(in srgb, var(--on-surface-variant) 60%, transparent);
 }
 
 .table small {
@@ -2185,16 +2210,15 @@ textarea.input {
   font-weight: 550;
 }
 
-/* A long name goes on in a second line instead of losing the part that tells it apart. Its flag stays beside it. */
+/* One line, cut off at the end. The tooltip has the whole name. */
 .node-name {
   position: relative;
-  display: -webkit-box;
+  display: block;
   min-width: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
   line-height: 1.4;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .node-name:has(> .name-icon) {
