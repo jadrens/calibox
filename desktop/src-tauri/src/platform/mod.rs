@@ -190,8 +190,7 @@ pub struct PlatformCapabilities {
     pub hint: String,
 }
 
-pub const RULE_DATABASES: [&str; 4] =
-    ["geoip.dat", "geosite.dat", "geoapp.dat", "ASN.mmdb"];
+pub const RULE_DATABASES: [&str; 4] = ["geoip.dat", "geosite.dat", "geoapp.dat", "ASN.mmdb"];
 
 pub fn check_core_privileges(binary_path: &Path) -> PlatformCapabilities {
     os_impl::check_core_privileges(binary_path)

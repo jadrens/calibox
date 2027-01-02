@@ -721,5 +721,10 @@
   "{0}m {1}s": "{0} 分 {1} 秒",
   "{0}s": "{0} 秒",
   "Could not load": "載入失敗",
-  "Tested {0} of {1}": "已測 {0} / {1}"
+  "Tested {0} of {1}": "已測 {0} / {1}",
+  "Speed test address": "測速位址",
+  "Custom…": "自訂…",
+  "Delays are measured to this address, through each node.": "透過每個節點存取這個位址來測量延遲。",
+  "Enter an address that starts with http:// or https://": "請輸入以 http:// 或 https:// 開頭的位址",
+  "Provider": "電信業者"
 }

@@ -5,8 +5,11 @@ import {
   ArrowUp,
   Copy,
   Download,
+  FileText,
+  Gauge,
   Globe,
   MemoryStick,
+  Network,
   Plug,
   RefreshCw,
   Route,
@@ -15,18 +18,21 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
-import { useCore } from '~/app/useCore';
+import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
 import { type Nodes, useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { Delay } from '~/components/Delay';
 import { Button, GeodataProgressView, Loading, LoadFailed, Page, Segmented, Select, Swap } from '~/components/ui';
 import { Speed } from '~/components/Speed';
+import { TestAddress } from '~/components/TestAddress';
 import { TrafficChart } from '~/components/TrafficChart';
 import { useI18n } from '~/i18n';
 import {
   activeTabAtom,
+  apiConfigAtom,
   appSettingsAtom,
   attempt,
   geodataDownloadAtom,
@@ -42,8 +48,11 @@ import type { ConnectivityTargetResult, OutboundIpInfo } from '~/types/ipc';
 import {
   delayColor,
   formatBytes,
+  formatExpireDate,
   formatHumanWarning,
+  formatRelativeUpdate,
   isPlaintextHttpUrl,
+  quotaBarColor,
   resolveDelay,
 } from '~/utils/format';
 import { parseGroupName, splitRelayName } from '~/utils/relayNames';
@@ -348,6 +357,64 @@ function QuickGroups({ nodes }: { nodes: Nodes }) {
   );
 }
 
+/** The numbers of the core, and what the subscription has left. */
+function Overview() {
+  const { t } = useI18n();
+  const api = useAtomValue(apiConfigAtom);
+  const visible = useDocumentVisible();
+  const profile = useAtomValue(profilesAtom)?.find((p) => p.active);
+  const [connections, setConnections] = useState<number | null>(null);
+  const [rules, setRules] = useState<number | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const read = () => void caliboxApi.getStats(api).then((s) => setConnections(s.activeConnections), () => {});
+    read();
+    const timer = setInterval(read, 3000);
+    return () => clearInterval(timer);
+  }, [api, visible]);
+  const loadRules = useCallback(async () => {
+    await caliboxApi.getRules(api).then((r) => setRules(r.rules.length), () => {});
+  }, [api]);
+  useEffect(() => void loadRules(), [loadRules]);
+  useRefresh(loadRules);
+  const sub = profile?.subscriptionInfo;
+  const used = sub ? sub.upload + sub.download : 0;
+  const percent = sub?.total ? Math.min(100, (used / sub.total) * 100) : 0;
+  const facts = [
+    [Network, t('Connections'), connections ?? '—'],
+    [Route, t('Rules'), rules ?? '—'],
+    ...(profile ? [[FileText, t('Profiles'), formatRelativeUpdate(profile.updatedAt, t)] as const] : []),
+  ] as const;
+  return (
+    <section className="home-facts num">
+      {facts.map(([Icon, label, value]) => (
+        <div key={label}>
+          <small className="with-icon">
+            <Icon size={14} aria-hidden="true" />
+            {label}
+          </small>
+          <b className="clip">{value}</b>
+        </div>
+      ))}
+      {sub && sub.total > 0 && (
+        <div title={formatExpireDate(sub.expire, t)}>
+          <small className="with-icon">
+            <Gauge size={14} aria-hidden="true" />
+            {t('Subscription')}
+            <span className="clip">{formatExpireDate(sub.expire, t)}</span>
+          </small>
+          <b className="clip">
+            {formatBytes(used)} / {formatBytes(sub.total)}
+          </b>
+          <div className="bar">
+            <i style={{ width: `${percent}%`, background: quotaBarColor(percent) }} />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function NetworkFacts() {
   const { t } = useI18n();
   const { status } = useCore();
@@ -390,6 +457,14 @@ function NetworkFacts() {
             {exit ? [exit.ip, exit.country].filter(Boolean).join(' · ') : t('Not checked')}
           </span>
         </div>
+        {exit?.org && (
+          <div className="line">
+            <span className="muted">{t('Provider')}</span>
+            <span className="grow clip" style={{ textAlign: 'right' }} title={exit.org}>
+              {exit.org}
+            </span>
+          </div>
+        )}
         {sites.map((s) => (
           <div key={s.name} className="line">
             <span className="muted">{s.name}</span>
@@ -455,6 +530,7 @@ function RunningHome() {
       title={<ProfileSelect />}
       tools={
         <>
+          <TestAddress />
           <TestAll nodes={nodes} />
           <ModeSelect />
         </>
@@ -466,6 +542,7 @@ function RunningHome() {
           <Speeds />
           <TrafficChart />
         </section>
+        <Overview />
         <QuickGroups nodes={nodes} />
         <div className="home-network">
           <NetworkFacts />

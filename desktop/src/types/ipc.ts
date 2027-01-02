@@ -203,6 +203,7 @@ export interface AppSettings {
   checkCoreUpdates: boolean;
   captureConnectionSize: number | null;
   nodeMinWidth: number;
+  delayTestUrl: string;
   controllerHost: string;
   controllerPort: number;
   controllerSecret: string;

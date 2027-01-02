@@ -1279,6 +1279,10 @@ textarea.input {
   min-height: 36px;
 }
 
+.with-icon > svg {
+  flex: none;
+}
+
 .with-icon {
   display: inline-flex;
   align-items: center;
@@ -1691,6 +1695,46 @@ textarea.input {
   gap: 14px;
 }
 
+.home-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.home-facts > div {
+  position: relative;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--surface-container-low);
+  overflow: hidden;
+}
+
+.home-facts small {
+  display: flex;
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+}
+
+.home-facts small .clip {
+  margin-left: auto;
+}
+
+.home-facts b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* How much is used, along the bottom edge. */
+.home-facts .bar {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  border-radius: 0;
+}
+
 .speeds-memory {
   font-size: 12.5px;
 }
@@ -1809,7 +1853,7 @@ textarea.input {
 
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 10px;
 }
 

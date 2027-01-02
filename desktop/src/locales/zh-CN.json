@@ -721,5 +721,10 @@
   "{0}m {1}s": "{0} 分 {1} 秒",
   "{0}s": "{0} 秒",
   "Could not load": "加载失败",
-  "Tested {0} of {1}": "已测 {0} / {1}"
+  "Tested {0} of {1}": "已测 {0} / {1}",
+  "Speed test address": "测速地址",
+  "Custom…": "自定义…",
+  "Delays are measured to this address, through each node.": "通过每个节点访问这个地址来测量延迟。",
+  "Enter an address that starts with http:// or https://": "请输入以 http:// 或 https:// 开头的地址",
+  "Provider": "运营商"
 }
