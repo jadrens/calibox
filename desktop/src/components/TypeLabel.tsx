@@ -27,7 +27,7 @@ const ICONS: [RegExp, LucideIcon][] = [
   [/^reject/, Ban],
   [/^(vmess|vless)/, Zap],
   [/^trojan/, Shield],
-  [/^(hysteria|hy2|tuic|adtp)/, Rocket],
+  [/^(hysteria|hy2|tuic|adtp|tsubasa)/, Rocket],
   [/^(wireguard|tailscale)/, ShieldCheck],
   [/^(socks|http)/, Plug],
   [/^ssh/, Terminal],

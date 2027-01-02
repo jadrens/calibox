@@ -4,10 +4,11 @@ import { createPortal } from 'react-dom';
 import type { Nodes } from '~/app/useNodes';
 import { useI18n } from '~/i18n';
 import type { ProxyItem } from '~/types/calibox';
-import { delayColor, formatNodeType, resolveDelay } from '~/utils/format';
-import type { FoldedNodeGroup } from '~/utils/relayNames';
+import { delayColor, formatLayer, resolveDelay } from '~/utils/format';
+import { type FoldedNodeGroup, firstHop } from '~/utils/relayNames';
 import { Delay } from './Delay';
 import { NodeName } from './NodeName';
+import { TypeLabel } from './TypeLabel';
 import { Button, Popup } from './ui';
 
 /** The node is kept as it was when opened, so that rows stay in place while delays come in. */
@@ -26,7 +27,7 @@ function RelayBox({ pick, group, nodes, onClose }: Props & { pick: RelayPick }) 
   const relays = variants.filter((v) => v.tag !== null).length;
 
   return (
-    <Popup at={pick.at} role="dialog" label={base} className="relays" onClose={onClose}>
+    <Popup at={pick.at} role="dialog" label={base} className={`relays ${variants.length > 3 ? 'wide' : ''}`} onClose={onClose}>
       <header>
         <div className="grow">
           <b className="clip">
@@ -50,9 +51,8 @@ function RelayBox({ pick, group, nodes, onClose }: Props & { pick: RelayPick }) 
           const on = v.name === group.now;
           const delay = resolveDelay(proxies, v.name);
           const health = nodes.health?.[v.name];
-          // The protocol to the relay. The one of the node itself is the same in all rows.
-          const relay = v.tag ? proxies[nodes.dialers[v.name]?.now ?? ''] : undefined;
-          const type = relay && relay.type !== 'Direct' ? formatNodeType(relay.type, relay.transport, t) : '';
+          const hop = firstHop(proxies, nodes.dialers, v.name);
+          const layer = formatLayer(proxies[v.name]);
           return (
             <div
               key={v.name}
@@ -74,23 +74,26 @@ function RelayBox({ pick, group, nodes, onClose }: Props & { pick: RelayPick }) 
                   if (!on) void nodes.select(group.name, v.name);
                 }}
               />
-              <span className="relay-mark">{on && <Check size={12} strokeWidth={3} />}</span>
-              <span className={`grow clip ${v.tag ? '' : 'muted'}`}>{v.tag ?? t('No relay')}</span>
-              {type && (
-                <small className="relay-type clip" title={relay?.name}>
-                  {type}
+              <div className="node-line">
+                <b className="node-name grow">{v.tag ? <NodeName name={v.tag} /> : t('No relay')}</b>
+                {health && health.samples >= 2 && <small className="num">{health.successRate}%</small>}
+                {on && <Check size={14} strokeWidth={3} className="relay-mark" />}
+              </div>
+              <div className="node-line">
+                <small title={hop?.name}>
+                  <TypeLabel type={hop?.type} transport={hop?.transport} />
                 </small>
-              )}
-              {health && health.samples >= 2 && <small className="num muted">{health.successRate}%</small>}
-              <button
-                type="button"
-                className="node-delay"
-                title={t('Test')}
-                style={{ color: delayColor(delay) }}
-                onClick={() => test(v.name)}
-              >
-                <Delay busy={nodes.testing.has(v.name)} waiting={waiting} delay={delay} />
-              </button>
+                {layer && <span className="node-layer">{layer}</span>}
+                <button
+                  type="button"
+                  className="node-delay"
+                  title={t('Test')}
+                  style={{ color: delayColor(delay) }}
+                  onClick={() => test(v.name)}
+                >
+                  <Delay busy={nodes.testing.has(v.name)} waiting={waiting} delay={delay} />
+                </button>
+              </div>
             </div>
           );
         })}

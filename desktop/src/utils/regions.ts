@@ -66,7 +66,7 @@ const flagEmoji = (id: string) => String.fromCodePoint(...[...id].map((c) => 0x1
 const MATCHERS = ROWS.map(([id, , , chinese, words, codes]): [string, RegExp] => {
   const compact = codes.split('|').filter((code) => COMPACT.test(code));
   const parts = [flagEmoji(id), chinese, `(?<![a-z])(?:${words})(?![a-z])`, `(?<![a-z0-9])(?:${codes})(?![a-z])`];
-  if (compact.length > 0) parts.push(`(?<![a-z0-9])(?!${COMMON_WORDS})(?:${compact.join('|')})[a-z]{2}\\d+(?![a-z0-9])`);
+  if (compact.length > 0) parts.push(`(?<![a-z0-9])(?!${COMMON_WORDS})(?:${compact.join('|')})[a-z]{2}\\d+(?![a-z0-9])`, `(?<![a-z0-9])v(?:${compact.join('|')})\\d+[a-z]?(?![a-z0-9])`);
   return [id, new RegExp(parts.join('|'), 'iu')];
 });
 
