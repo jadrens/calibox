@@ -6,7 +6,6 @@ import {
   Copy,
   Download,
   Globe,
-  Layers,
   MemoryStick,
   Plug,
   RefreshCw,
@@ -19,7 +18,7 @@ import { AnimatePresence } from 'motion/react';
 import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { tauriApi } from '~/api/tauri';
 import { useCore } from '~/app/useCore';
-import { useNodes } from '~/app/useNodes';
+import { type Nodes, useNodes } from '~/app/useNodes';
 import { NodeName } from '~/components/NodeName';
 import { Delay } from '~/components/Delay';
 import { Button, GeodataProgressView, Loading, LoadFailed, Page, Segmented, Select, Swap } from '~/components/ui';
@@ -286,9 +285,18 @@ function Choice({ name }: { name: string }) {
   );
 }
 
-function QuickGroups() {
+function TestAll({ nodes }: { nodes: Nodes }) {
   const { t } = useI18n();
-  const nodes = useNodes();
+  if (nodes.groups.length === 0) return null;
+  return (
+    <Button icon={t('Test all groups')} busy={nodes.progress !== null} onClick={() => void nodes.testAll(nodes.groups.map((g) => g.name))}>
+      <Zap size={15} />
+    </Button>
+  );
+}
+
+function QuickGroups({ nodes }: { nodes: Nodes }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState<string | null>(null);
   const proxies = nodes.proxies ?? {};
   useEffect(() => {
@@ -297,19 +305,7 @@ function QuickGroups() {
     return () => window.clearTimeout(timer);
   }, [nodes.groups.length]);
   return (
-    <section className="home-groups">
-      <div className="subhead">
-        <span className="with-icon">
-          <Layers size={16} aria-hidden="true" />
-          {t('Groups')}
-        </span>
-        {nodes.groups.length > 0 && (
-          <Button small title={t('Test all groups')} busy={nodes.progress !== null} onClick={() => void nodes.testAll(nodes.groups.map((g) => g.name))}>
-            {nodes.progress ? `${nodes.progress.done}/${nodes.progress.total}` : <Zap size={13} />}
-            {!nodes.progress && t('Test')}
-          </Button>
-        )}
-      </div>
+    <section className="home-groups" aria-label={t('Groups')}>
       {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
       {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
       <div className="quick-grid">
@@ -449,15 +445,28 @@ export function HomePage() {
       </Page>
     );
   }
+  return <RunningHome />;
+}
+
+function RunningHome() {
+  const nodes = useNodes();
   return (
-    <Page title={<ProfileSelect />} tools={<ModeSelect />}>
+    <Page
+      title={<ProfileSelect />}
+      tools={
+        <>
+          <TestAll nodes={nodes} />
+          <ModeSelect />
+        </>
+      }
+    >
       <Warnings />
       <div className="home stagger">
         <section className="card home-traffic">
           <Speeds />
           <TrafficChart />
         </section>
-        <QuickGroups />
+        <QuickGroups nodes={nodes} />
         <div className="home-network">
           <NetworkFacts />
         </div>
