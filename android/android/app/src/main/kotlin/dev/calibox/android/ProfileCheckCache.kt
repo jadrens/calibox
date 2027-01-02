@@ -14,7 +14,7 @@ import java.security.MessageDigest
  * so modified or broken configs are always re-verified before use.
  */
 internal object ProfileCheckCache {
-    private val GEO_NAMES = listOf("geoip.dat", "geosite.dat", "asn.mmdb", "country.mmdb")
+    private val GEO_NAMES = listOf("geoip.dat", "geosite.dat", "geoapp.dat", "asn.mmdb", "country.mmdb")
 
     fun fileStamp(file: File?): String {
         return if (file != null && file.isFile) "${file.lastModified()}:${file.length()}" else "missing"

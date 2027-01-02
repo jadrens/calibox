@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
@@ -909,12 +910,13 @@ std::string file_stat_token(const std::string& path) {
 }
 
 std::string geo_dir_stamp(const std::string& workdir) {
-    static constexpr const char* kGeoNames[] = {"geoip.dat", "geosite.dat", "asn.mmdb", "country.mmdb"};
-    std::string tokens[4] = {"missing", "missing", "missing", "missing"};
+    static constexpr std::array kGeoNames = {"geoip.dat", "geosite.dat", "geoapp.dat", "asn.mmdb", "country.mmdb"};
+    std::array<std::string, kGeoNames.size()> tokens;
+    tokens.fill("missing");
     if (DIR* dir = opendir(workdir.c_str())) {
         while (const dirent* entry = readdir(dir)) {
             const std::string lower = ascii_lower(entry->d_name);
-            for (size_t i = 0; i < 4; ++i) {
+            for (size_t i = 0; i < kGeoNames.size(); ++i) {
                 if (lower == kGeoNames[i]) {
                     tokens[i] = file_stat_token(workdir + "/" + entry->d_name);
                     break;
@@ -924,7 +926,7 @@ std::string geo_dir_stamp(const std::string& workdir) {
         closedir(dir);
     }
     std::string out;
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < kGeoNames.size(); ++i) {
         if (i > 0) out.push_back(',');
         out += kGeoNames[i];
         out.push_back('=');
