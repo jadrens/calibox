@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from 'jotai';
 import { Check, ChevronDown, CircleAlert, Download, Info, type LucideIcon, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ButtonHTMLAttributes, Fragment, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BASE, FAST, LEAVE, SETTLE, useTiming } from '~/app/motion';
 import { useCore } from '~/app/useCore';
@@ -463,8 +463,8 @@ export function ConfirmHost() {
   );
 }
 
-export type MenuItem = { label: ReactNode; icon?: LucideIcon; checked?: boolean; danger?: boolean; run: () => unknown };
-export type MenuState = { x: number; y: number; width?: number; items: MenuItem[] };
+export type MenuItem = { label: ReactNode; icon?: LucideIcon; checked?: boolean; danger?: boolean; /** Starts a new section. */ apart?: boolean; run: () => unknown };
+export type MenuState = { x: number; y: number; width?: number; title?: string; items: MenuItem[] };
 
 type PopupProps = {
   at: { x: number; y: number; width?: number };
@@ -488,10 +488,9 @@ export function Popup({ at, role, label, className = '', onClose, children }: Po
       left: Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8)),
       top: Math.max(8, Math.min(at.y, window.innerHeight - el.offsetHeight - 8)),
     });
-    // A dialog marks no choice by itself. The arrow keys start from there.
-    if (role === 'dialog') return el.focus();
-    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
-  }, [at, role]);
+    // No choice is marked before the user moves. The arrow keys start from here.
+    el.focus();
+  }, [at]);
   const move = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === 'Tab') {
       if (role === 'dialog') return keepFocus(e);
@@ -544,23 +543,26 @@ export function Popup({ at, role, label, className = '', onClose, children }: Po
 function MenuBox({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
   const picking = menu.items.some((item) => item.checked !== undefined);
   return (
-    <Popup at={menu} role="menu" onClose={onClose}>
+    <Popup at={menu} role="menu" label={menu.title} onClose={onClose}>
+      {menu.title && <small className="menu-title clip">{menu.title}</small>}
       {menu.items.map((item, i) => (
-        <button
-          key={i}
-          type="button"
-          role={picking ? 'menuitemradio' : 'menuitem'}
-          aria-checked={picking ? Boolean(item.checked) : undefined}
-          className={item.danger ? 'danger' : ''}
-          onClick={() => {
-            onClose();
-            void item.run();
-          }}
-        >
-          {item.icon && <item.icon size={17} aria-hidden="true" />}
-          <span className="clip grow">{item.label}</span>
-          {item.checked && <Check size={16} />}
-        </button>
+        <Fragment key={i}>
+          {item.apart && <hr />}
+          <button
+            type="button"
+            role={picking ? 'menuitemradio' : 'menuitem'}
+            aria-checked={picking ? Boolean(item.checked) : undefined}
+            className={item.danger ? 'danger' : ''}
+            onClick={() => {
+              onClose();
+              void item.run();
+            }}
+          >
+            {item.icon && <item.icon size={16} aria-hidden="true" />}
+            <span className="clip grow">{item.label}</span>
+            {item.checked && <Check size={15} className="menu-check" />}
+          </button>
+        </Fragment>
       ))}
     </Popup>
   );
