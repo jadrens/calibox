@@ -488,21 +488,29 @@ export function Popup({ at, role, label, className = '', onClose, children }: Po
       left: Math.max(8, Math.min(at.x, window.innerWidth - el.offsetWidth - 8)),
       top: Math.max(8, Math.min(at.y, window.innerHeight - el.offsetHeight - 8)),
     });
-    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('[role^="menuitem"], [role="radio"]'))?.focus();
-  }, [at]);
+    // A dialog marks no choice by itself. The arrow keys start from there.
+    if (role === 'dialog') return el.focus();
+    (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
+  }, [at, role]);
   const move = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key === 'Tab') {
       if (role === 'dialog') return keepFocus(e);
       e.preventDefault();
       return onClose();
     }
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!step || !box.current) return;
-    e.preventDefault();
+    const way = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!way || !box.current) return;
     const list = [...box.current.querySelectorAll<HTMLElement>('[role^="menuitem"], [role="radio"]')];
+    const line = (el: HTMLElement) => el.getBoundingClientRect().top;
+    const columns = list.filter((el) => line(el) === line(list[0])).length;
+    const sideways = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    if (sideways && columns < 2) return;
+    e.preventDefault();
     const row = document.activeElement?.closest('.relay');
-    const from = list.findIndex((el) => el === document.activeElement || (row !== null && el.parentElement === row));
-    list[(from + step + list.length) % list.length]?.focus();
+    const from = list.findIndex((el) => el === document.activeElement || (row && el.closest('.relay') === row));
+    if (from < 0) return (list.find((el) => el.ariaChecked === 'true') ?? list.at(way > 0 ? 0 : -1))?.focus();
+    const to = list[from + way * (sideways ? 1 : columns)];
+    (to ?? (columns < 2 ? list.at(way > 0 ? 0 : -1) : undefined))?.focus();
   };
   return (
     <div onClick={(e) => e.stopPropagation()}>
@@ -518,6 +526,7 @@ export function Popup({ at, role, label, className = '', onClose, children }: Po
         ref={box}
         className={`menu ${className}`}
         role={role}
+        tabIndex={-1}
         aria-label={label}
         style={{ ...pos, minWidth: at.width, transformOrigin: 'top' }}
         initial={{ opacity: 0, scaleY: 0.7, y: -6 }}

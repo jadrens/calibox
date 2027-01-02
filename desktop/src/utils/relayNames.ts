@@ -1,3 +1,5 @@
+import type { DialerInfo, ProxyItem } from '~/types/calibox';
+
 /**
  * Relay & Group folding strictly per repository conventions:
  * - Group drawers fold ONLY on `[tag]`.
@@ -69,4 +71,17 @@ export function foldRelayNodes(names: string[]): FoldedNodeGroup[] {
   }
 
   return order.map((k) => buckets.get(k)!);
+}
+
+/**
+ * The node that this machine connects to first: the front hop of `name`, or `name` itself if it
+ * connects directly. A relay may also be a node of its own, with another protocol than its siblings.
+ */
+export function firstHop(
+  proxies: Record<string, ProxyItem>,
+  dialers: Record<string, DialerInfo>,
+  name: string,
+): ProxyItem | undefined {
+  const front = proxies[dialers[name]?.now ?? ''];
+  return front && front.type !== 'Direct' ? front : proxies[name];
 }

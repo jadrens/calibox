@@ -31,4 +31,9 @@ describe('regions', () => {
     expect(withoutFlag('🇭🇰 香港 01')).toBe('香港 01');
     expect(withoutFlag('🇭🇰')).toBe('🇭🇰');
   });
+
+  it('knows the short names of relays', () => {
+    expect(['vhk1u', 'vtw2r', 'vus1', 'land_ss_deor2'].map(regionOf)).toEqual(['hk', 'tw', 'us', 'de']);
+    expect(['vhk', 'vusage1', 'xvhk1', 'vca12ab'].map(regionOf)).toEqual([null, null, null, null]);
+  });
 });
