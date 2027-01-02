@@ -127,7 +127,7 @@ export function Sidebar({
         ...(running
           ? [{ label: t('Detached mode: quit, keep the core running'), icon: Unplug, run: () => tauriApi.quitApp(true) }]
           : []),
-        { label: running ? t('Quit and stop the core') : t('Quit'), icon: Power, danger: true, run: () => tauriApi.quitApp(false) },
+        { apart: true, label: running ? t('Quit and stop the core') : t('Quit'), icon: Power, danger: true, run: () => tauriApi.quitApp(false) },
       ],
     });
 

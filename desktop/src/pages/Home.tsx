@@ -15,17 +15,12 @@ import {
   Route,
   Terminal,
   Wifi,
-  Zap,
 } from 'lucide-react';
-import { AnimatePresence } from 'motion/react';
-import { type FormEvent, lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { caliboxApi } from '~/api/calibox';
 import { tauriApi } from '~/api/tauri';
 import { useCore, useDocumentVisible, useRefresh } from '~/app/useCore';
-import { type Nodes, useNodes } from '~/app/useNodes';
-import { NodeName } from '~/components/NodeName';
-import { Delay } from '~/components/Delay';
-import { Button, GeodataProgressView, Loading, LoadFailed, Page, Segmented, Select, Swap } from '~/components/ui';
+import { Button, GeodataProgressView, Page, Segmented, Select } from '~/components/ui';
 import { Speed } from '~/components/Speed';
 import { TestAddress } from '~/components/TestAddress';
 import { TrafficChart } from '~/components/TrafficChart';
@@ -53,18 +48,7 @@ import {
   formatRelativeUpdate,
   isPlaintextHttpUrl,
   quotaBarColor,
-  resolveDelay,
 } from '~/utils/format';
-import { parseGroupName, splitRelayName } from '~/utils/relayNames';
-
-let nodeSheetPromise: Promise<{ default: typeof import('~/components/NodeSheet').NodeSheet }> | null = null;
-
-export function preloadNodeSheet() {
-  nodeSheetPromise ??= import('~/components/NodeSheet').then((m) => ({ default: m.NodeSheet }));
-  return nodeSheetPromise;
-}
-
-const LazyNodeSheet = lazy(preloadNodeSheet);
 
 function ProfileSelect() {
   const { t } = useI18n();
@@ -283,80 +267,6 @@ function Speeds() {
   );
 }
 
-/** What a group uses now. The relay is a label of its own, as on the page of nodes. */
-function Choice({ name }: { name: string }) {
-  const { base, tag } = splitRelayName(name);
-  return (
-    <>
-      <span className="clip">{parseGroupName(base).displayName}</span>
-      {tag && <span className="node-badge node-pick">{tag}</span>}
-    </>
-  );
-}
-
-function TestAll({ nodes }: { nodes: Nodes }) {
-  const { t } = useI18n();
-  if (nodes.groups.length === 0) return null;
-  return (
-    <Button icon={t('Test all groups')} busy={nodes.progress !== null} onClick={() => void nodes.testAll(nodes.groups.map((g) => g.name))}>
-      <Zap size={15} />
-    </Button>
-  );
-}
-
-function QuickGroups({ nodes }: { nodes: Nodes }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState<string | null>(null);
-  const proxies = nodes.proxies ?? {};
-  useEffect(() => {
-    if (nodes.groups.length === 0) return;
-    const timer = window.setTimeout(() => void preloadNodeSheet(), 120);
-    return () => window.clearTimeout(timer);
-  }, [nodes.groups.length]);
-  return (
-    <section className="home-groups" aria-label={t('Groups')}>
-      {!nodes.proxies && (nodes.error ? <LoadFailed error={nodes.error} onRetry={nodes.load} /> : <Loading rows={5} />)}
-      {nodes.proxies && nodes.groups.length === 0 && <p className="muted">{t('This profile has no groups.')}</p>}
-      <div className="quick-grid">
-        {nodes.groups.map((g) => {
-          const delay = resolveDelay(proxies, g.name);
-          const busy = nodes.testing.has(g.name);
-          return (
-            <button
-              key={g.name}
-              type="button"
-              className="quick"
-              title={g.now ? `${g.name} → ${g.now}` : g.name}
-              onPointerEnter={() => void preloadNodeSheet()}
-              onFocus={() => void preloadNodeSheet()}
-              onClick={() => setOpen(g.name)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                if (!busy) void nodes.testGroup(g.name);
-              }}
-            >
-              <span className="quick-line">
-                <b className="clip grow">
-                  <NodeName name={parseGroupName(g.name).displayName} group />
-                </b>
-                <span className="num quick-delay" style={{ color: delayColor(delay) }}>
-                  <Delay busy={busy} delay={delay} />
-                </span>
-              </span>
-              <span className="quick-line muted">
-                <Swap id={g.now ?? ''}>{g.now ? <Choice name={g.now} /> : t('Automatic')}</Swap>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <Suspense fallback={null}>
-        <AnimatePresence>{open && <LazyNodeSheet key={open} name={open} nodes={nodes} onClose={() => setOpen(null)} />}</AnimatePresence>
-      </Suspense>
-    </section>
-  );
-}
-
 /** The numbers of the core, and what the subscription has left. */
 function Overview() {
   const { t } = useI18n();
@@ -524,14 +434,12 @@ export function HomePage() {
 }
 
 function RunningHome() {
-  const nodes = useNodes();
   return (
     <Page
       title={<ProfileSelect />}
       tools={
         <>
           <TestAddress />
-          <TestAll nodes={nodes} />
           <ModeSelect />
         </>
       }
@@ -543,7 +451,6 @@ function RunningHome() {
           <TrafficChart />
         </section>
         <Overview />
-        <QuickGroups nodes={nodes} />
         <div className="home-network">
           <NetworkFacts />
         </div>

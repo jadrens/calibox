@@ -263,6 +263,7 @@ export function ProfilesPage() {
     setMenu({
       x: e.clientX,
       y: e.clientY,
+      title: p.name,
       items: [
         { label: t('Add nodes from links'), icon: ListPlus, run: () => setAddingNodes(p) },
         { label: t('Edit content'), icon: FilePen, run: () => setEditing(p) },
@@ -272,6 +273,7 @@ export function ProfilesPage() {
           run: () => setSettings(p),
         },
         {
+          apart: true,
           label: t('View configuration in use'),
           icon: Eye,
           run: async () => setPreview((await attempt(() => tauriApi.previewCompiledProfile(p.id))) ?? null),
@@ -288,6 +290,7 @@ export function ProfilesPage() {
             }),
         },
         {
+          apart: true,
           label: t('Delete'),
           icon: Trash2,
           danger: true,
@@ -327,7 +330,14 @@ export function ProfilesPage() {
         const used = sub ? sub.upload + sub.download : 0;
         const percent = sub?.total ? Math.min(100, (used / sub.total) * 100) : 0;
         return (
-          <div key={p.id} className={`card profile ${p.active ? 'on' : ''}`}>
+          <div
+            key={p.id}
+            className={`card profile ${p.active ? 'on' : ''}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openMenu(e, p);
+            }}
+          >
             <button
               type="button"
               role="radio"

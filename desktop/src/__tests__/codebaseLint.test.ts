@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { preloadTab, shouldSurfaceRuntimeCoreFailure } from '~/app/AppShell';
 import { NAV } from '~/app/Sidebar';
-import { preloadNodeSheet } from '~/pages/Home';
 import { preloadStatsHistory } from '~/pages/Stats';
 import { computeThemeTokens } from '~/styles/palette';
 
@@ -224,7 +223,6 @@ describe('Codebase architecture, dead-file, and CSS token contracts', () => {
     expect(eagerRel).not.toContain('pages/Nodes.tsx');
     expect(eagerRel).not.toContain('pages/Stats.tsx');
     expect(eagerRel).not.toContain('pages/StatsHistory.tsx');
-    expect(eagerRel).not.toContain('components/NodeSheet.tsx');
 
     for (const { id } of NAV) {
       const first = preloadTab(id);
@@ -232,7 +230,6 @@ describe('Codebase architecture, dead-file, and CSS token contracts', () => {
       const loaded = (await first) as { default?: unknown };
       expect(typeof loaded.default).toBe('function');
     }
-    expect(typeof (await preloadNodeSheet()).default).toBe('function');
     expect(typeof (await preloadStatsHistory()).default).toBe('function');
   });
 

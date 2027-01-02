@@ -68,19 +68,19 @@ describe('translations', () => {
   });
 
   it('fills in arguments', () => {
-    expect(translator('zh-CN')('{0} nodes', 3)).toBe('3 个节点');
-    expect(translator('en-US')('{0} nodes', '{0}')).toBe('{0} nodes');
+    expect(translator('zh-CN')('{0} relays', 3)).toBe('3 个中转');
+    expect(translator('en-US')('{0} relays', '{0}')).toBe('{0} relays');
   });
 
   it('loads non-default locale catalogs on demand and refreshes cached translators', async () => {
     expect(isLanguageLoaded('en-US')).toBe(true);
     expect(isLanguageLoaded('zh-CN')).toBe(true);
     expect(isLanguageLoaded('ja')).toBe(false);
-    expect(translator('ja')('{0} nodes', 3)).toBe('3 nodes');
+    expect(translator('ja')('{0} relays', 3)).toBe('3 relays');
 
     await ensureLanguage('ja');
     expect(isLanguageLoaded('ja')).toBe(true);
-    expect(translator('ja')('{0} nodes', 3)).toBe(ja['{0} nodes'].replace('{0}', '3'));
+    expect(translator('ja')('{0} relays', 3)).toBe(ja['{0} relays'].replace('{0}', '3'));
   });
 
   it('names every region', () => {
